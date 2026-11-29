@@ -324,13 +324,13 @@ local THEMES = {
         SubText      = Color3.fromRGB(153, 169, 190),
     },
     light = {
-        Background   = Color3.fromRGB(242, 245, 251),
-        Top          = Color3.fromRGB(255, 255, 255),
-        Sidebar      = Color3.fromRGB(232, 237, 247),
-        Element      = Color3.fromRGB(218, 226, 240),
-        ElementHover = Color3.fromRGB(202, 214, 233),
-        Text         = Color3.fromRGB(28, 37, 56),
-        SubText      = Color3.fromRGB(91, 105, 128),
+        Background   = Color3.fromRGB(235, 239, 248),
+        Top          = Color3.fromRGB(248, 250, 255),
+        Sidebar      = Color3.fromRGB(225, 231, 244),
+        Element      = Color3.fromRGB(248, 250, 255),  -- почти белый — кнопки хорошо видны на фоне
+        ElementHover = Color3.fromRGB(214, 224, 243),  -- синеватый hover — явный, не "темнеет"
+        Text         = Color3.fromRGB(22, 30, 50),
+        SubText      = Color3.fromRGB(80, 95, 120),
     },
 }
 
@@ -356,28 +356,46 @@ local function ApplyFullTheme(light)
         end
     end
 
-    -- Repaint neutral UI surfaces and text, including controls created with literal colors.
+    -- Repaint neutral UI surfaces and text.
+    -- Используем luminance (яркость) вместо saturation — надёжнее определяет
+    -- нейтральные элементы (Element, ElementHover, Background оттенки).
+    -- Accent-цвета имеют высокую насыщенность и не попадут под перекраску.
     if ScreenGui and ScreenGui.Parent then
+        local darkElem  = THEMES.dark.Element
+        local lightElem = THEMES.light.Element
+        local darkHover  = THEMES.dark.ElementHover
+        local lightHover = THEMES.light.ElementHover
+
+        -- Множество нейтральных цветов обеих тем — если BackgroundColor3 совпадает
+        -- с одним из них, перекрашиваем на актуальный аналог.
+        local neutralMap = {
+            [darkElem]  = {dark = darkElem,  light = lightElem},
+            [lightElem] = {dark = darkElem,  light = lightElem},
+            [darkHover] = {dark = darkHover, light = lightHover},
+            [lightHover]= {dark = darkHover, light = lightHover},
+            [THEMES.dark.Background]  = {dark = THEMES.dark.Background,  light = THEMES.light.Background},
+            [THEMES.light.Background] = {dark = THEMES.dark.Background,  light = THEMES.light.Background},
+            [THEMES.dark.Top]  = {dark = THEMES.dark.Top,  light = THEMES.light.Top},
+            [THEMES.light.Top] = {dark = THEMES.dark.Top,  light = THEMES.light.Top},
+            [THEMES.dark.Sidebar]  = {dark = THEMES.dark.Sidebar,  light = THEMES.light.Sidebar},
+            [THEMES.light.Sidebar] = {dark = THEMES.dark.Sidebar,  light = THEMES.light.Sidebar},
+        }
+
         for _, obj in ipairs(ScreenGui:GetDescendants()) do
-            if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
-                if obj.BackgroundTransparency >= 0.85 then
-                    obj.TextColor3 = light and t.Text or Color3.fromRGB(235, 240, 250)
-                else
-                    local bg = obj.BackgroundColor3
-                    local bgLum = (bg.R * 0.299 + bg.G * 0.587 + bg.B * 0.114)
-                    obj.TextColor3 = (light and bgLum > 0.58) and t.Text
-                        or ((not light and bgLum < 0.35) and Color3.fromRGB(240, 245, 255) or obj.TextColor3)
-                end
+            -- Текст: прозрачный фон → просто обновляем TextColor3
+            if (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox"))
+                and obj.BackgroundTransparency >= 0.85 then
+                obj.TextColor3 = light and t.Text or Color3.fromRGB(235, 240, 250)
             end
+
+            -- Фон: ищем точное совпадение с нейтральным цветом и перекрашиваем
             if obj:IsA("GuiObject") and obj.BackgroundTransparency < 0.95 then
-                local c = obj.BackgroundColor3
-                local hi = math.max(c.R, c.G, c.B)
-                local lo = math.min(c.R, c.G, c.B)
-                local saturation = hi - lo
-                if saturation < 0.16 then
-                    obj.BackgroundColor3 = light and THEMES.light.Element or THEMES.dark.Element
-                    if obj:IsA("TextButton") or obj:IsA("TextBox") then
-                        obj.TextColor3 = light and THEMES.light.Text or THEMES.dark.Text
+                local entry = neutralMap[obj.BackgroundColor3]
+                if entry then
+                    obj.BackgroundColor3 = light and entry.light or entry.dark
+                    -- Текст на непрозрачных кнопках тоже обновляем
+                    if obj:IsA("TextButton") or obj:IsA("TextBox") or obj:IsA("TextLabel") then
+                        obj.TextColor3 = light and t.Text or Color3.fromRGB(235, 240, 250)
                     end
                 end
             end
@@ -1232,15 +1250,33 @@ local function CreateTab(name, icon)
         }, page)
         Round(b, 11)
         New("UIStroke", {Color = Theme.Accent, Transparency = 0.91, Thickness = 1}, b)
-        local buttonHovered = false
+
+        local hovered = false
+        local clicking = false  -- флаг: анимация клика ещё идёт
+
+        -- Единственная функция которая решает какой цвет у кнопки прямо сейчас.
+        -- Вызывается из всех состояний чтобы не было гонки.
+        local function refreshColor(instant)
+            if not b or not b.Parent then return end
+            local target = clicking and Theme.Accent
+                or hovered and Theme.ElementHover
+                or Theme.Element
+            if instant then
+                b.BackgroundColor3 = target
+            else
+                Tween(b, 0.12, {BackgroundColor3 = target})
+            end
+        end
+
         b.MouseEnter:Connect(function()
-            buttonHovered = true
-            b.BackgroundColor3 = Theme.ElementHover
+            hovered = true
+            refreshColor()
         end)
         b.MouseLeave:Connect(function()
-            buttonHovered = false
-            b.BackgroundColor3 = Theme.Element
+            hovered = false
+            refreshColor()
         end)
+
         local function run()
             task.spawn(function()
                 local ok, err = pcall(callback)
@@ -1250,15 +1286,17 @@ local function CreateTab(name, icon)
                 end
             end)
         end
+
         b.MouseButton1Click:Connect(function()
-            Tween(b, 0.07, {BackgroundColor3 = Theme.Accent})
-            task.delay(0.12, function()
-                if b and b.Parent then
-                    b.BackgroundColor3 = buttonHovered and Theme.ElementHover or Theme.Element
-                end
+            clicking = true
+            refreshColor()
+            task.delay(0.15, function()
+                clicking = false
+                refreshColor()
             end)
             run()
         end)
+
         if not nobind then
             AttachBind(b, name .. "/" .. text, run, UDim2.new(1, -6, 0.5, 0))
         end
@@ -1381,8 +1419,13 @@ local function CreateTab(name, icon)
         end
         function obj:Get() return state end
 
-        f.MouseEnter:Connect(function() Tween(f, 0.15, {BackgroundColor3 = Theme.ElementHover}) end)
-        f.MouseLeave:Connect(function() Tween(f, 0.15, {BackgroundColor3 = Theme.Element}) end)
+        local tHovered = false
+        local function refreshToggleColor()
+            if not f or not f.Parent then return end
+            Tween(f, 0.12, {BackgroundColor3 = tHovered and Theme.ElementHover or Theme.Element})
+        end
+        f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
+        f.MouseLeave:Connect(function() tHovered = false refreshToggleColor() end)
         f.MouseButton1Click:Connect(function() obj:Set(not state) end)
 
         AttachBind(f, name .. "/" .. text, function()
@@ -3571,130 +3614,212 @@ OnUnload(stopAirWalk)
 -- ==================== ANTI-TELEPORT (общий для всех флаев) ====================
 -- Работает как защита внутри полёта: если кто-то (скрипт/часть/сервер)
 -- телепортирует персонажа, мы возвращаем его на место, находим виновника и удаляем.
+-- ==================== ANTI-TELEPORT ====================
+--
+-- Как работает серверный телепорт:
+--   Сервер через RemoteEvent стреляет в LocalScript → тот ставит root.CFrame.
+--   К моменту срабатывания PostSimulation/Heartbeat CFrame уже изменён.
+--   Если телепорт кидает в kill-зону — урон приходит раньше чем мы успеваем вернуться.
+--
+-- Решение — три уровня:
+--   1. GetPropertyChangedSignal("CFrame") на Root — срабатывает В МОМЕНТ изменения,
+--      ДО следующего кадра. Это самый быстрый способ поймать телепорт.
+--      Сразу возвращаем позицию и пытаемся найти виновника в дереве.
+--   2. HealthGuard — если HP падает (kill brick / void успели задеть) — восстанавливаем.
+--   3. PostSimulation — подстраховка на случай физических сдвигов без смены CFrame.
+--
+-- Поиск виновника:
+--   Когда CFrame изменился — смотрим стек LocalScript'ов в LocalPlayer и workspace
+--   через GetDescendants. Любой LocalScript/Script у которого Name/Source содержит
+--   ключевые слова телепорта (TeleportService, CFrame, MoveTo) — кандидат.
+--   Удаляем только LocalScript'ы (клиентские), серверные Script трогать не можем —
+--   но логируем их чтобы знать кто виновник.
+
 local antiTp = {
-    enabled  = false,   -- включён ли прямо сейчас (управляется флаем)
-    conn     = nil,
-    lastPos  = nil,     -- последняя известная позиция до этого кадра
-    threshold = 12,     -- studs: меньше = не телепорт (обычное движение), больше = телепорт
-    logLabel = nil,     -- Label для вывода что именно было удалено
+    enabled      = false,
+    cfConn       = nil,   -- GetPropertyChangedSignal("CFrame") на Root
+    postConn     = nil,   -- PostSimulation подстраховка
+    hpConn       = nil,   -- Humanoid.HealthChanged — восстановление HP
+    anchorPos    = nil,   -- последняя «наша» позиция (выставленная флаем)
+    anchorCF     = nil,   -- полный CFrame для точного возврата
+    threshold    = 12,    -- studs
+    logLabel     = nil,
+    locked       = false, -- флаг: мы сами сейчас пишем CFrame, не реагировать
+    hpMax        = 100,   -- запомненный максимум HP
 }
 
--- Классы которые могут телепортировать, но не являются игроком или его частью.
--- BodyPosition, AlignPosition, VectorForce и т.д. — физические форсеры.
--- Seat, VehicleSeat — сиденья, они телепортируют при посадке.
--- Script, LocalScript — скрипт-телепорт через CFrame напрямую.
-local TP_SUSPECT_CLASSES = {
-    "BodyPosition", "BodyForce", "AlignPosition",
-    "VectorForce", "LinearVelocity",
-    "Seat", "VehicleSeat",
-    "Attachment",  -- только если подозрительно прикреплён к нашему Root
-}
+-- Пытается найти LocalScript который сделал телепорт и удалить его.
+-- Возвращает строку с результатом для лога.
+local function antiTpInspectAndPurge()
+    local suspects = {}
 
-local function isPlayerDescendant(inst)
-    -- Возвращает true если inst внутри персонажа или PlayerGui любого игрока
-    for _, p in ipairs(Players:GetPlayers()) do
-        local char = p.Character
-        if char and inst:IsDescendantOf(char) then return true end
-        local pg = p:FindFirstChild("PlayerGui")
-        if pg and inst:IsDescendantOf(pg) then return true end
-    end
-    return false
-end
+    -- Ключевые имена — типичные названия телепорт-скриптов в играх
+    local TP_NAME_HINTS = {
+        "teleport", "tp", "spawn", "respawn", "forcemove",
+        "checkpoint", "zone", "arena", "round", "lobby",
+    }
 
-local function antiTpFindAndPurge(root, prevPos, curPos)
-    -- 1. Смотрим что появилось внутри нашего Root между кадрами — чужие форсеры
-    local purged = {}
-    for _, child in ipairs(root:GetChildren()) do
-        local cn = child.ClassName
-        for _, cls in ipairs(TP_SUSPECT_CLASSES) do
-            if cn == cls and child.Name ~= "SiriusCFrameFlyVelocity"
-                        and child.Name ~= "SiriusExtraFlyVelocity"
-                        and child.Name ~= "SiriusFlyBV"
-                        and child.Name ~= "SiriusFlyBG" then
-                table.insert(purged, child.ClassName .. " «" .. child.Name .. "»")
-                pcall(function() child:Destroy() end)
-            end
+    local function nameIsSuspect(name)
+        local low = name:lower()
+        for _, hint in ipairs(TP_NAME_HINTS) do
+            if low:find(hint, 1, true) then return true end
         end
+        return false
     end
 
-    -- 2. Ищем BasePart/другие объекты в workspace которые Weld/Motor/Constraint
-    --    связывают нас с чем-то сторонним — они могут тащить персонажа
-    local char = root.Parent
-    if char then
-        for _, desc in ipairs(char:GetDescendants()) do
-            if (desc:IsA("WeldConstraint") or desc:IsA("Weld") or desc:IsA("Motor6D")
-                or desc:IsA("RigidConstraint") or desc:IsA("BallSocketConstraint")
-                or desc:IsA("HingeConstraint") or desc:IsA("AlignPosition")) then
-                -- Если один из концов не принадлежит нашему персонажу — подозреваем
-                local p0ok = desc:IsA("WeldConstraint") and (not desc.Part0 or desc.Part0:IsDescendantOf(char))
-                local p1ok = desc:IsA("WeldConstraint") and (not desc.Part1 or desc.Part1:IsDescendantOf(char))
-                if desc:IsA("WeldConstraint") and not (p0ok and p1ok) then
-                    table.insert(purged, "WeldConstraint «" .. desc.Name .. "»")
-                    pcall(function() desc:Destroy() end)
+    -- Ищем LocalScript'ы в LocalPlayer (PlayerScripts, PlayerGui, Character)
+    local searchRoots = {
+        LocalPlayer:FindFirstChild("PlayerScripts"),
+        LocalPlayer:FindFirstChild("PlayerGui"),
+        LocalPlayer.Character,
+    }
+    for _, root in ipairs(searchRoots) do
+        if root then
+            for _, desc in ipairs(root:GetDescendants()) do
+                if desc:IsA("LocalScript") and desc.Enabled and nameIsSuspect(desc.Name) then
+                    table.insert(suspects, {obj = desc, loc = "LocalPlayer/" .. root.Name, client = true})
                 end
             end
         end
     end
 
-    -- 3. Ищем Seat.Occupant или VehicleSeat.Occupant — если мы сели, отсаживаем
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if (obj:IsA("Seat") or obj:IsA("VehicleSeat")) then
-            local hum = GetHum()
-            if hum and obj.Occupant == hum then
-                table.insert(purged, obj.ClassName .. " «" .. obj.Name .. "» (выброс из сиденья)")
-                pcall(function() obj:Destroy() end)
+    -- Ищем в workspace (серверные Script тоже логируем, но не удаляем)
+    for _, desc in ipairs(workspace:GetDescendants()) do
+        if (desc:IsA("LocalScript") or desc:IsA("Script")) and nameIsSuspect(desc.Name) then
+            -- Не трогаем если это часть персонажа любого игрока
+            local isCharPart = false
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p.Character and desc:IsDescendantOf(p.Character) then
+                    isCharPart = true break
+                end
+            end
+            if not isCharPart then
+                table.insert(suspects, {
+                    obj    = desc,
+                    loc    = "workspace",
+                    client = desc:IsA("LocalScript"),
+                })
             end
         end
     end
 
-    -- Формируем строку для лога
-    local msg = #purged > 0
-        and ("Телепорт +%.1f st → удалено: %s"):format((curPos - prevPos).Magnitude, table.concat(purged, ", "))
-        or  ("Телепорт +%.1f st (источник не найден)"):format((curPos - prevPos).Magnitude)
-
-    if antiTp.logLabel then
-        pcall(function() antiTp.logLabel.Text = msg end)
+    -- Удаляем клиентские, логируем серверные
+    local deleted, serverOnly = {}, {}
+    for _, s in ipairs(suspects) do
+        if s.client then
+            pcall(function() s.obj:Destroy() end)
+            table.insert(deleted, s.obj.Name .. " [" .. s.loc .. "]")
+        else
+            table.insert(serverOnly, s.obj.Name .. " [" .. s.loc .. "] (серверный — не удалён)")
+        end
     end
-    Notify("Anti-TP", msg:sub(1, 110), 4, true)
+
+    local parts = {}
+    if #deleted    > 0 then table.insert(parts, "удалено: " .. table.concat(deleted,    ", ")) end
+    if #serverOnly > 0 then table.insert(parts, "серверные: " .. table.concat(serverOnly, ", ")) end
+    if #parts == 0 then return "источник не найден" end
+    return table.concat(parts, " | ")
+end
+
+-- Восстанавливает позицию и запускает поиск виновника
+local function antiTpRestore(root, delta)
+    if antiTp.locked then return end
+    antiTp.locked = true
+
+    local savedCF = antiTp.anchorCF
+    if not savedCF then antiTp.locked = false return end
+
+    pcall(function()
+        root.CFrame = savedCF
+        root.AssemblyLinearVelocity = Vector3.zero
+    end)
+
+    task.spawn(function()
+        local info = antiTpInspectAndPurge()
+        local msg = ("Anti-TP: %.1f st | %s"):format(delta, info)
+        if antiTp.logLabel then
+            pcall(function() antiTp.logLabel.Text = msg end)
+        end
+        Notify("Anti-TP", msg:sub(1, 120), 4)
+    end)
+
+    -- Разблокируем через кадр чтобы наш собственный return не триггернул снова
+    task.defer(function() antiTp.locked = false end)
+end
+
+local function antiTpAttachToRoot(root, hum)
+    -- Отсоединяем старые коннекты с этого Root
+    if antiTp.cfConn   then antiTp.cfConn:Disconnect()   antiTp.cfConn   = nil end
+    if antiTp.postConn then antiTp.postConn:Disconnect() antiTp.postConn = nil end
+    if antiTp.hpConn   then antiTp.hpConn:Disconnect()   antiTp.hpConn   = nil end
+
+    antiTp.anchorPos = root.Position
+    antiTp.anchorCF  = root.CFrame
+    antiTp.hpMax     = hum and hum.MaxHealth or 100
+
+    -- Уровень 1: CFrame changed — самый быстрый, срабатывает до следующего кадра
+    antiTp.cfConn = root:GetPropertyChangedSignal("CFrame"):Connect(function()
+        if not antiTp.enabled or antiTp.locked then return end
+        local curPos = root.Position
+        local anchor = antiTp.anchorPos
+        if not anchor then return end
+        local delta = (curPos - anchor).Magnitude
+        if delta > antiTp.threshold then
+            antiTpRestore(root, delta)
+        else
+            -- Легальное движение — обновляем anchor
+            antiTp.anchorPos = curPos
+            antiTp.anchorCF  = root.CFrame
+        end
+    end)
+
+    -- Уровень 2: PostSimulation — ловит физические сдвиги (не CFrame, а физика)
+    antiTp.postConn = RunService.PostSimulation:Connect(function()
+        if not antiTp.enabled or antiTp.locked then return end
+        if not antiTp.anchorPos then return end
+        local curPos = root.Position
+        local delta = (curPos - antiTp.anchorPos).Magnitude
+        if delta > antiTp.threshold then
+            antiTpRestore(root, delta)
+        end
+    end)
+
+    -- Уровень 3: HealthGuard — если kill-зона успела задеть до возврата
+    if hum then
+        antiTp.hpConn = hum.HealthChanged:Connect(function(hp)
+            if not antiTp.enabled then return end
+            -- Если HP резко упало (> 20% от макс) — возможно kill brick задел
+            local dropped = antiTp.hpMax - hp
+            if dropped > antiTp.hpMax * 0.2 then
+                pcall(function() hum.Health = antiTp.hpMax end)
+                if antiTp.logLabel then
+                    pcall(function()
+                        antiTp.logLabel.Text = ("Anti-TP: восстановлено HP (потеря %.0f)"):format(dropped)
+                    end)
+                end
+            end
+        end)
+    end
 end
 
 local function AntiTpStart()
-    if antiTp.conn then antiTp.conn:Disconnect() antiTp.conn = nil end
     antiTp.enabled = true
-    antiTp.lastPos = nil
+    antiTp.locked  = false
 
-    antiTp.conn = RunService.Heartbeat:Connect(function()
-        if not antiTp.enabled then return end
-        local root = GetRoot()
-        if not root then antiTp.lastPos = nil return end
-
-        local curPos = root.Position
-
-        if antiTp.lastPos then
-            local delta = (curPos - antiTp.lastPos).Magnitude
-            if delta > antiTp.threshold then
-                -- Выглядит как телепорт — возвращаем назад
-                local savedPos = antiTp.lastPos
-                pcall(function()
-                    root.CFrame = CFrame.new(savedPos)
-                    root.AssemblyLinearVelocity = Vector3.zero
-                end)
-                -- Ищем и удаляем виновника в отдельном потоке (чтобы не тормозить Heartbeat)
-                task.spawn(antiTpFindAndPurge, root, savedPos, curPos)
-                -- lastPos обновляем на savedPos (куда вернулись), не на curPos (куда утащили)
-                antiTp.lastPos = savedPos
-                return
-            end
-        end
-
-        antiTp.lastPos = curPos
-    end)
+    local root, hum = GetRoot(), GetHum()
+    if root and hum then
+        antiTpAttachToRoot(root, hum)
+    end
 end
 
 local function AntiTpStop()
     antiTp.enabled = false
-    if antiTp.conn then antiTp.conn:Disconnect() antiTp.conn = nil end
-    antiTp.lastPos = nil
+    antiTp.locked  = false
+    if antiTp.cfConn   then antiTp.cfConn:Disconnect()   antiTp.cfConn   = nil end
+    if antiTp.postConn then antiTp.postConn:Disconnect() antiTp.postConn = nil end
+    if antiTp.hpConn   then antiTp.hpConn:Disconnect()   antiTp.hpConn   = nil end
+    antiTp.anchorPos = nil
+    antiTp.anchorCF  = nil
 end
 
 OnUnload(AntiTpStop)
@@ -3760,12 +3885,9 @@ MoveTab:Slider("Anti-TP: порог телепорта (studs)", 5, 60, 12, func
 end, 1)
 MoveTab:Toggle("Anti-Teleport (активен во всех флаях)", false, function(on)
     if on then
-        -- Если уже летим — запускаем сразу
-        if flyEnabled or extraFlyMode ~= nil or cframeFlyConn ~= nil then
-            AntiTpStart()
-        end
-        -- Иначе запустится при следующем включении флая
-        antiTp.enabled = true
+        -- Запускаем сразу — не ждём флай, работает всегда пока тоггл включён
+        AntiTpStart()
+        if antiTp.logLabel then antiTp.logLabel.Text = "Anti-TP: активен" end
     else
         AntiTpStop()
         if antiTp.logLabel then antiTp.logLabel.Text = "Anti-TP: выключен" end
@@ -3774,28 +3896,31 @@ end)
 
 MoveTab:Toggle("Fly (WASD + Space / Shift)", false, function(on)
     StopFly()
-    if not on then
-        if not extraFlyMode and not cframeFlyConn then AntiTpStop() end
-        return
-    end
+    if not on then return end
     flyEnabled = true
 
     -- Подключаемся к CharacterAdded — при каждом респавне переинициализируем полёт
     if flyCharConn then flyCharConn:Disconnect() flyCharConn = nil end
     flyCharConn = LocalPlayer.CharacterAdded:Connect(function()
         if not flyEnabled then return end
-        -- Ждём пока HumanoidRootPart и Humanoid появятся в новом персонаже
         task.wait()
         local r = LocalPlayer.Character and LocalPlayer.Character:WaitForChild("HumanoidRootPart", 4)
         if r and flyEnabled then
             FlyAttachToCharacter()
+            -- Переприкрепляем Anti-TP к новому Root/Humanoid после респавна
+            if antiTp.enabled then
+                local h = GetHum()
+                if h then antiTpAttachToRoot(r, h) end
+            end
         end
     end)
 
     -- Немедленно инициализируем на текущем персонаже
     FlyAttachToCharacter()
-    if antiTp.enabled then AntiTpStart() end
-
+    if antiTp.enabled then
+        local h, r = GetHum(), GetRoot()
+        if h and r then antiTpAttachToRoot(r, h) end
+    end
     flyConn = RunService.Heartbeat:Connect(function()
         local h, r = GetHum(), GetRoot()
         if not (h and r) then return end
@@ -3901,16 +4026,13 @@ local function StartExtraFly(mode)
 end
 
 MoveTab:Toggle("Glide (планирование)", false, function(on)
-    if on then StartExtraFly("Glide") if antiTp.enabled then AntiTpStart() end
-    else StopExtraFly() if not flyEnabled and not cframeFlyConn then AntiTpStop() end end
+    if on then StartExtraFly("Glide") else StopExtraFly() end
 end)
 MoveTab:Toggle("Jetpack (Space вверх)", false, function(on)
-    if on then StartExtraFly("Jetpack") if antiTp.enabled then AntiTpStart() end
-    else StopExtraFly() if not flyEnabled and not cframeFlyConn then AntiTpStop() end end
+    if on then StartExtraFly("Jetpack") else StopExtraFly() end
 end)
 MoveTab:Toggle("Velocity Fly", false, function(on)
-    if on then StartExtraFly("Velocity") if antiTp.enabled then AntiTpStart() end
-    else StopExtraFly() if not flyEnabled and not cframeFlyConn then AntiTpStop() end end
+    if on then StartExtraFly("Velocity") else StopExtraFly() end
 end)
 MoveTab:Slider("Скорость дополнительных полётов", 10, 250, 60, function(v)
     extraFlySpeed = v
@@ -3942,10 +4064,7 @@ end
 
 MoveTab:Toggle("CFrame Fly (WASD + Space / Shift)", false, function(on)
     StopCFrameFly()
-    if not on then
-        if not flyEnabled and not extraFlyMode then AntiTpStop() end
-        return
-    end
+    if not on then return end
 
     local humanoid, root = GetHum(), GetRoot()
     if not (humanoid and root) then return end
@@ -3961,7 +4080,6 @@ MoveTab:Toggle("CFrame Fly (WASD + Space / Shift)", false, function(on)
     cframeFlyMover.P = 1e5
     cframeFlyMover.Velocity = Vector3.zero
     cframeFlyMover.Parent = root
-    if antiTp.enabled then AntiTpStart() end
 
     cframeFlyConn = RunService.RenderStepped:Connect(function(dt)
         local h, currentRoot = GetHum(), GetRoot()
