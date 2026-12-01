@@ -103,6 +103,7 @@ local Config = {
     Notifications = true,
     Binds = {},
     BindModes = {},
+    BindHUDEnabled = false,
     HiddenTabs = {},
     SectionOrder = {},
     AutoGameProfiles = true,
@@ -176,6 +177,7 @@ Config.LightTheme = Config.LightTheme == true
 if Config.Language ~= "en" and Config.Language ~= "ru" then Config.Language = nil end
 Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
 Config.BindModes = type(Config.BindModes) == "table" and Config.BindModes or {}
+Config.BindHUDEnabled = Config.BindHUDEnabled == true
 local validBindModes = {Press = true, Hold = true, Toggle = true, Always = true}
 local function ParseBindName(value)
     if type(value) ~= "string" or value == "" then return nil end
@@ -18890,12 +18892,140 @@ UI_TABS.Settings:Button("Сбросить режим бинда", function()
     local object = BindToggleObjects[selectedBindId]
     if object and (Config.BindModes[selectedBindId] == "Always" or Config.BindModes[selectedBindId] == "Hold") then
         object:Set(false)
-    end end
+    end
     Config.BindModes[selectedBindId] = defaultMode
     HeldBinds[selectedBindId] = nil
     bindModeChoice:Set(defaultMode, true)
     SaveConfig()
 end, true)
+
+UI_TABS.Settings:Section("HUD активных биндов")
+local bindHudGui, bindHudConn
+local function StopBindHUD()
+    if bindHudConn then
+        pcall(function() bindHudConn:Disconnect() end)
+        bindHudConn = nil
+    end
+    if bindHudGui then
+        pcall(function() bindHudGui:Destroy() end)
+        bindHudGui = nil
+    end
+end
+local function StartBindHUD()
+    StopBindHUD()
+    local panel = New("Frame", {
+        Name = "SiriusBindHUD", BackgroundColor3 = Theme.Background,
+        BackgroundTransparency = isLightTheme and 0.04 or 0.10,
+        BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -16, 0, 82), Size = UDim2.fromOffset(250, 214),
+        ZIndex = 70, ClipsDescendants = true,
+    }, ScreenGui)
+    bindHudGui = panel
+    Round(panel, 12)
+    local panelStroke = New("UIStroke", {Color = Theme.Accent, Thickness = 1.1, Transparency = 0.35}, panel)
+    local header = New("TextButton", {
+        Name = "BindHUDHeader", BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 30), Font = Enum.Font.GothamBold,
+        Text = "АКТИВНЫЕ БИНДЫ  ·  перетащи", TextColor3 = Theme.Text,
+        TextSize = 9, AutoButtonColor = false, ZIndex = 71,
+    }, panel)
+    Round(header, 10)
+    MakeDraggable(header, panel)
+    local scroll = New("ScrollingFrame", {
+        Name = "BindHUDList", BackgroundTransparency = 1, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(7, 35), Size = UDim2.new(1, -14, 1, -42),
+        ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 71,
+    }, panel)
+    New("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, scroll)
+    New("UIPadding", {PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 4)}, scroll)
+    local rows = {}
+    local lastSignature = ""
+    local elapsed = 0
+    local function rebuildRows(signature, entries)
+        for _, child in ipairs(scroll:GetChildren()) do
+            if child:IsA("TextLabel") then child:Destroy() end
+        end
+        table.clear(rows)
+        if #entries == 0 then
+            local empty = New("TextLabel", {
+                BackgroundTransparency = 1, Size = UDim2.new(1, -6, 0, 28),
+                Font = Enum.Font.Gotham, Text = "Нет назначенных биндов",
+                TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 72,
+            }, scroll)
+            rows.__empty = empty
+        else
+            for index, entry in ipairs(entries) do
+                local row = New("TextLabel", {
+                    BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.08,
+                    BorderSizePixel = 0, Size = UDim2.new(1, -4, 0, 25),
+                    Font = Enum.Font.GothamMedium, Text = "",
+                    TextColor3 = Theme.SubText, TextSize = 9,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = index, ZIndex = 72,
+                }, scroll)
+                Round(row, 6)
+                New("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
+                rows[entry.id] = row
+            end
+        end
+        lastSignature = signature
+    end
+    local function refresh()
+        if not panel.Parent then return end
+        local ids = {}
+        for id, bindName in pairs(Config.Binds) do
+            if Actions[id] and ParseBindName(bindName) then table.insert(ids, id) end
+        end
+        table.sort(ids)
+        local entries, signatureParts = {}, {}
+        for _, id in ipairs(ids) do
+            local key = Config.Binds[id]
+            local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
+                or (BindToggleObjects[id] and "Toggle" or "Press")
+            table.insert(entries, {id = id, key = key, mode = mode})
+            table.insert(signatureParts, id .. "=" .. key .. "/" .. mode)
+        end
+        local signature = table.concat(signatureParts, "|")
+        if signature ~= lastSignature then rebuildRows(signature, entries) end
+        for _, entry in ipairs(entries) do
+            local row = rows[entry.id]
+            if row and row.Parent then
+                local object = BindToggleObjects[entry.id]
+                local active = false
+                if entry.mode == "Always" then
+                    active = not object or object:Get() == true
+                elseif entry.mode == "Hold" then
+                    active = HeldBinds[entry.id] == true
+                elseif entry.mode == "Toggle" then
+                    active = object and object:Get() == true or false
+                end
+                local status = entry.mode == "Press" and "ГОТОВ"
+                    or active and "ВКЛ" or "ВЫКЛ"
+                row.Text = entry.key .. "   ·   " .. entry.id .. "   ·   " .. status
+                row.TextColor3 = active and Theme.Accent or Theme.SubText
+            end
+        end
+        local empty = rows.__empty
+        if empty and empty.Parent then empty.TextColor3 = Theme.SubText end
+    end
+    refresh()
+    bindHudConn = RunService.Heartbeat:Connect(function(dt)
+        elapsed += dt
+        if elapsed >= 0.25 then
+            elapsed = 0
+            refresh()
+        end
+    end)
+    Add(bindHudConn)
+    panelStroke.Color = Theme.Accent
+end
+UI_TABS.Settings:Toggle("Показывать HUD биндов", Config.BindHUDEnabled, function(on)
+    Config.BindHUDEnabled = on
+    if on then StartBindHUD() else StopBindHUD() end
+    SaveConfig()
+end)
+OnUnload(StopBindHUD)
 
 do
     local detectedSourcePath = type(ExecutorEnv.SiriusLoaderSourcePath) == "string" and ExecutorEnv.SiriusLoaderSourcePath or Config.SourceFilePath or ""
@@ -19061,6 +19191,15 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     updateMenuAnimationButton()
     Config.MenuBlurEnabled, Config.MenuBlurSize = true, 16
     Config.AutoUpdateInterval = 120
+    Config.BindHUDEnabled = false
+    StopBindHUD()
+    Config.HiddenTabs = {}
+    Config.SectionOrder = {}
+    for tabName, tabButton in pairs(UIState.TabButtons) do
+        if tabButton and tabButton.Parent then
+            tabButton.Visible = true
+        end
+    end
     selectedIntervalIndex = 2
     updateEnv.SiriusUpdateInterval = 120
     updateIntervalLabel()
