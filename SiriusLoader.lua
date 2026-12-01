@@ -15321,7 +15321,7 @@ UI_TABS.Utility:Button("Подключиться к недавнему серв�
     if not ok then Notify("Недавние серверы", tostring(err):sub(1, 120), 4, true) end
 end)
 UI_TABS.Utility:Button("Копировать список недавних серверов", function()
-    local payload = #Config.RecentServers > 0 and table.concat(Config.RecentServers, "\\n") or "Список пуст."
+    local payload = #Config.RecentServers > 0 and table.concat(Config.RecentServers, "\n") or "Список пуст."
     local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
     if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
     writer(payload)
