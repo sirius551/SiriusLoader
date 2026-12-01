@@ -18144,6 +18144,7 @@ end)()
 end)()
 -- ==================== SETTINGS MODULE ====================
 ;(function()
+local hiddenTabToggles = {}
 UI_TABS.Settings:Section("Обновления")
 UI_TABS.Settings:Button("Проверить обновления GitHub", function()
     local env = (getgenv and getgenv()) or _G
@@ -19301,7 +19302,7 @@ end, true)
 
 UI_TABS.Settings:Section("Видимость вкладок")
 UI_TABS.Settings:Label("Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными.")
-local hiddenTabToggles = {}
+table.clear(hiddenTabToggles)
 for _, tabName in ipairs(UIState.TabOrder) do
     if tabName ~= "Home" and tabName ~= "Settings" then
         hiddenTabToggles[tabName] = UI_TABS.Settings:Toggle("Показывать: " .. tabName, Config.HiddenTabs[tabName] ~= true, function(show)
