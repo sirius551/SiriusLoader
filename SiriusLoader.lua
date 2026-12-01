@@ -3633,19 +3633,6 @@ local FloatStroke = New("UIStroke", {Thickness = 1.7, Transparency = 0.12}, Floa
 BindAccent(FloatStroke, "Color")
 local FloatScale = New("UIScale", {Scale = 1}, FloatBtn)
 
--- Плавное появление FloatBtn (используется вместо резкого .Visible = true)
-ShowFloatBtn = function()
-    if not FloatBtn or not FloatBtn.Parent then return end
-    if FloatBtn.Visible then return end
-    FloatBtn.BackgroundTransparency = 1
-    FloatScale.Scale = 0.72
-    FloatBtn.TextTransparency = 1
-    FloatBtn.Visible = true
-    Tween(FloatBtn, 0.28, {BackgroundTransparency = 0.04}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-    Tween(FloatScale, 0.32, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-    Tween(FloatBtn, 0.22, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-end
-
 local FloatDot = New("Frame", {
     BackgroundColor3 = Color3.fromRGB(82, 220, 150),
     BorderSizePixel = 0,
