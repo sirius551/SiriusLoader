@@ -8407,39 +8407,10 @@ sprint = {
     touchInput = nil,
 }
 
--- Default keyboard bind is LeftShift. A custom bind in Config.Binds overrides it.
-local function getSprintKeyCode()
-    local bind = Config.Binds and Config.Binds[sprint.bindId]
-    local keyName = bind or "LeftShift"
-    local ok, keyCode = pcall(function() return Enum.KeyCode[keyName] end)
-    return ok and keyCode or Enum.KeyCode.LeftShift
-end
-
 sprintHeld = function()
     if not sprint or not sprint.enabled or UIS:GetFocusedTextBox() then return false end
-    if sprint.holding or sprint.keyHeld then return true end
-    local keyCode = getSprintKeyCode()
-    return keyCode ~= Enum.KeyCode.Unknown and UIS:IsKeyDown(keyCode) or false
+    return sprint.holding or sprint.keyHeld
 end
-
-local sprintInputConnections = {}
-table.insert(sprintInputConnections, UIS.InputBegan:Connect(function(input, gameProcessed)
-    if not sprint or not sprint.enabled or UIS:GetFocusedTextBox() then return end
-    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == getSprintKeyCode() then
-        sprint.keyHeld = true
-    end
-end))
-table.insert(sprintInputConnections, UIS.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Keyboard and sprint then
-        sprint.keyHeld = false
-    end
-end))
-table.insert(sprintInputConnections, UIS.WindowFocusReleased:Connect(function()
-    if sprint then sprint.keyHeld = false end
-end))
-table.insert(sprintInputConnections, UIS.TextBoxFocused:Connect(function()
-    if sprint then sprint.keyHeld = false end
-end))
 
 local function createMobileSprintButton()
     if sprint.mobileBtn then return end
@@ -8559,11 +8530,12 @@ UI_TABS.Movement:Toggle("Спринт", false, function(on)
     end
     if UIS.TouchEnabled then createMobileSprintButton() end
 end)
+UI_TABS.Movement:Keybind("Клавиша удержания спринта", "LeftShift", "Hold", function(isHeld)
+    sprint.keyHeld = isHeld == true and sprint.enabled
+end)
 OnUnload(function()
     destroyMobileSprintButton()
     sprint.keyHeld = false
-    for _, conn in ipairs(sprintInputConnections) do pcall(function() conn:Disconnect() end) end
-    table.clear(sprintInputConnections)
     local h = GetHum()
     if h and movementOverrideActive then h.WalkSpeed = baseWalkSpeed end
     restoreJumpSettings()
@@ -14008,7 +13980,11 @@ UI_TABS.Player:Toggle("Невидимый (тело, локально)", false, 
         end
         return
     end
-    invisConn = RunService.Heartbeat:Connect(function()
+    local invisElapsed = 0
+    invisConn = RunService.Heartbeat:Connect(function(dt)
+        invisElapsed += math.max(0, tonumber(dt) or 0)
+        if invisElapsed < 0.15 then return end
+        invisElapsed = 0
         local c = GetChar()
         if c then
             for _, p in ipairs(c:GetDescendants()) do
@@ -17404,7 +17380,11 @@ local toolPickConn
 UI_TABS.Client:Toggle("42. Авто-подбор инструментов", false, function(on)
     if toolPickConn then toolPickConn:Disconnect() toolPickConn = nil end
     if not on then return end
-    toolPickConn = RunService.Heartbeat:Connect(function()
+    local scanElapsed = 0
+    toolPickConn = RunService.Heartbeat:Connect(function(dt)
+        scanElapsed += math.max(0, tonumber(dt) or 0)
+        if scanElapsed < 0.20 then return end
+        scanElapsed = 0
         local r = GetRoot()
         if not r then return end
         for _, o in ipairs(workspace:GetChildren()) do
@@ -17500,15 +17480,20 @@ UI_TABS.Client:Toggle("47. Трекер HP с историей", false, function
     Round(barBg, 5)
     local barFill = New("Frame", {BackgroundColor3=Color3.fromRGB(80,220,80), BorderSizePixel=0, Size=UDim2.new(1,0,1,0), ZIndex=23}, barBg)
     Round(barFill, 5)
-    hpConn = RunService.Heartbeat:Connect(function()
+    local hpElapsed = 0
+    hpConn = RunService.Heartbeat:Connect(function(dt)
+        hpElapsed += math.max(0, tonumber(dt) or 0)
+        if hpElapsed < 0.12 then return end
+        hpElapsed %= 0.12
         local h = GetHum()
-        if not h then return end
+        if not h then
+            lbl.Text = "HP: --"
+            return
+        end
         local ratio = math.clamp(h.Health / math.max(h.MaxHealth, 1), 0, 1)
         lbl.Text = string.format("HP: %d / %d", math.floor(h.Health), math.floor(h.MaxHealth))
-        Tween(barFill, 0.1, {
-            Size = UDim2.new(ratio, 0, 1, 0),
-            BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.85, 0.9),
-        })
+        barFill.Size = UDim2.new(ratio, 0, 1, 0)
+        barFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.85, 0.9)
     end)
 end)
 OnUnload(function()
@@ -17517,41 +17502,48 @@ OnUnload(function()
 end)
 
 -- 48. Авто-уведомление при смерти персонажа
-local deathWatchConn
+local deathWatchConn, deathHumanoidConn
+local function stopDeathWatch()
+    if deathWatchConn then pcall(function() deathWatchConn:Disconnect() end) deathWatchConn = nil end
+    if deathHumanoidConn then pcall(function() deathHumanoidConn:Disconnect() end) deathHumanoidConn = nil end
+end
 UI_TABS.Client:Toggle("48. Уведомление при своей смерти", false, function(on)
-    if deathWatchConn then deathWatchConn:Disconnect() deathWatchConn = nil end
+    stopDeathWatch()
     if not on then return end
     local function watchChar(char)
+        if deathHumanoidConn then pcall(function() deathHumanoidConn:Disconnect() end) deathHumanoidConn = nil end
         local h = char and char:FindFirstChildOfClass("Humanoid")
         if h then
-            h.Died:Connect(function()
-                Notify("Смерть 💀", "Ты умер в " .. string.format("%.0f, %.0f, %.0f",
-                    (GetRoot() and GetRoot().Position.X or 0),
-                    (GetRoot() and GetRoot().Position.Y or 0),
-                    (GetRoot() and GetRoot().Position.Z or 0)), 5, true)
+            deathHumanoidConn = h.Died:Connect(function()
+                local root = GetRoot()
+                local position = root and root.Position or Vector3.zero
+                Notify("Смерть 💀", "Персонаж погиб в " .. string.format("%.0f, %.0f, %.0f",
+                    position.X, position.Y, position.Z), 5, true)
             end)
         end
     end
     if LocalPlayer.Character then watchChar(LocalPlayer.Character) end
     deathWatchConn = LocalPlayer.CharacterAdded:Connect(watchChar)
 end)
-OnUnload(function() if deathWatchConn then deathWatchConn:Disconnect() end end)
+OnUnload(stopDeathWatch)
 
 -- 49. Авто-уведомление при появлении нового игрока
-local joinWatchConn
+local joinWatchConn, leaveWatchConn
+local function stopJoinWatch()
+    if joinWatchConn then pcall(function() joinWatchConn:Disconnect() end) joinWatchConn = nil end
+    if leaveWatchConn then pcall(function() leaveWatchConn:Disconnect() end) leaveWatchConn = nil end
+end
 UI_TABS.Client:Toggle("49. Уведомление при входе/выходе игрока", false, function(on)
-    if joinWatchConn then joinWatchConn:Disconnect() joinWatchConn = nil end
+    stopJoinWatch()
     if not on then return end
     joinWatchConn = Players.PlayerAdded:Connect(function(p)
         Notify("➕ Вошёл", p.Name .. " (" .. p.DisplayName .. ")", 3)
     end)
-    local leaveConn = Players.PlayerRemoving:Connect(function(p)
+    leaveWatchConn = Players.PlayerRemoving:Connect(function(p)
         Notify("➖ Вышел", p.Name, 2)
     end)
-    -- При выключении отключаем оба
-    OnUnload(function() leaveConn:Disconnect() end)
 end)
-OnUnload(function() if joinWatchConn then joinWatchConn:Disconnect() end end)
+OnUnload(stopJoinWatch)
 
 -- 50. Мини-карта (dot-карта игроков)
 local mmConn, mmGui
@@ -17570,30 +17562,48 @@ UI_TABS.Client:Toggle("50. Мини-карта (точки игроков)", fal
     New("UIStroke", {Color=Color3.fromRGB(100,100,120), Thickness=1}, bg)
     local dots = {}
     local RANGE = 300
-    mmConn = RunService.Heartbeat:Connect(function()
+    local elapsed = 0
+    mmConn = RunService.Heartbeat:Connect(function(dt)
+        elapsed += math.max(0, tonumber(dt) or 0)
+        if elapsed < 0.10 then return end
+        elapsed %= 0.10
         local myRoot = GetRoot()
-        if not myRoot then return end
+        if not myRoot then
+            for _, dot in pairs(dots) do if dot and dot.Parent then dot.Visible = false end end
+            return
+        end
         local myPos = myRoot.Position
-        -- очищаем старые точки
-        for _, d in ipairs(dots) do d:Destroy() end
-        dots = {}
+        local activePlayers = {}
         for _, p in ipairs(Players:GetPlayers()) do
+            activePlayers[p] = true
             local char = p.Character
             local tr = char and char:FindFirstChild("HumanoidRootPart")
+            local dot = dots[p]
             if tr then
+                if not dot or not dot.Parent then
+                    dot = New("Frame", {
+                        BackgroundColor3 = p == LocalPlayer and Color3.fromRGB(80, 200, 255) or Color3.fromRGB(255, 80, 80),
+                        BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+                        Size = UDim2.fromOffset(p == LocalPlayer and 8 or 6, p == LocalPlayer and 8 or 6),
+                        ZIndex = 31,
+                    }, bg)
+                    Round(dot, 4)
+                    dots[p] = dot
+                end
                 local rel = tr.Position - myPos
                 local nx = math.clamp(rel.X / RANGE, -1, 1)
                 local nz = math.clamp(rel.Z / RANGE, -1, 1)
-                local col = (p == LocalPlayer) and Color3.fromRGB(80,200,255) or Color3.fromRGB(255,80,80)
-                local dot = New("Frame", {
-                    BackgroundColor3=col, BorderSizePixel=0,
-                    AnchorPoint=Vector2.new(0.5,0.5),
-                    Position=UDim2.new(0.5+nx*0.42, 0, 0.5+nz*0.42, 0),
-                    Size=UDim2.new(0, p==LocalPlayer and 8 or 6, 0, p==LocalPlayer and 8 or 6),
-                    ZIndex=31,
-                }, bg)
-                Round(dot, 4)
-                table.insert(dots, dot)
+                dot.Position = UDim2.new(0.5 + nx * 0.42, 0, 0.5 + nz * 0.42, 0)
+                dot.BackgroundColor3 = p == LocalPlayer and Color3.fromRGB(80, 200, 255) or Color3.fromRGB(255, 80, 80)
+                dot.Visible = true
+            elseif dot and dot.Parent then
+                dot.Visible = false
+            end
+        end
+        for player, dot in pairs(dots) do
+            if not activePlayers[player] then
+                if dot and dot.Parent then dot:Destroy() end
+                dots[player] = nil
             end
         end
     end)
