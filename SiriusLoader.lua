@@ -2143,7 +2143,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
     }, parent)
     Round(chip, 5)
     if toggleObject then
-        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -62, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
+        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -96, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
             if PinnedWidgets[id] then
@@ -2945,12 +2945,12 @@ local function CreateTab(name, icon)
         local bindChip = b:FindFirstChild("SiriusBindChip")
         if bindChip and bindChip:IsA("TextButton") then
             bindChip.Size = UDim2.fromOffset(40, 20)
-            bindChip.Position = UDim2.new(1, -4, 0.5, 0)
+            bindChip.Position = UDim2.new(1, -26, 0.5, 0)
         end
         local pin = New("TextButton", {
             Name = "SiriusScriptPin",
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0),
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -50, 0.5, 0),
             Size = UDim2.new(0, 20, 0, 20), Text = PinnedWidgets[id] and "★" or "☆",
             TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
         }, b)
@@ -3119,7 +3119,7 @@ local function CreateTab(name, icon)
         AttachBind(f, name .. "/" .. text, function()
             obj:Set(not state)
             Notify(text, state and "ВКЛ" or "ВЫКЛ", 1.2)
-        end, UDim2.new(1, -56, 0.5, 0), obj, text)
+        end, UDim2.new(1, -42, 0.5, 0), obj, text)
 
         render(false)
         if state then task.spawn(function() pcall(callback, state) end) end
