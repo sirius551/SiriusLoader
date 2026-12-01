@@ -3436,7 +3436,7 @@ local function SetVisible(v)
 
     if v then
         uiVisible = true
-        if FloatBtn and FloatBtn.Parent then ShowFloatBtn() end
+        if FloatBtn and FloatBtn.Parent and type(ShowFloatBtn) == "function" then ShowFloatBtn() end
         MainFrame.Visible = true
         -- Содержимое становится видимым сразу: окно раскрывается вокруг него,
         -- а ClipsDescendants аккуратно открывает функции по мере расширения окна.
@@ -3521,7 +3521,7 @@ local function SetVisible(v)
         if ActiveSliderDrag and ActiveSliderDrag.Release then pcall(ActiveSliderDrag.Release) end
         uiVisible = false
         Body.Visible = false
-        if FloatBtn then ShowFloatBtn() end
+        if FloatBtn and type(ShowFloatBtn) == "function" then ShowFloatBtn() end
         if mode == "none" then
             MainFrame.Visible = false
             MainFrame.Position = restingPosition
@@ -18500,7 +18500,7 @@ local function PlayInitialMenuEntrance()
         return ScreenGui.Parent ~= nil and MainFrame.Parent ~= nil
             and uiVisible and menuAnimationToken == entranceToken
     end
-    if FloatBtn and FloatBtn.Parent then ShowFloatBtn() end
+    if FloatBtn and FloatBtn.Parent and type(ShowFloatBtn) == "function" then ShowFloatBtn() end
     SetMenuBlur(true)
     MainFrame.Visible = true
     MainFrame.Position = UDim2.new(
@@ -18655,7 +18655,7 @@ WallpaperImage.ImageTransparency = isLightTheme and 1 or math.clamp(tonumber(Con
 ApplyWallpaper()
 
 task.spawn(function()
-    if FloatBtn and FloatBtn.Parent then ShowFloatBtn() end
+    if FloatBtn and FloatBtn.Parent and type(ShowFloatBtn) == "function" then ShowFloatBtn() end
 
     -- Даём скрипту завершить инициализацию. В это время плавающая кнопка уже работает.
     task.wait(2)
