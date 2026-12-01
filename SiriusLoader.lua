@@ -134,6 +134,7 @@ local Config = {
     ESPChamsGlowIntensity = 0.6,
     TutorialCompleted = false,
     ESPUnlimitedDistance = true,
+    ESPMinDistance = 0,
     ESPMaxDistance = 2000,
     ESPTrustedPlayers = {},
     FPSFilterEnabled = false,
@@ -180,7 +181,7 @@ local function ParseBindName(value)
     if type(value) ~= "string" or value == "" then return nil end
     local parts = string.split(value, "+")
     local keyName = parts[#parts]
-    if not Enum.KeyCode[keyName] then return nil end
+    if keyName == "" or keyName == "Unknown" or not Enum.KeyCode[keyName] then return nil end
     local modifiers = {Ctrl = false, Shift = false, Alt = false}
     for i = 1, #parts - 1 do
         local modifier = parts[i]
@@ -213,6 +214,7 @@ Config.TutorialCompleted = Config.TutorialCompleted == true
 Config.BlockGamePassPrompts = Config.BlockGamePassPrompts ~= false
 Config.ESPUnlimitedDistance = Config.ESPUnlimitedDistance ~= false
 Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 2000, 100, 10000)
+Config.ESPMinDistance = math.clamp(tonumber(Config.ESPMinDistance) or 0, 0, Config.ESPMaxDistance)
 Config.ESPTrustedPlayers = type(Config.ESPTrustedPlayers) == "table" and Config.ESPTrustedPlayers or {}
 Config.FPSOptions = type(Config.FPSOptions) == "table" and Config.FPSOptions or {}
 local validMenuAnimations = {book = true, zoom = true, slide = true, fade = true, none = true}
@@ -3840,7 +3842,15 @@ local function CreateTab(name, icon)
         end, decimals)
         local lowKey, highKey = name .. "/" .. tostring(text) .. " · от", name .. "/" .. tostring(text) .. " · до"
         WidgetRegistry[lowKey], WidgetRegistry[highKey] = nil, nil
-        local obj = {Kind = "range", Min = min, Max = max}
+        local obj = {Kind = "range", Min = min, Max = max, OnRelease = nil}
+        local function notifyRelease()
+            if type(obj.OnRelease) == "function" then
+                local ok, err = pcall(obj.OnRelease, low, high)
+                if not ok then warn("[SiriusLoader RangeSlider Release Error] " .. tostring(err)) end
+            end
+        end
+        lowSlider.OnRelease = notifyRelease
+        highSlider.OnRelease = notifyRelease
         function obj:Get() return {low, high} end
         function obj:Set(value, silent)
             if type(value) ~= "table" then return end
@@ -3925,8 +3935,8 @@ local function CreateTab(name, icon)
             refreshColor(false)
             return true
         end
-        hexBox.FocusLost:Connect(function(enterPressed)
-            if enterPressed and not parseHex() then
+        hexBox.FocusLost:Connect(function()
+            if not parseHex() then
                 Notify("Color Picker", "HEX должен быть в формате #RRGGBB", 3, true)
                 refreshColor(true)
             end
@@ -3949,8 +3959,19 @@ local function CreateTab(name, icon)
 
     function tab:SegmentedControl(text, options, defaultValue, callback)
         local choices = {}
+        local choiceLabels = {}
         for _, option in ipairs(type(options) == "table" and options or {}) do
-            table.insert(choices, tostring(option))
+            if type(option) == "table" then
+                local value = tostring(option.id or option.value or option.label or "")
+                if value ~= "" then
+                    table.insert(choices, value)
+                    choiceLabels[value] = tostring(option.label or option.name or value)
+                end
+            else
+                local value = tostring(option)
+                table.insert(choices, value)
+                choiceLabels[value] = value
+            end
         end
         local selected = tostring(defaultValue or choices[1] or "")
         local frame = New("Frame", {
@@ -3993,7 +4014,7 @@ local function CreateTab(name, icon)
                 BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
                 Position = UDim2.new((index - 1) / math.max(#choices, 1), 2, 0, 2),
                 Size = UDim2.new(1 / math.max(#choices, 1), -4, 1, -4),
-                Font = Enum.Font.GothamBold, Text = choice, TextColor3 = Theme.SubText,
+                Font = Enum.Font.GothamBold, Text = choiceLabels[choice] or choice, TextColor3 = Theme.SubText,
                 TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
             }, holder)
             Round(button, 6)
@@ -4899,7 +4920,7 @@ local ESPLayoutOffsets = {}
 local ESPIsTrusted, ESPHasLegitMovementOverride
 local MiscCountState = {gui = nil, connections = {}, leaveConn = nil}
 local MovementState = {zeroGravityEnabled = false, x4GravityEnabled = false, ApplyGravity = nil}
-local ESPMaxDistance = math.huge
+local ESPMinDistance, ESPMaxDistance = 0, math.huge
 local RunBasicTutorial
 local FPSSetMaster
 local ESPLineThickness, ESPBoxThickness = 1.5, 1.5
@@ -10209,7 +10230,7 @@ local function VFXUpdatePlayerOverlay()
                 end
                 local headPos = cam:WorldToViewportPoint(head.Position)
                 local distance = localRoot and (localRoot.Position - root.Position).Magnitude or math.huge
-                local inRange = distance <= ESPMaxDistance
+                local inRange = distance >= ESPMinDistance and distance <= ESPMaxDistance
                 local visible = intersectsViewport and inRange and bottomY > topY
                 if visible then
                     local manuallyMarked = ESPIsManualMarked and ESPIsManualMarked(player) or false
@@ -10717,6 +10738,8 @@ end)()
         end
         Config.ESPUnlimitedDistance = Config.ESPUnlimitedDistance ~= false
         Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 2000, 100, 10000)
+        Config.ESPMinDistance = math.clamp(tonumber(Config.ESPMinDistance) or 0, 0, Config.ESPMaxDistance)
+        ESPMinDistance = Config.ESPMinDistance
         local espUnlimitedDistance = Config.ESPUnlimitedDistance
         ESPMaxDistance = espUnlimitedDistance and math.huge or Config.ESPMaxDistance
         if tonumber(Config.ESPChamsFillVersion) ~= 2 then
@@ -10898,15 +10921,17 @@ end)()
             ESPMaxDistance = on and math.huge or Config.ESPMaxDistance
             SaveConfig()
         end)
-        local espDistanceSlider = UI_TABS.ESP:Slider(
-            VisualText("Дальность ESP (studs)", "ESP render distance (studs)"),
-            100, 10000, Config.ESPMaxDistance,
-            function(value)
-                Config.ESPMaxDistance = math.clamp(math.floor(value), 100, 10000)
+        local espDistanceRange = UI_TABS.ESP:RangeSlider(
+            VisualText("Диапазон ESP (studs)", "ESP distance range (studs)"),
+            0, 10000, Config.ESPMinDistance, Config.ESPMaxDistance,
+            function(minimum, maximum)
+                Config.ESPMinDistance = math.clamp(math.floor(minimum), 0, 10000)
+                Config.ESPMaxDistance = math.clamp(math.floor(maximum), 100, 10000)
+                ESPMinDistance = Config.ESPMinDistance
                 if not espUnlimitedDistance then ESPMaxDistance = Config.ESPMaxDistance end
             end
         )
-        espDistanceSlider.OnRelease = SaveConfig
+        espDistanceRange.OnRelease = SaveConfig
         UI_TABS.ESP:Toggle("Линии до игроков", false, function(on)
             VFX.Tracers = on
         end)
@@ -11011,13 +11036,15 @@ end)()
                 ESPRemoveChams(player)
                 return
             end
-            if ESPMaxDistance < math.huge then
+            do
                 local localRoot = GetRoot()
                 local targetRoot = character:FindFirstChild("HumanoidRootPart")
-                if localRoot and targetRoot
-                    and (localRoot.Position - targetRoot.Position).Magnitude > ESPMaxDistance then
-                    ESPRemoveChams(player)
-                    return
+                if localRoot and targetRoot then
+                    local distance = (localRoot.Position - targetRoot.Position).Magnitude
+                    if distance < ESPMinDistance or distance > ESPMaxDistance then
+                        ESPRemoveChams(player)
+                        return
+                    end
                 end
             end
 
@@ -11681,6 +11708,7 @@ end)()
         local selectedColorIndex = 1
         local selectedColorTarget = colorTargets[1].key
         local targetButtons, paletteButtons = {}, {}
+        local exactColorPicker
         local paletteContainer = (colorSection and colorSection.Content) or UI_TABS.ESP.Page
         UI_TABS.ESP.Order += 1
         local targetGrid = New("Frame", {
@@ -11730,6 +11758,7 @@ end)()
                 selectedColorTarget = target.key
                 refreshTargetButtons()
                 refreshPaletteButtons()
+                if exactColorPicker then exactColorPicker:Set(ESPColors[selectedColorTarget], true) end
             end)
             targetButtons[index] = targetButton
         end
@@ -11762,6 +11791,14 @@ end)()
         end
         refreshTargetButtons()
         refreshPaletteButtons()
+
+        exactColorPicker = UI_TABS.ESP:ColorPicker("Точный цвет ESP", ESPColors[selectedColorTarget], function(color)
+            ESPColors[selectedColorTarget] = color
+            saveESPColor(selectedColorTarget)
+            refreshPreview()
+            refreshAllESPVisuals()
+            refreshPaletteButtons()
+        end)
 
         local customESPHex = ""
         UI_TABS.ESP:Input("Свой HEX-цвет", "#66CCFF", function(value)
@@ -17486,11 +17523,12 @@ end)()
     UI_TABS.Diagnostics:Section("Состояние SiriusLoader")
     local logEntries = {}
     local logLimit = 180
-    local logFilter = "Все"
+    local logFilters = {INFO = true, WARN = true, ERROR = true}
     local diagnosticsClock = 0
     local runtimeLabel = UI_TABS.Diagnostics:Label("Ожидание диагностики...")
     local logLabel = UI_TABS.Diagnostics:Label("Журнал пока пуст.")
     local statusLabel = UI_TABS.Diagnostics:Label("Инициализация...")
+    local logUsage = UI_TABS.Diagnostics:ProgressBar("Заполненность журнала", 0, logLimit, 0)
     local function executorName()
         local name = "Неизвестен"
         if type(identifyexecutor) == "function" then
@@ -17542,19 +17580,22 @@ end)()
         local visible = {}
         for i = #logEntries, math.max(1, #logEntries - 39), -1 do
             local entry = logEntries[i]
-            local include = logFilter == "Все"
-                or (logFilter == "Ошибки" and entry.kind == "ERROR")
-                or (logFilter == "Предупреждения" and entry.kind == "WARN")
-                or (logFilter == "Информация" and entry.kind == "INFO")
+            local include = logFilters[entry.kind] == true
             if include then
                 table.insert(visible, string.format("[%s] %s  %s", entry.time, entry.kind, entry.message))
             end
         end
         logLabel.Text = #visible > 0 and table.concat(visible, "\n") or "Нет записей для выбранного фильтра."
+        logUsage:Set(#logEntries, true)
     end
     UI_TABS.Diagnostics:Section("Журнал событий")
-    UI_TABS.Diagnostics:Dropdown("Фильтр журнала", {"Все", "Ошибки", "Предупреждения", "Информация"}, "Все", function(value)
-        logFilter = value
+    UI_TABS.Diagnostics:MultiDropdown("Типы событий", {
+        {id = "INFO", label = "Информация"},
+        {id = "WARN", label = "Предупреждения"},
+        {id = "ERROR", label = "Ошибки"},
+    }, {"INFO", "WARN", "ERROR"}, function(values)
+        logFilters = {INFO = false, WARN = false, ERROR = false}
+        for _, value in ipairs(values) do logFilters[value] = true end
         refreshLog()
     end)
     UI_TABS.Diagnostics:Button("Скопировать журнал", function()
@@ -17709,6 +17750,14 @@ local sR = UI_TABS.Settings:Slider("Красный (R)", 0, 255, rgb[1], functio
 local sG = UI_TABS.Settings:Slider("Зелёный (G)", 0, 255, rgb[2], function(v) rgb[2] = v applyRGB() end)
 local sB = UI_TABS.Settings:Slider("Синий (B)", 0, 255, rgb[3], function(v) rgb[3] = v applyRGB() end)
 sR.OnRelease, sG.OnRelease, sB.OnRelease = SaveConfig, SaveConfig, SaveConfig
+UI_TABS.Settings:ColorPicker("Точный цвет акцента", Color3.fromRGB(rgb[1], rgb[2], rgb[3]), function(color)
+    setAccentModeSolid()
+    ApplyAccent(color, true)
+    rgb = {math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5)}
+    sR:Set(rgb[1], true)
+    sG:Set(rgb[2], true)
+    sB:Set(rgb[3], true)
+end)
 
 
 UI_TABS.Settings:Section("Кастомизация оформления")
@@ -18176,21 +18225,24 @@ local menuAnimationNames = {
     none = "Без анимации",
 }
 local menuAnimationOrder = {"book", "zoom", "slide", "fade", "none"}
-local menuAnimationButton
+local menuAnimationControl
 local function updateMenuAnimationButton()
-    if menuAnimationButton then
-        menuAnimationButton.Text = "Анимация меню: " .. (menuAnimationNames[Config.MenuAnimation] or "Раскрытие")
+    if menuAnimationControl then
+        menuAnimationControl:Set(Config.MenuAnimation, true)
     end
 end
-menuAnimationButton = UI_TABS.Settings:Button("Анимация меню: " .. (menuAnimationNames[Config.MenuAnimation] or "Раскрытие"), function()
-    local currentIndex = table.find(menuAnimationOrder, Config.MenuAnimation) or 1
-    local nextIndex = currentIndex % #menuAnimationOrder + 1
-    Config.MenuAnimation = menuAnimationOrder[nextIndex]
-    updateMenuAnimationButton()
+menuAnimationControl = UI_TABS.Settings:SegmentedControl("Анимация меню", {
+    {id = "book", label = VisualText("Раскрытие", "Unfold")},
+    {id = "zoom", label = VisualText("Масштаб", "Zoom")},
+    {id = "slide", label = VisualText("Сдвиг", "Slide")},
+    {id = "fade", label = VisualText("Плавное появление", "Fade")},
+    {id = "none", label = VisualText("Без анимации", "None")},
+}, Config.MenuAnimation, function(value)
+    Config.MenuAnimation = value
     SaveConfig()
     Notify("Анимация меню", menuAnimationNames[Config.MenuAnimation], 2, true)
-end, true)
-UI_TABS.Settings:Label("Кнопка выше переключает стиль появления и скрытия меню.")
+end)
+UI_TABS.Settings:Label("Стиль появления и скрытия меню.")
 
 UI_TABS.Settings:Section("Размытие фона")
 local menuBlurToggle = UI_TABS.Settings:Toggle(VisualText("Размытие за меню", "Blur behind menu"), Config.MenuBlurEnabled, function(on)
