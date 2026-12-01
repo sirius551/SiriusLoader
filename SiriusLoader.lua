@@ -2839,6 +2839,7 @@ local function CreateTab(name, icon)
                                 card.Size = oldCardSize
                                 card.LayoutOrder = oldOrder
                             end
+                            if target and target.Parent then target.LayoutOrder = targetOrder end
                             for _, entry in ipairs(zValues) do
                                 if entry.Object and entry.Object.Parent then entry.Object.ZIndex = entry.Z end
                             end
@@ -4188,6 +4189,7 @@ local function CreateTab(name, icon)
             local parts = string.split(keyName, "+")
             if input.KeyCode.Name == parts[#parts] then deactivate() end
         end))
+        local focusConn = Add(UIS.WindowFocusReleased:Connect(deactivate))
         local obj = {Kind = "keybind"}
         function obj:Get() return {key = keyName, mode = mode, enabled = enabled} end
         function obj:Set(value, silent)
@@ -4243,6 +4245,7 @@ local function CreateTab(name, icon)
         OnUnload(function()
             if beginConn then pcall(function() beginConn:Disconnect() end) end
             if endConn then pcall(function() endConn:Disconnect() end) end
+            if focusConn then pcall(function() focusConn:Disconnect() end) end
             if enabled and (mode == "Hold" or mode == "Always") then
                 enabled = false
                 fire(false)
@@ -14733,15 +14736,26 @@ UI_TABS.Utility:Button("Перезайти на сервер (Rejoin)", function
     game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
 end)
 UI_TABS.Utility:Button("Сменить сервер (Server Hop)", function()
-    local ok, res = pcall(function()
-        return HttpService:JSONDecode(game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)))
-    end)
-    if ok and res and res.data then
-        for _, s in ipairs(res.data) do
-            if s.id ~= game.JobId and s.playing < s.maxPlayers then
-                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, s.id, LocalPlayer)
-                return
-            end
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)
+    local fetchOk, source = pcall(FetchSource, url)
+    if not fetchOk or type(source) ~= "string" then
+        Notify("Server Hop", "Не удалось получить список серверов.", 4, true)
+        return
+    end
+    local decodeOk, data = pcall(function() return HttpService:JSONDecode(source) end)
+    if not decodeOk or type(data) ~= "table" or type(data.data) ~= "table" then
+        Notify("Server Hop", "Список серверов вернул некорректный ответ.", 4, true)
+        return
+    end
+    for _, server in ipairs(data.data) do
+        local playing = tonumber(server.playing) or 0
+        local capacity = tonumber(server.maxPlayers) or 0
+        if type(server.id) == "string" and server.id ~= game.JobId and playing < capacity then
+            local ok, err = pcall(function()
+                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, server.id, LocalPlayer)
+            end)
+            if not ok then Notify("Server Hop", tostring(err):sub(1, 120), 4, true) end
+            return
         end
     end
     Notify("Server Hop", "Подходящий сервер не найден", 3, true)
@@ -14749,7 +14763,9 @@ end)
 
 UI_TABS.Utility:Section("Браузер серверов")
 local serverBrowserOverlay
+local serverBrowserRequestToken = 0
 local function closeServerBrowser()
+    serverBrowserRequestToken += 1
     if serverBrowserOverlay then
         pcall(function() serverBrowserOverlay:Destroy() end)
         serverBrowserOverlay = nil
@@ -14757,6 +14773,7 @@ local function closeServerBrowser()
 end
 local function openServerBrowser()
     closeServerBrowser()
+    local browserToken = serverBrowserRequestToken
     local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
     local panelWidth = math.min(470, math.max(270, viewport.X - 24))
     local panelHeight = math.min(440, math.max(330, viewport.Y - 32))
@@ -14903,12 +14920,16 @@ local function openServerBrowser()
             end)
             url = url .. "&cursor=" .. encoded
         end
+        local requestToken = serverBrowserRequestToken
         task.spawn(function()
-            local source = FetchSource(url)
+            local fetchOk, source = pcall(FetchSource, url)
+            if requestToken ~= serverBrowserRequestToken or not status.Parent then return end
+            if not fetchOk then source = nil end
             local ok, data = pcall(function()
-                if type(source) ~= "string" then error("HTTP API недоступен") end
+                if type(source) ~= "string" or #source < 2 then error("HTTP API недоступен") end
                 return HttpService:JSONDecode(source)
             end)
+            if requestToken ~= serverBrowserRequestToken or not status.Parent then return end
             if not ok or type(data) ~= "table" or type(data.data) ~= "table" then
                 status.Text = "Не удалось получить серверы: " .. tostring(data):sub(1, 110)
                 loading = false
@@ -15000,7 +15021,11 @@ freecamToggle = UI_TABS.Utility:Toggle("Freecam", false, function(on)
     fc.originalCameraSubject = cam.CameraSubject
     fc.originalMouseBehavior = UIS.MouseBehavior
     fc.rootPart = r0
-    fc.rootWasAnchored = r0 and r0.Anchored or nil
+    if r0 then
+        fc.rootWasAnchored = r0.Anchored
+    else
+        fc.rootWasAnchored = nil
+    end
     cam.CameraType = Enum.CameraType.Scriptable
     if r0 then r0.Anchored = true end
     fc.characterConn = LocalPlayer.CharacterAdded:Connect(function()
@@ -15041,6 +15066,9 @@ freecamToggle = UI_TABS.Utility:Toggle("Freecam", false, function(on)
     end
 
     fc.conn = RunService.RenderStepped:Connect(function(dt)
+        if not fc.active then return end
+        local activeCamera = workspace.CurrentCamera
+        if not activeCamera then return end
         local rot = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0)
         if isMobile then
             local h = GetHum()
@@ -15067,13 +15095,10 @@ freecamToggle = UI_TABS.Utility:Toggle("Freecam", false, function(on)
             local spd = fc.speed * (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 3 or 1)
             if mv.Magnitude > 0 then pos += rot:VectorToWorldSpace(mv.Unit) * spd * dt end
         end
-        local currentCamera = workspace.CurrentCamera
-        if currentCamera then
-            if currentCamera.CameraType ~= Enum.CameraType.Scriptable then
-                currentCamera.CameraType = Enum.CameraType.Scriptable
-            end
-            currentCamera.CFrame = CFrame.new(pos) * rot
+        if activeCamera.CameraType ~= Enum.CameraType.Scriptable then
+            activeCamera.CameraType = Enum.CameraType.Scriptable
         end
+        activeCamera.CFrame = CFrame.new(pos) * rot
     end)
 end)
 OnUnload(StopFreecam)
