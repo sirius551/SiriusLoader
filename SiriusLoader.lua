@@ -108,6 +108,8 @@ local Config = {
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
+    FavoriteServers = {},
+    RecentServers = {},
     Language = nil,
     LightTheme = false,
     WallpaperId = "",
@@ -196,6 +198,24 @@ Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or 
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
+Config.FavoriteServers = type(Config.FavoriteServers) == "table" and Config.FavoriteServers or {}
+Config.RecentServers = type(Config.RecentServers) == "table" and Config.RecentServers or {}
+do
+    local cleaned, seen = {}, {}
+    for _, serverId in ipairs(Config.RecentServers) do
+        if type(serverId) == "string" and serverId ~= "" and not seen[serverId] then
+            seen[serverId] = true
+            table.insert(cleaned, serverId)
+            if #cleaned >= 10 then break end
+        end
+    end
+    Config.RecentServers = cleaned
+    for serverId, isFavorite in pairs(Config.FavoriteServers) do
+        if type(serverId) ~= "string" or isFavorite ~= true then
+            Config.FavoriteServers[serverId] = nil
+        end
+    end
+end
 for bindId, keyName in pairs(Config.Binds) do
     if type(bindId) ~= "string" or not ParseBindName(keyName) then
         Config.Binds[bindId] = nil
@@ -15132,10 +15152,16 @@ local function openServerBrowser()
     end
     local function renderServers()
         for _, child in ipairs(scroll:GetChildren()) do
-            if child:IsA("TextButton") or child.Name == "ServerBrowserEmpty" then child:Destroy() end
+            if child:IsA("Frame") and child.Name == "ServerBrowserRow"
+                or child:IsA("TextButton") or child.Name == "ServerBrowserEmpty" then child:Destroy() end
         end
         local query = string.lower(tostring(searchBox.Text or ""))
-        table.sort(servers, function(a, b) return serverScore(a) < serverScore(b) end)
+        table.sort(servers, function(a, b)
+            local favoriteA = Config.FavoriteServers[tostring(a.id)] == true
+            local favoriteB = Config.FavoriteServers[tostring(b.id)] == true
+            if favoriteA ~= favoriteB then return favoriteA end
+            return serverScore(a) < serverScore(b)
+        end)
         local shown = 0
         for _, server in ipairs(servers) do
             local id = tostring(server.id or "")
@@ -15143,18 +15169,61 @@ local function openServerBrowser()
                 shown += 1
                 local playing = tonumber(server.playing) or 0
                 local maxPlayers = tonumber(server.maxPlayers) or 0
-                local row = New("TextButton", {
+                local row = New("Frame", {
+                    Name = "ServerBrowserRow",
                     BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-                    Size = UDim2.new(1, -10, 0, 36), LayoutOrder = shown,
-                    Font = Enum.Font.GothamMedium,
-                    Text = string.format("  %d / %d игроков     ·     %s", playing, maxPlayers, id:sub(1, 14)),
-                    TextColor3 = Theme.Text, TextSize = 9,
-                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-                    AutoButtonColor = false, ZIndex = 933,
+                    Size = UDim2.new(1, -10, 0, 38), LayoutOrder = shown, ZIndex = 933,
                 }, scroll)
                 Round(row, 6)
-                row.MouseButton1Click:Connect(function()
+                local serverLabel = New("TextLabel", {
+                    BackgroundTransparency = 1, Position = UDim2.new(0, 9, 0, 0),
+                    Size = UDim2.new(1, -112, 1, 0), Font = Enum.Font.GothamMedium,
+                    Text = string.format("%d / %d игроков  ·  %s", playing, maxPlayers, id:sub(1, 12)),
+                    TextColor3 = Theme.Text, TextSize = 9,
+                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+                    ZIndex = 934,
+                }, row)
+                local favorite = Config.FavoriteServers[id] == true
+                local favoriteButton = New("TextButton", {
+                    BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+                    AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -48, 0.5, 0),
+                    Size = UDim2.fromOffset(30, 26),
+                    Font = Enum.Font.GothamBold, Text = favorite and "★" or "☆",
+                    TextColor3 = Theme.Accent, TextSize = 14, AutoButtonColor = false, ZIndex = 935,
+                }, row)
+                Round(favoriteButton, 6)
+                favoriteButton.MouseButton1Click:Connect(function()
+                    if Config.FavoriteServers[id] then
+                        Config.FavoriteServers[id] = nil
+                        favoriteButton.Text = "☆"
+                    else
+                        Config.FavoriteServers[id] = true
+                        favoriteButton.Text = "★"
+                    end
+                    SaveConfig()
+                    renderServers()
+                end)
+                local joinButton = New("TextButton", {
+                    BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
+                    AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0),
+                    Size = UDim2.fromOffset(36, 26),
+                    Font = Enum.Font.GothamBold, Text = "Войти",
+                    TextColor3 = Color3.new(1, 1, 1), TextSize = 8, AutoButtonColor = false, ZIndex = 935,
+                }, row)
+                Round(joinButton, 6)
+                joinButton.MouseButton1Click:Connect(function()
                     if loading then return end
+                    local recent, seen = {}, {[id] = true}
+                    table.insert(recent, id)
+                    for _, previousId in ipairs(Config.RecentServers) do
+                        if type(previousId) == "string" and previousId ~= id and not seen[previousId] then
+                            seen[previousId] = true
+                            table.insert(recent, previousId)
+                            if #recent >= 10 then break end
+                        end
+                    end
+                    Config.RecentServers = recent
+                    SaveConfig()
                     status.Text = "Подключение к серверу..."
                     local ok, err = pcall(function()
                         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LocalPlayer)
@@ -15230,6 +15299,42 @@ local function openServerBrowser()
 end
 UI_TABS.Utility:Button("Открыть браузер серверов", openServerBrowser, true)
 OnUnload(closeServerBrowser)
+
+UI_TABS.Utility:Section("Избранное и недавние серверы")
+local selectedRecentServer = Config.RecentServers[1] or ""
+local recentServerDropdown = UI_TABS.Utility:Dropdown("Недавний сервер", Config.RecentServers,
+    selectedRecentServer, function(value)
+        selectedRecentServer = tostring(value or "")
+    end)
+UI_TABS.Utility:Button("Подключиться к недавнему серверу", function()
+    if selectedRecentServer == "" then
+        Notify("Недавние серверы", "Список пока пуст.", 3, true)
+        return
+    end
+    if selectedRecentServer == game.JobId then
+        Notify("Недавние серверы", "Ты уже находишься на этом сервере.", 3, true)
+        return
+    end
+    local ok, err = pcall(function()
+        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, selectedRecentServer, LocalPlayer)
+    end)
+    if not ok then Notify("Недавние серверы", tostring(err):sub(1, 120), 4, true) end
+end)
+UI_TABS.Utility:Button("Копировать список недавних серверов", function()
+    local payload = #Config.RecentServers > 0 and table.concat(Config.RecentServers, "\\n") or "Список пуст."
+    local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
+    if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
+    writer(payload)
+    Notify("Недавние серверы", "Список скопирован.", 2)
+end, true)
+UI_TABS.Utility:Button("Очистить недавние серверы", function()
+    table.clear(Config.RecentServers)
+    selectedRecentServer = ""
+    recentServerDropdown:SetOptions({})
+    recentServerDropdown:Set("", true)
+    SaveConfig()
+    Notify("Недавние серверы", "Список очищен.", 2)
+end, true)
 
 UI_TABS.Utility:Section("Камера")
 -- Freecam: ПК — ПКМ + WASD/E/Q (Shift быстрее); телефон — джойстик + свайп по экрану + кнопки ▲▼
