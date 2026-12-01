@@ -4145,14 +4145,14 @@ local function CreateTab(name, icon)
                 if not ok then warn("[SiriusLoader Keybind Error] " .. tostring(text) .. ": " .. tostring(err)) end
             end
         end
-        local function hasModifier(name)
+        local function hasModifier(name, baseKey)
             local pairsByName = {
                 Ctrl = {Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl},
                 Shift = {Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift},
                 Alt = {Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt},
             }
             for _, code in ipairs(pairsByName[name] or {}) do
-                if UIS:IsKeyDown(code) then return true end
+                if code.Name ~= baseKey and UIS:IsKeyDown(code) then return true end
             end
             return false
         end
@@ -4163,9 +4163,9 @@ local function CreateTab(name, icon)
             if input.KeyCode.Name ~= expectedKey then return false end
             local expected = {Ctrl = false, Shift = false, Alt = false}
             for i = 1, #parts - 1 do expected[parts[i]] = true end
-            return hasModifier("Ctrl") == expected.Ctrl
-                and hasModifier("Shift") == expected.Shift
-                and hasModifier("Alt") == expected.Alt
+            return hasModifier("Ctrl", expectedKey) == expected.Ctrl
+                and hasModifier("Shift", expectedKey) == expected.Shift
+                and hasModifier("Alt", expectedKey) == expected.Alt
         end
         local function activate()
             if mode == "Hold" then
@@ -4187,7 +4187,12 @@ local function CreateTab(name, icon)
         local endConn = Add(UIS.InputEnded:Connect(function(input)
             if input.UserInputType ~= Enum.UserInputType.Keyboard or mode ~= "Hold" then return end
             local parts = string.split(keyName, "+")
-            if input.KeyCode.Name == parts[#parts] then deactivate() end
+            local released = input.KeyCode.Name
+            local releasesTrigger = released == parts[#parts]
+            local releasesModifier = (released == "LeftControl" or released == "RightControl") and table.find(parts, "Ctrl")
+                or (released == "LeftShift" or released == "RightShift") and table.find(parts, "Shift")
+                or (released == "LeftAlt" or released == "RightAlt") and table.find(parts, "Alt")
+            if releasesTrigger or releasesModifier then deactivate() end
         end))
         local focusConn = Add(UIS.WindowFocusReleased:Connect(deactivate))
         local obj = {Kind = "keybind"}
@@ -4695,13 +4700,16 @@ Add(UIS.InputBegan:Connect(function(input, gpe)
     end
 
     if gpe then return end
-    local function modifierDown(kind)
+    local function modifierDown(kind, baseKey)
         if kind == "Ctrl" then
-            return UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl)
+            return (baseKey ~= "LeftControl" and UIS:IsKeyDown(Enum.KeyCode.LeftControl))
+                or (baseKey ~= "RightControl" and UIS:IsKeyDown(Enum.KeyCode.RightControl))
         elseif kind == "Shift" then
-            return UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+            return (baseKey ~= "LeftShift" and UIS:IsKeyDown(Enum.KeyCode.LeftShift))
+                or (baseKey ~= "RightShift" and UIS:IsKeyDown(Enum.KeyCode.RightShift))
         elseif kind == "Alt" then
-            return UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)
+            return (baseKey ~= "LeftAlt" and UIS:IsKeyDown(Enum.KeyCode.LeftAlt))
+                or (baseKey ~= "RightAlt" and UIS:IsKeyDown(Enum.KeyCode.RightAlt))
         end
         return false
     end
@@ -4709,9 +4717,9 @@ Add(UIS.InputBegan:Connect(function(input, gpe)
         local baseKey, modifiers = ParseBindName(bindName)
         if baseKey == kn and Actions[id] then
             local matches = modifiers
-                and modifierDown("Ctrl") == modifiers.Ctrl
-                and modifierDown("Shift") == modifiers.Shift
-                and modifierDown("Alt") == modifiers.Alt
+                and modifierDown("Ctrl", baseKey) == modifiers.Ctrl
+                and modifierDown("Shift", baseKey) == modifiers.Shift
+                and modifierDown("Alt", baseKey) == modifiers.Alt
             if matches then
                 local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
                     or (BindToggleObjects[id] and "Toggle" or "Press")
@@ -4736,8 +4744,13 @@ Add(UIS.InputEnded:Connect(function(input)
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
     local releasedKey = input.KeyCode.Name
     for id in pairs(HeldBinds) do
-        local baseKey = ParseBindName(Config.Binds[id])
-        if baseKey == releasedKey then
+        local baseKey, modifiers = ParseBindName(Config.Binds[id])
+        local modifierReleased = modifiers and (
+            ((releasedKey == "LeftControl" or releasedKey == "RightControl") and modifiers.Ctrl)
+            or ((releasedKey == "LeftShift" or releasedKey == "RightShift") and modifiers.Shift)
+            or ((releasedKey == "LeftAlt" or releasedKey == "RightAlt") and modifiers.Alt)
+        )
+        if baseKey == releasedKey or modifierReleased then
             HeldBinds[id] = nil
             local toggleObject = BindToggleObjects[id]
             if toggleObject then toggleObject:Set(false) end
@@ -8530,7 +8543,7 @@ UI_TABS.Movement:Toggle("Спринт", false, function(on)
     end
     if UIS.TouchEnabled then createMobileSprintButton() end
 end)
-UI_TABS.Movement:Keybind("Клавиша удержания спринта", "LeftShift", "Hold", function(isHeld)
+UI_TABS.Movement:Keybind("Клавиша удержания спринта", Config.Binds[sprint.bindId] or "LeftShift", "Hold", function(isHeld)
     sprint.keyHeld = isHeld == true and sprint.enabled
 end)
 OnUnload(function()
