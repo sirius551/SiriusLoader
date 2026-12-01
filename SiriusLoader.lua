@@ -2752,22 +2752,23 @@ local function CreateTab(name, icon)
                     local oldOrder, targetOrder = card.LayoutOrder, target.LayoutOrder
                     local startPosition = card.AbsolutePosition
                     local cardSize = card.AbsoluteSize
+                    local placeholder, overlay = nil, nil
+                    local zValues = {}
                     local success, err = pcall(function()
                         -- Placeholder keeps the list layout stable while the real card
                         -- temporarily travels above the UI to its new position.
-                        local placeholder = New("Frame", {
+                        placeholder = New("Frame", {
                             Name = "SiriusSectionPlaceholder",
                             BackgroundTransparency = 1, BorderSizePixel = 0,
                             Size = UDim2.new(1, 0, 0, math.max(1, cardSize.Y)),
                             LayoutOrder = targetOrder,
                         }, originalParent)
-                        local overlay = New("Frame", {
+                        overlay = New("Frame", {
                             Name = "SiriusSectionMoveOverlay",
                             BackgroundTransparency = 1, BorderSizePixel = 0,
                             Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, 0, 1, 0),
                             ZIndex = 950,
                         }, ScreenGui)
-                        local zValues = {}
                         local function raise(instance)
                             if instance:IsA("GuiObject") then
                                 table.insert(zValues, {Object = instance, Z = instance.ZIndex})
@@ -2825,7 +2826,16 @@ local function CreateTab(name, icon)
                                 card.AnchorPoint = oldCardAnchor
                                 card.Size = oldCardSize
                                 card.LayoutOrder = oldOrder
+                            elseif card and card.Parent == originalParent then
+                                card.AnchorPoint = oldCardAnchor
+                                card.Size = oldCardSize
+                                card.LayoutOrder = oldOrder
                             end
+                            for _, entry in ipairs(zValues) do
+                                if entry.Object and entry.Object.Parent then entry.Object.ZIndex = entry.Z end
+                            end
+                            if placeholder and placeholder.Parent then placeholder:Destroy() end
+                            if overlay and overlay.Parent then overlay:Destroy() end
                         end)
                     end
                     sectionMoveBusy = false
@@ -3477,7 +3487,7 @@ local function CreateTab(name, icon)
                 displayText = displayText:gsub("0+$", ""):gsub("%.$", "")
             end
             valLabel.Text = displayText
-            if not silent then
+            if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, value)
                 if not ok then warn("[ScriptHub Slider Error]: " .. text .. " -> " .. tostring(err)) end
             end
@@ -3690,7 +3700,9 @@ local function CreateTab(name, icon)
         end
         local function renderOptions(list, searchBox, scroll, layout)
             for _, child in ipairs(scroll:GetChildren()) do
-                if child:IsA("TextButton") then child:Destroy() end
+                if child:IsA("TextButton") or child.Name == "SiriusChoiceEmpty" then
+                    child:Destroy()
+                end
             end
             local query = string.lower(tostring(searchBox.Text or ""))
             local order = 0
@@ -3729,6 +3741,7 @@ local function CreateTab(name, icon)
             end
             if order == 0 then
                 local empty = New("TextLabel", {
+                    Name = "SiriusChoiceEmpty",
                     BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 30),
                     Font = Enum.Font.Gotham, Text = "Ничего не найдено",
                     TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 904,
@@ -3974,6 +3987,7 @@ local function CreateTab(name, icon)
             end
         end
         local selected = tostring(defaultValue or choices[1] or "")
+        if not table.find(choices, selected) then selected = choices[1] or "" end
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
             BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = nextOrder(),
@@ -4174,7 +4188,10 @@ local function CreateTab(name, icon)
             if nextKey == "" or ParseBindName(nextKey) then keyName = nextKey end
             local nextMode = tostring(value.mode or mode)
             if table.find(modes, nextMode) then
-                if mode == "Always" and nextMode ~= "Always" then enabled = false if not silent then fire(false) end end
+                if (mode == "Always" or mode == "Hold") and nextMode ~= mode and enabled then
+                    enabled = false
+                    if not silent then fire(false) end
+                end
                 mode = nextMode
             end
             enabled = mode == "Always" or (mode == "Toggle" and value.enabled == true)
@@ -4205,10 +4222,14 @@ local function CreateTab(name, icon)
             local oldMode = mode
             local index = table.find(modes, mode) or 1
             mode = modes[index % #modes + 1]
-            if oldMode == "Always" and mode ~= "Always" then enabled = false fire(false) end
+            if (oldMode == "Always" or oldMode == "Hold") and mode ~= oldMode and enabled then
+                enabled = false
+                fire(false)
+            end
             if mode == "Always" then enabled = true fire(true) end
             modeButton.Text = mode
         end)
+        if mode == "Always" then task.defer(function() if frame.Parent and enabled then fire(true) end end) end
         register(frame, text)
         WidgetRegistry[name .. "/" .. text] = obj
         OnUnload(function()
@@ -17629,6 +17650,15 @@ end)()
     statusLabel.Text = makeReport()
     refreshRuntime()
     refreshLog()
+    local logRefreshPending = false
+    local function queueLogRefresh()
+        if logRefreshPending or Unloading then return end
+        logRefreshPending = true
+        task.delay(0.15, function()
+            logRefreshPending = false
+            if not Unloading and ScreenGui and ScreenGui.Parent then refreshLog() end
+        end)
+    end
 
     local okLog, logService = pcall(function() return game:GetService("LogService") end)
     if okLog and logService then
@@ -17643,7 +17673,7 @@ end)()
                 message = tostring(message):gsub("[\r\n]+", " "):sub(1, 260),
             })
             while #logEntries > logLimit do table.remove(logEntries, 1) end
-            refreshLog()
+            queueLogRefresh()
         end))
     else
         table.insert(logEntries, {time = os.date("%H:%M:%S"), kind = "WARN", message = "LogService.MessageOut недоступен"})
