@@ -101,6 +101,7 @@ local Config = {
     ToggleKey = "RightShift",
     BlockGamePassPrompts = true,
     Notifications = true,
+    DashboardCardOrder = {},
     Binds = {},
     BindModes = {},
     BindHUDEnabled = false,
@@ -3143,13 +3144,29 @@ local function CreateTab(name, icon)
         end)
 
         local function run()
+            if type(callback) ~= "function" then
+                local message = "Button '" .. tostring(text) .. "' has no callback (nil)"
+                warn("[SiriusLoader Callback Guard] " .. message)
+                Notify("Ошибка обработчика", message, 5, true)
+                return false
+            end
             task.spawn(function()
-                local ok, err = pcall(callback)
+                local ok, err = xpcall(callback, function(problem)
+                    local message = tostring(problem)
+                    local trace = ""
+                    if type(debug) == "table" and type(debug.traceback) == "function" then
+                        local traceOk, result = pcall(debug.traceback, message, 2)
+                        if traceOk then trace = tostring(result) end
+                    end
+                    return trace ~= "" and trace or message
+                end)
                 if not ok then
-                    warn("[ScriptHub Error]: " .. text .. " -> " .. tostring(err))
-                    Notify("Ошибка", text .. ": " .. tostring(err):sub(1, 120), 5, true)
+                    local message = "[SiriusLoader Button] " .. tostring(text) .. " -> " .. tostring(err)
+                    warn(message)
+                    Notify("Ошибка", tostring(text) .. ": " .. tostring(err):sub(1, 180), 6, true)
                 end
             end)
+            return true
         end
 
         b.MouseButton1Click:Connect(function()
@@ -5554,17 +5571,223 @@ local UI_TABS = {
     end)
 end)()
 
+
+-- ==================== DEBUG CONSOLE / RUNTIME DIAGNOSTICS ====================
+;(function()
+    local logs = {}
+    local MAX_LOGS = 120
+    local oldWarn = warn
+    local function push(level, message)
+        local entry = {time = os.date("%H:%M:%S"), level = tostring(level), message = tostring(message)}
+        table.insert(logs, entry)
+        while #logs > MAX_LOGS do table.remove(logs, 1) end
+    end
+    local function debugString(value)
+        local ok, result = pcall(tostring, value)
+        return ok and result or "<unprintable error>"
+    end
+    local function capture(level, ...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[i] = debugString(select(i, ...)) end
+        push(level, table.concat(parts, " "))
+    end
+    local consoleOpen = false
+    local overlay
+    local function closeConsole()
+        consoleOpen = false
+        if overlay then pcall(function() overlay:Destroy() end) overlay = nil end
+    end
+    local consoleRefresh
+    local function openConsole()
+        if consoleOpen then closeConsole() return end
+        consoleOpen = true
+        local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+        local width = math.min(650, math.max(280, viewport.X - 24))
+        local height = math.min(430, math.max(250, viewport.Y - 30))
+        overlay = New("Frame", {
+            Name = "SiriusDebugConsoleOverlay", BackgroundColor3 = Color3.new(0,0,0),
+            BackgroundTransparency = 0.28, BorderSizePixel = 0, Size = UDim2.new(1,0,1,0), ZIndex = 9700,
+        }, ScreenGui)
+        local card = New("Frame", {
+            Name = "SiriusDebugConsole", AnchorPoint = Vector2.new(0.5,0.5),
+            Position = UDim2.new(0.5,0,0.5,0), Size = UDim2.fromOffset(width,height),
+            BackgroundColor3 = Theme.Background, BorderSizePixel = 0, ZIndex = 9701,
+        }, overlay)
+        Round(card, 12)
+        New("UIStroke", {Color = Theme.Accent, Transparency = 0.25, Thickness = 1.2}, card)
+        local header = New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(14,8), Size = UDim2.new(1,-110,0,28),
+            Font = Enum.Font.GothamBold, Text = "DEBUG CONSOLE  /  RUNTIME LOG",
+            TextColor3 = Theme.Text, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9702,
+        }, card)
+        local function actionButton(caption, x, callback)
+            local button = New("TextButton", {
+                BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+                Position = UDim2.new(1,x,0,8), AnchorPoint = Vector2.new(1,0),
+                Size = UDim2.fromOffset(52,26), Font = Enum.Font.GothamBold,
+                Text = caption, TextColor3 = Theme.Text, TextSize = 10, ZIndex = 9703,
+            }, card)
+            Round(button,6)
+            button.MouseButton1Click:Connect(callback)
+            return button
+        end
+        local scroll = New("ScrollingFrame", {
+            BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.15, BorderSizePixel = 0,
+            Position = UDim2.fromOffset(10,44), Size = UDim2.new(1,-20,1,-54),
+            ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.Accent,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 9702,
+        }, card)
+        Round(scroll,8)
+        local layout = New("UIListLayout", {Padding = UDim.new(0,3), SortOrder = Enum.SortOrder.LayoutOrder}, scroll)
+        New("UIPadding", {PaddingTop = UDim.new(0,6), PaddingBottom = UDim.new(0,6), PaddingLeft = UDim.new(0,7), PaddingRight = UDim.new(0,7)}, scroll)
+        local function render()
+            if not scroll or not scroll.Parent then return end
+            for _, child in ipairs(scroll:GetChildren()) do
+                if child:IsA("TextLabel") then child:Destroy() end
+            end
+            for i, entry in ipairs(logs) do
+                local color = entry.level == "ERROR" and Color3.fromRGB(255,105,110)
+                    or entry.level == "WARN" and Color3.fromRGB(245,190,90) or Theme.SubText
+                New("TextLabel", {
+                    BackgroundTransparency = 1, Size = UDim2.new(1,-4,0,0), AutomaticSize = Enum.AutomaticSize.Y,
+                    Font = Enum.Font.Code, Text = string.format("[%s] [%s] %s", entry.time, entry.level, entry.message),
+                    TextColor3 = color, TextSize = 10, TextWrapped = true,
+                    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+                    LayoutOrder = i, ZIndex = 9703,
+                }, scroll)
+            end
+            task.defer(function()
+                if scroll and scroll.Parent then scroll.CanvasPosition = Vector2.new(0, math.max(0, layout.AbsoluteContentSize.Y)) end
+            end)
+        end
+        consoleRefresh = render
+        actionButton("CLR", -68, function() table.clear(logs) render() end)
+        actionButton("×", -10, closeConsole)
+        render()
+    end
+    local function log(level, ...)
+        capture(level, ...)
+        if consoleOpen and type(consoleRefresh) == "function" then
+            task.defer(consoleRefresh)
+        end
+    end
+    local oldPrint, oldWarn, oldError = print, warn, error
+    local function installGlobal(name, value, original)
+        local ok = pcall(function() _G[name] = value end)
+        if ok then OnUnload(function() pcall(function() _G[name] = original end) end) end
+        return ok
+    end
+    if type(oldPrint) == "function" then
+        installGlobal("print", function(...) log("INFO", ...); return oldPrint(...) end, oldPrint)
+    end
+    if type(oldWarn) == "function" then
+        installGlobal("warn", function(...) log("WARN", ...); return oldWarn(...) end, oldWarn)
+    end
+    if type(oldError) == "function" then
+        installGlobal("error", function(message, level)
+            log("ERROR", debugString(message))
+            return oldError(message, level)
+        end, oldError)
+    end
+    local debugTab = UI_TABS.Diagnostics
+    debugTab:Section("Runtime diagnostics")
+    debugTab:Label("Локальные print / warn / error. Консоль не перехватывает ошибки до загрузки этого раздела.")
+    debugTab:Button("Открыть Debug Console", openConsole, true)
+    debugTab:Button("Очистить журнал", function() table.clear(logs) Notify("Diagnostics", "Журнал очищен", 2) end, true)
+    debugTab:Label("Лимит журнала: 120 последних записей. Ошибки функций UI дополнительно выводятся в Output.")
+    OnUnload(closeConsole)
+end)()
+
 -- ==================== HOME DASHBOARD ====================
 ;(function()
-    local function makeCard(height, order, accent)
+    local dashboardOrderKey = "Home/DashboardCards"
+    local savedOrder = type(Config.DashboardCardOrder) == "table" and Config.DashboardCardOrder or {}
+    local cardsById = {}
+    local draggingCard, dragStartY, dragStartOrder = nil, nil, nil
+
+    local function saveDashboardOrder()
+        local order = {}
+        for _, child in ipairs(UI_TABS.Home.Page:GetChildren()) do
+            local id = child:GetAttribute("SiriusDashboardCardId")
+            if id then table.insert(order, id) end
+        end
+        Config.DashboardCardOrder = order
+        SaveConfig()
+    end
+
+    local function applyDashboardOrder()
+        local position = {}
+        for index, id in ipairs(savedOrder) do position[id] = index end
+        local unknown = {}
+        for id in pairs(cardsById) do
+            if not position[id] then table.insert(unknown, id) end
+        end
+        table.sort(unknown)
+        for _, id in ipairs(unknown) do
+            table.insert(savedOrder, id)
+            position[id] = #savedOrder
+        end
+        for id, card in pairs(cardsById) do
+            card.LayoutOrder = position[id] or 999
+        end
+    end
+
+    local function beginCardDrag(card, input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        draggingCard, dragStartY, dragStartOrder = card, input.Position.Y, card.LayoutOrder
+        local connection
+        connection = UIS.InputChanged:Connect(function(move)
+            if draggingCard ~= card then
+                if connection then connection:Disconnect() end
+                return
+            end
+            if move.UserInputType ~= Enum.UserInputType.MouseMovement and move.UserInputType ~= Enum.UserInputType.Touch then return end
+            local delta = move.Position.Y - dragStartY
+            if math.abs(delta) < 22 then return end
+            local direction = delta > 0 and 1 or -1
+            local siblings = {}
+            for _, candidate in pairs(cardsById) do table.insert(siblings, candidate) end
+            table.sort(siblings, function(a,b) return a.LayoutOrder < b.LayoutOrder end)
+            local index = table.find(siblings, card)
+            local target = siblings[math.clamp((index or 1) + direction, 1, #siblings)]
+            if target and target ~= card then
+                local a, b = card.LayoutOrder, target.LayoutOrder
+                card.LayoutOrder, target.LayoutOrder = b, a
+                dragStartY = move.Position.Y
+                saveDashboardOrder()
+            end
+        end)
+        local ended
+        ended = UIS.InputEnded:Connect(function(inputEnd)
+            if inputEnd.UserInputType == Enum.UserInputType.MouseButton1 or inputEnd.UserInputType == Enum.UserInputType.Touch then
+                draggingCard = nil
+                if connection then connection:Disconnect() end
+                if ended then ended:Disconnect() end
+                saveDashboardOrder()
+            end
+        end)
+    end
+
+    local function makeCard(id, height, order, accent)
         UI_TABS.Home.Order += 1
         local card = New("Frame", {
+            Name = "DashboardCard_" .. id,
             BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.04,
             BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, height),
-            LayoutOrder = UI_TABS.Home.Order, ClipsDescendants = true,
+            LayoutOrder = tonumber(savedOrder[order]) or order, ClipsDescendants = true,
         }, UI_TABS.Home.Page)
+        card:SetAttribute("SiriusDashboardCardId", id)
         Round(card, 13)
         New("UIStroke", {Color = accent or Theme.Accent, Transparency = 0.82, Thickness = 1}, card)
+        local dragGrip = New("TextButton", {
+            Name = "DashboardDragGrip", BackgroundTransparency = 1, BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1,0), Position = UDim2.new(1,-8,0,5),
+            Size = UDim2.fromOffset(24,22), Text = "⠿", TextColor3 = Theme.SubText,
+            Font = Enum.Font.GothamBold, TextSize = 16, AutoButtonColor = false, ZIndex = 5,
+        }, card)
+        dragGrip.InputBegan:Connect(function(input) beginCardDrag(card,input) end)
+        cardsById[id] = card
+        task.defer(applyDashboardOrder)
         return card
     end
     local function cardText(parent, text, pos, size, fontSize, color, bold)
@@ -5577,7 +5800,7 @@ end)()
         }, parent)
     end
 
-    local hero = makeCard(92, 1)
+    local hero = makeCard("hero", 92, 1)
     New("UIGradient", {Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, Theme.Top),
         ColorSequenceKeypoint.new(1, Theme.Element),
@@ -5586,11 +5809,11 @@ end)()
     cardText(hero, "Добро пожаловать!", UDim2.new(0, 18, 0, 32), UDim2.new(1, -36, 0, 30), 21, Theme.Text, true)
     cardText(hero, "Управляй функциями, следи за состоянием клиента и настраивай интерфейс.", UDim2.new(0, 19, 0, 64), UDim2.new(1, -38, 0, 18), 10, Theme.SubText, false)
 
-    local statsCard = makeCard(78, 2)
+    local statsCard = makeCard("stats", 78, 2)
     cardText(statsCard, "СИСТЕМА  /  ОБЗОР", UDim2.new(0, 15, 0, 7), UDim2.new(1, -30, 0, 16), 10, Theme.Accent, true)
     local sessionLabel = cardText(statsCard, "FPS  --      PING  --      ИГРОКИ  --/--", UDim2.new(0, 15, 0, 28), UDim2.new(1, -30, 0, 35), 15, Theme.Text, true)
 
-    local activeCard = makeCard(174, 3)
+    local activeCard = makeCard("active", 174, 3)
     cardText(activeCard, "АКТИВНЫЕ ФУНКЦИИ", UDim2.new(0, 15, 0, 8), UDim2.new(0.7, 0, 0, 18), 11, Theme.Text, true)
     local activeCount = cardText(activeCard, "0 ВКЛ", UDim2.new(0.72, 0, 0, 8), UDim2.new(0.25, -12, 0, 18), 10, Theme.Accent, true)
     local activeRows = {}
