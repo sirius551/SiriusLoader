@@ -4204,20 +4204,25 @@ local function CreateTab(name, icon)
         function obj:Get() return {key = keyName, mode = mode, enabled = enabled} end
         function obj:Set(value, silent)
             if type(value) ~= "table" then return end
+            local wasEnabled, oldMode = enabled, mode
+            local wasRunning = wasEnabled and (oldMode == "Hold" or oldMode == "Toggle" or oldMode == "Always")
             local nextKey = tostring(value.key or "")
             if nextKey == "" or ParseBindName(nextKey) then keyName = nextKey end
             local nextMode = tostring(value.mode or mode)
-            if table.find(modes, nextMode) then
-                if (mode == "Always" or mode == "Hold") and nextMode ~= mode and enabled then
-                    enabled = false
-                    if not silent then fire(false) end
-                end
-                mode = nextMode
-            end
+            if table.find(modes, nextMode) then mode = nextMode end
+
+            -- A saved Hold state must never start by itself: the physical key is not held.
+            -- Toggle and Always can be restored because they represent persistent states.
             enabled = mode == "Always" or (mode == "Toggle" and value.enabled == true)
             keyButton.Text = keyName ~= "" and keyName or "Назначить"
             modeButton.Text = mode
-            if mode == "Always" and not silent then fire(true) end
+            if not silent then
+                if wasRunning and not enabled then
+                    fire(false)
+                elseif enabled and not wasRunning then
+                    fire(true)
+                end
+            end
         end
         keyButton.MouseButton1Click:Connect(function()
             keyButton.Text = "Нажми клавишу..."
@@ -18818,7 +18823,9 @@ UI_TABS.Settings:Button("Сбросить режим бинда", function()
     if selectedBindId == "" then return end
     local defaultMode = BindToggleObjects[selectedBindId] and "Toggle" or "Press"
     local object = BindToggleObjects[selectedBindId]
-    if object and Config.BindModes[selectedBindId] == "Always" then object:Set(false) end
+    if object and (Config.BindModes[selectedBindId] == "Always" or Config.BindModes[selectedBindId] == "Hold") then
+        object:Set(false)
+    end end
     Config.BindModes[selectedBindId] = defaultMode
     HeldBinds[selectedBindId] = nil
     bindModeChoice:Set(defaultMode, true)
