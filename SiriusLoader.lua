@@ -2026,6 +2026,9 @@ local function wrapEnv(fn, child)
             return child:TrackThread(thread)
         end,
         loadstring = function(source, ...)
+            if type(loadstring) ~= "function" then
+                error("Executor не предоставляет loadstring для дочерних скриптов.", 0)
+            end
             local compiled, compileError = loadstring(source, ...)
             if not compiled then
                 local head = string.gsub(string.sub(tostring(source), 1, 80), "%s+", " ")
@@ -6069,14 +6072,15 @@ musicBtnRef = UI_TABS.Extras:Button("Трек: " .. MUSIC_LIST[1].name .. " (н�
 end, true)
 
 musicCustomBtnRef = UI_TABS.Extras:Button("Своё Asset ID трека", function()
-    if not setclipboard then
-        Notify("Музыка", "Введи Asset ID через консоль или поле ввода", 3)
+    local reader = type(ExecutorEnv.getclipboard) == "function" and ExecutorEnv.getclipboard
+        or type(getclipboard) == "function" and getclipboard
+        or type(ExecutorEnv.readclipboard) == "function" and ExecutorEnv.readclipboard
+    if type(reader) ~= "function" then
+        Notify("Музыка", "Executor не поддерживает чтение буфера. Введи Asset ID вручную.", 3, true)
         return
     end
-    -- Читаем из буфера обмена (пользователь копирует ID заранее)
-    local ok, raw = pcall(function()
-        return type(getclipboard) == "function" and getclipboard() or ""
-    end)
+    -- Читаем Asset ID из буфера; поддержка записи в буфер не требуется.
+    local ok, raw = pcall(reader)
     if not ok then raw = "" end
     raw = tostring(raw):gsub("%s+", "")
     local numId = raw:match("rbxassetid://(%d+)") or raw:match("^(%d+)$")
@@ -14487,8 +14491,8 @@ UI_TABS.Player:Button("Показать играющие анимации", func
         table.insert(lines, t.Animation.AnimationId .. " (x" .. string.format("%.1f", t.Speed) .. ")")
     end
     local txt = table.concat(lines, "\n")
-    if setclipboard then pcall(setclipboard, txt) end
-    Notify("Анимации", #tracks .. " активных (скопировано)", 4, true)
+    local copied = SetClipboardSafe(txt)
+    Notify("Анимации", copied and (#tracks .. " активных (скопировано)") or (#tracks .. " активных; буфер недоступен"), 4, true)
 end)
 
 UI_TABS.Player:Section("Управление камерой")
@@ -14752,8 +14756,8 @@ UI_TABS.Player:Button("Инфо о всех игроках на сервере",
         table.insert(lines, i .. ". " .. p.Name .. me .. team)
     end
     local txt = table.concat(lines, "\n")
-    if setclipboard then pcall(setclipboard, txt) end
-    Notify("Игроки", table.concat(lines, " | "):sub(1, 100), 5, true)
+    local copied = SetClipboardSafe(txt)
+    Notify("Игроки", table.concat(lines, " | "):sub(1, 100) .. (copied and " (скопировано)" or " (буфер недоступен)"), 5, true)
 end)
 
 -- Следить за HP всех (уведомление при чьей-то смерти)
@@ -14805,8 +14809,8 @@ UI_TABS.Player:Button("Показать дистанции до всех", funct
         return tonumber(a:match("%d+")) < tonumber(b:match("%d+"))
     end)
     if #lines == 0 then Notify("Дистанции", "Нет других игроков", 3) return end
-    if setclipboard then pcall(setclipboard, table.concat(lines, "\n")) end
-    Notify("Ближайший", lines[1] .. " | всего " .. #lines .. " (скопировано)", 5, true)
+    local copied = SetClipboardSafe(table.concat(lines, "\n"))
+    Notify("Ближайший", lines[1] .. " | всего " .. #lines .. (copied and " (скопировано)" or " (буфер недоступен)"), 5, true)
 end)
 
 
@@ -16206,8 +16210,8 @@ UI_TABS.World:Button("Показать мои координаты", function()
     if not r then error("персонаж не найден", 0) end
     local p = r.Position
     local txt = ("%.0f, %.0f, %.0f"):format(p.X, p.Y, p.Z)
-    if setclipboard then pcall(setclipboard, txt) end
-    Notify("Координаты", txt, 5, true)
+    local copied = SetClipboardSafe(txt)
+    Notify("Координаты", txt .. (copied and " (скопировано)" or " (буфер недоступен)"), 5, true)
 end)
 
 UI_TABS.World:Section("Мир")
@@ -16382,8 +16386,8 @@ UI_TABS.World:Button("Перечислить все Remote в игре", functio
             table.insert(list, v:GetFullName())
         end
     end
-    if setclipboard then pcall(setclipboard, table.concat(list, "\n")) end
-    Notify("Remotes", "Найдено: " .. #list .. " (скопировано)", 4, true)
+    local copied = SetClipboardSafe(table.concat(list, "\n"))
+    Notify("Remotes", "Найдено: " .. #list .. (copied and " (скопировано)" or " (буфер недоступен)"), 4, true)
 end)
 
 UI_TABS.World:Section("Сервер: смена времени")
