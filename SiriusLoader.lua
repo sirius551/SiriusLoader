@@ -4695,6 +4695,15 @@ local UI_TABS = {
     local targetSearch = ""
     local targetDropdown = UI_TABS.Target:Label("Выбран: никто")
     local targetButtons = {}
+    local playerNames = {}
+    local playerChooser = UI_TABS.Target:Dropdown("Браузер игроков", playerNames, "", function(value)
+        local player = Players:FindFirstChild(tostring(value))
+        selectedTarget = player
+        if player then
+            targetSearch = player.Name
+            targetDropdown.Text = "Выбран: " .. player.DisplayName .. " (@" .. player.Name .. ")"
+        end
+    end)
 
     local function resolveTarget()
         if selectedTarget and selectedTarget.Parent == Players then
@@ -4722,8 +4731,10 @@ local UI_TABS = {
             pcall(function() button:Destroy() end)
         end
         table.clear(targetButtons)
+        table.clear(playerNames)
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LocalPlayer then
+                table.insert(playerNames, p.Name)
                 local item = UI_TABS.Target:Button(p.DisplayName .. "  (@" .. p.Name .. ")", function()
                     selectedTarget = p
                     targetSearch = p.Name
@@ -4733,8 +4744,17 @@ local UI_TABS = {
                 table.insert(targetButtons, item)
             end
         end
+        playerChooser:SetOptions(playerNames)
         if #targetButtons == 0 then
             targetDropdown.Text = "В сессии нет других игроков"
+            selectedTarget = nil
+        elseif not resolveTarget() then
+            local firstPlayer = Players:FindFirstChild(playerNames[1])
+            if firstPlayer then
+                selectedTarget = firstPlayer
+                targetSearch = firstPlayer.Name
+                targetDropdown.Text = "Выбран: " .. firstPlayer.DisplayName .. " (@" .. firstPlayer.Name .. ")"
+            end
         end
     end
 
@@ -5384,6 +5404,33 @@ end)()
         SaveProfileIndex()
         RebuildProfileList()
         Notify("Конфиги", "Все тоглы выключены", 2)
+    end, true)
+
+    UI_TABS.Configs:Section("Автопрофили игр")
+    UI_TABS.Configs:Toggle("Автозагружать профиль для этой игры", Config.AutoGameProfiles, function(on)
+        Config.AutoGameProfiles = on
+        SaveConfig()
+    end)
+    local function refreshGameProfileStatus()
+        local binding = Config.GameProfileBindings[tostring(game.PlaceId)]
+        return binding and ("Игра " .. tostring(game.PlaceId) .. " → " .. binding) or ("Для PlaceId " .. tostring(game.PlaceId) .. " нет привязки")
+    end
+    local gameProfileStatus = UI_TABS.Configs:Label(refreshGameProfileStatus())
+    UI_TABS.Configs:Button("Привязать активный профиль к этой игре", function()
+        if not ActiveProfile then
+            Notify("Автопрофили", "Сначала загрузи или сохрани профиль.", 3, true)
+            return
+        end
+        Config.GameProfileBindings[tostring(game.PlaceId)] = ActiveProfile
+        SaveConfig()
+        gameProfileStatus.Text = refreshGameProfileStatus()
+        Notify("Автопрофили", "Профиль «" .. ActiveProfile .. "» привязан к этой игре.", 3)
+    end, true)
+    UI_TABS.Configs:Button("Убрать привязку этой игры", function()
+        Config.GameProfileBindings[tostring(game.PlaceId)] = nil
+        SaveConfig()
+        gameProfileStatus.Text = refreshGameProfileStatus()
+        Notify("Автопрофили", "Привязка удалена.", 2)
     end, true)
 
     UI_TABS.Configs:Section("Профили")
@@ -14379,6 +14426,204 @@ UI_TABS.Utility:Button("Сменить сервер (Server Hop)", function()
     Notify("Server Hop", "Подходящий сервер не найден", 3, true)
 end)
 
+UI_TABS.Utility:Section("Браузер серверов")
+local serverBrowserOverlay
+local function closeServerBrowser()
+    if serverBrowserOverlay then
+        pcall(function() serverBrowserOverlay:Destroy() end)
+        serverBrowserOverlay = nil
+    end
+end
+local function openServerBrowser()
+    closeServerBrowser()
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+    local panelWidth = math.min(470, math.max(270, viewport.X - 24))
+    local panelHeight = math.min(440, math.max(330, viewport.Y - 32))
+    serverBrowserOverlay = New("Frame", {
+        Name = "SiriusServerBrowserOverlay",
+        BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.32,
+        BorderSizePixel = 0, Size = UDim2.new(1, 0, 1, 0), ZIndex = 930,
+    }, ScreenGui)
+    local card = New("Frame", {
+        Name = "SiriusServerBrowser", AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.fromOffset(panelWidth, panelHeight),
+        BackgroundColor3 = Theme.Background, BorderSizePixel = 0, ZIndex = 931,
+    }, serverBrowserOverlay)
+    Round(card, 14)
+    New("UIStroke", {Color = Theme.Accent, Thickness = 1.2, Transparency = 0.25}, card)
+    local title = New("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 8),
+        Size = UDim2.new(1, -58, 0, 28), Font = Enum.Font.GothamBold,
+        Text = "БРАУЗЕР СЕРВЕРОВ", TextColor3 = Theme.Text, TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 932,
+    }, card)
+    local close = New("TextButton", {
+        BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -9, 0, 8),
+        Size = UDim2.fromOffset(28, 26), Text = "×", TextColor3 = Theme.SubText,
+        Font = Enum.Font.GothamBold, TextSize = 16, ZIndex = 933,
+    }, card)
+    Round(close, 7)
+    close.MouseButton1Click:Connect(closeServerBrowser)
+
+    local searchBox = New("TextBox", {
+        BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(12, 44), Size = UDim2.new(1, -24, 0, 29),
+        Font = Enum.Font.Gotham, Text = "", PlaceholderText = "Поиск по JobId...",
+        TextColor3 = Theme.Text, PlaceholderColor3 = Theme.SubText,
+        TextSize = 10, ClearTextOnFocus = false, ZIndex = 932,
+    }, card)
+    Round(searchBox, 7)
+    local sortMode = "Больше свободных"
+    local sortButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(12, 80), Size = UDim2.new(0.56, -15, 0, 28),
+        Font = Enum.Font.GothamMedium, Text = "Сортировка: " .. sortMode,
+        TextColor3 = Theme.SubText, TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd,
+        AutoButtonColor = false, ZIndex = 932,
+    }, card)
+    Round(sortButton, 7)
+    local refreshButton = New("TextButton", {
+        BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 80),
+        Size = UDim2.new(0.44, -3, 0, 28), Font = Enum.Font.GothamBold,
+        Text = "ОБНОВИТЬ", TextColor3 = Color3.new(1, 1, 1),
+        TextSize = 9, AutoButtonColor = false, ZIndex = 932,
+    }, card)
+    Round(refreshButton, 7)
+    local status = New("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(13, 112),
+        Size = UDim2.new(1, -26, 0, 20), Font = Enum.Font.Gotham,
+        Text = "Нажми «Обновить», чтобы загрузить список.",
+        TextColor3 = Theme.SubText, TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 932,
+    }, card)
+    local scroll = New("ScrollingFrame", {
+        BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.18, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(12, 137), Size = UDim2.new(1, -24, 1, -184),
+        ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.Accent,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 932,
+    }, card)
+    Round(scroll, 8)
+    local listLayout = New("UIListLayout", {
+        Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    }, scroll)
+    New("UIPadding", {PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5)}, scroll)
+    local nextButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8),
+        Size = UDim2.new(1, -24, 0, 32), Font = Enum.Font.GothamBold,
+        Text = "СЛЕДУЮЩАЯ СТРАНИЦА", TextColor3 = Theme.SubText,
+        TextSize = 9, AutoButtonColor = false, ZIndex = 933, Visible = false,
+    }, card)
+    Round(nextButton, 7)
+
+    local servers, nextCursor = {}, nil
+    local loading = false
+    local function serverScore(server)
+        local free = (tonumber(server.maxPlayers) or 0) - (tonumber(server.playing) or 0)
+        if sortMode == "Больше игроков" then return -(tonumber(server.playing) or 0) end
+        if sortMode == "Меньше игроков" then return tonumber(server.playing) or 0 end
+        return -free
+    end
+    local function renderServers()
+        for _, child in ipairs(scroll:GetChildren()) do
+            if child:IsA("TextButton") or child.Name == "ServerBrowserEmpty" then child:Destroy() end
+        end
+        local query = string.lower(tostring(searchBox.Text or ""))
+        table.sort(servers, function(a, b) return serverScore(a) < serverScore(b) end)
+        local shown = 0
+        for _, server in ipairs(servers) do
+            local id = tostring(server.id or "")
+            if id ~= "" and id ~= game.JobId and (query == "" or string.find(string.lower(id), query, 1, true)) then
+                shown += 1
+                local playing = tonumber(server.playing) or 0
+                local maxPlayers = tonumber(server.maxPlayers) or 0
+                local row = New("TextButton", {
+                    BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+                    Size = UDim2.new(1, -10, 0, 36), LayoutOrder = shown,
+                    Font = Enum.Font.GothamMedium,
+                    Text = string.format("  %d / %d игроков     ·     %s", playing, maxPlayers, id:sub(1, 14)),
+                    TextColor3 = Theme.Text, TextSize = 9,
+                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+                    AutoButtonColor = false, ZIndex = 933,
+                }, scroll)
+                Round(row, 6)
+                row.MouseButton1Click:Connect(function()
+                    if loading then return end
+                    status.Text = "Подключение к серверу..."
+                    local ok, err = pcall(function()
+                        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LocalPlayer)
+                    end)
+                    if not ok then status.Text = "Ошибка подключения: " .. tostring(err):sub(1, 100) end
+                end)
+            end
+        end
+        if shown == 0 then
+            local empty = New("TextLabel", {
+                Name = "ServerBrowserEmpty", BackgroundTransparency = 1,
+                Size = UDim2.new(1, -12, 0, 38), Font = Enum.Font.Gotham,
+                Text = query == "" and "Серверов пока нет в списке." or "Совпадений не найдено.",
+                TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 933,
+            }, scroll)
+        end
+        nextButton.Visible = nextCursor ~= nil and nextCursor ~= ""
+    end
+    local function loadServers(cursor, append)
+        if loading then return end
+        loading = true
+        status.Text = "Загружаю список серверов..."
+        refreshButton.Text = "ЗАГРУЗКА"
+        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId)
+        if type(cursor) == "string" and cursor ~= "" then
+            local encoded = cursor:gsub("([^%w%-_%.~])", function(char)
+                return string.format("%%%02X", string.byte(char))
+            end)
+            url = url .. "&cursor=" .. encoded
+        end
+        task.spawn(function()
+            local source = FetchSource(url)
+            local ok, data = pcall(function()
+                if type(source) ~= "string" then error("HTTP API недоступен") end
+                return HttpService:JSONDecode(source)
+            end)
+            if not ok or type(data) ~= "table" or type(data.data) ~= "table" then
+                status.Text = "Не удалось получить серверы: " .. tostring(data):sub(1, 110)
+                loading = false
+                refreshButton.Text = "ОБНОВИТЬ"
+                return
+            end
+            if not append then table.clear(servers) end
+            for _, server in ipairs(data.data) do
+                if type(server) == "table" and type(server.id) == "string"
+                    and server.id ~= game.JobId and (tonumber(server.playing) or 0) < (tonumber(server.maxPlayers) or 0) then
+                    table.insert(servers, server)
+                end
+            end
+            nextCursor = type(data.nextPageCursor) == "string" and data.nextPageCursor or nil
+            renderServers()
+            status.Text = "Загружено серверов: " .. tostring(#servers)
+            loading = false
+            refreshButton.Text = "ОБНОВИТЬ"
+        end)
+    end
+    refreshButton.MouseButton1Click:Connect(function() loadServers(nil, false) end)
+    nextButton.MouseButton1Click:Connect(function()
+        if nextCursor then loadServers(nextCursor, true) end
+    end)
+    sortButton.MouseButton1Click:Connect(function()
+        local modes = {"Больше свободных", "Больше игроков", "Меньше игроков"}
+        local index = table.find(modes, sortMode) or 1
+        sortMode = modes[index % #modes + 1]
+        sortButton.Text = "Сортировка: " .. sortMode
+        renderServers()
+    end)
+    searchBox:GetPropertyChangedSignal("Text"):Connect(renderServers)
+end
+UI_TABS.Utility:Button("Открыть браузер серверов", openServerBrowser, true)
+OnUnload(closeServerBrowser)
+
 UI_TABS.Utility:Section("Камера")
 -- Freecam: ПК — ПКМ + WASD/E/Q (Shift быстрее); телефон — джойстик + свайп по экрану + кнопки ▲▼
 local fc = {conn = nil, touchConn = nil, speed = 60, gui = nil, up = false, down = false}
@@ -18056,6 +18301,20 @@ UI_TABS.Settings:Button("English interface", function()
     pcall(function() if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end end)
     Notify("Language", "Interface switched to English. Restart the script to fully apply.", 4, true)
 end, true)
+
+UI_TABS.Settings:Section("Видимость вкладок")
+UI_TABS.Settings:Label("Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными.")
+for _, tabName in ipairs(UIState.TabOrder) do
+    if tabName ~= "Home" and tabName ~= "Settings" then
+        UI_TABS.Settings:Toggle("Показывать: " .. tabName, Config.HiddenTabs[tabName] ~= true, function(show)
+            Config.HiddenTabs[tabName] = not show
+            local tabButton = UIState.TabButtons[tabName]
+            if tabButton then tabButton.Visible = show end
+            if not show and UIState.ActiveTab == tabName then SelectTab("Home") end
+            SaveConfig()
+        end)
+    end
+end
 
 local tutorialActive = false
 RunBasicTutorial = function()
