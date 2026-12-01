@@ -3416,6 +3416,7 @@ local function WarnMissingMenuBind()
 end
 
 local menuAnimationToken = 0
+local ShowFloatBtn -- forward declaration: SetVisible is defined before the floating button helper
 local function SetVisible(v)
     if not initialEntranceStarted then initialEntranceSkipped = true end
     if not v and not HasValidMenuToggleKey() then
@@ -3636,7 +3637,7 @@ BindAccent(FloatStroke, "Color")
 local FloatScale = New("UIScale", {Scale = 1}, FloatBtn)
 
 -- Плавное появление FloatBtn (используется вместо резкого .Visible = true)
-local function ShowFloatBtn()
+ShowFloatBtn = function()
     if not FloatBtn or not FloatBtn.Parent then return end
     if FloatBtn.Visible then return end
     FloatBtn.BackgroundTransparency = 1
@@ -18111,13 +18112,13 @@ end)()
 
 -- ==================== UPDATE MODULE ====================
 ;(function()
-       -- Сверяем только историю SiriusLoader.txt, а не любые коммиты репозитория.
+       -- Сверяем только историю SiriusLoader.lua, а не любые коммиты репозитория.
     -- GitHub REST API: без User-Agent возвращает 403.
     -- Используем jsDelivr data API как основной источник (нет rate limit),
     -- REST API как запасной (может требовать User-Agent).
     local UPDATE_API = "https://data.jsdelivr.com/v1/package/gh/sirius551/SiriusLoader@main"
     local UPDATE_API_FALLBACK = "https://api.github.com/repos/sirius551/SiriusLoader/commits?path=SiriusLoader.txt&per_page=1"
-    local UPDATE_RAW = "https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusLoader.txt"
+    local UPDATE_RAW = "https://raw.githubusercontent.com/sirius551/SiriusLoader/refs/heads/main/SiriusLoader.lua"
     local UPDATE_STATE_FILE = "SiriusLoader_UpdateState.json"
     local UPDATE_PENDING_FILE = "SiriusLoader_PendingRestore.json"
     local updateBusy, updateDialogOpen = false, false
@@ -18145,18 +18146,21 @@ end)()
             return nil, nil
         end
 
-        -- Источник 1: jsDelivr data API — нет rate limit, не требует авторизации.
-        -- Возвращает JSON с полем "hash" (SHA последнего коммита, загнавшего файл в CDN).
-        local jsdStatus, jsdRaw = httpGet("https://data.jsdelivr.com/v1/package/gh/sirius551/SiriusLoader@main")
-        if jsdStatus == 200 and type(jsdRaw) == "string" then
-            local ok, data = pcall(function() return HttpService:JSONDecode(jsdRaw) end)
-            if ok and type(data) == "table" and type(data.hash) == "string" and #data.hash >= 7 then
-                return data.hash
+        -- Источник 1: GitHub REST API. Запрашиваем последний коммит конкретного файла.
+        local apiUrl = "https://api.github.com/repos/sirius551/SiriusLoader/commits?path=SiriusLoader.lua&per_page=1"
+        local apiStatus, apiRaw = httpGet(apiUrl)
+        if apiStatus == 200 and type(apiRaw) == "string" then
+            local ok, commits = pcall(function() return HttpService:JSONDecode(apiRaw) end)
+            if ok and type(commits) == "table" and type(commits[1]) == "table"
+                and type(commits[1].sha) == "string" and #commits[1].sha >= 7 then
+                return commits[1].sha
             end
+        elseif apiStatus then
+            warn("[Sirius Update] GitHub API HTTP " .. tostring(apiStatus))
         end
 
-        -- Источник 2: Atom feed — не расходует REST rate limit.
-        local atomUrl = "https://github.com/sirius551/SiriusLoader/commits/main/SiriusLoader.txt.atom?nocache=" .. tostring(os.clock())
+        -- Источник 2: Atom feed — резерв без REST rate limit.
+        local atomUrl = "https://github.com/sirius551/SiriusLoader/commits/main/SiriusLoader.lua.atom?nocache=" .. tostring(os.clock())
         local atomStatus, atom = httpGet(atomUrl, "application/atom+xml")
         if atomStatus == 200 and type(atom) == "string" then
             local sha = atom:match("Grit::Commit/([%da-fA-F]+)")
@@ -18169,7 +18173,7 @@ end)()
 
         -- Последний резерв: jsDelivr CDN. У веток CDN может быть кеш до 12 часов,
         -- поэтому этот путь используется только если REST API и Atom недоступны.
-        local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.txt?check=" .. tostring(os.clock())
+        local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?check=" .. tostring(os.clock())
         local cdnStatus, cdnSource = httpGet(cdnUrl, "text/plain")
         if cdnStatus == 200 and type(cdnSource) == "string" and #cdnSource > 1000 then
             local hash = 0
@@ -18278,7 +18282,7 @@ end)()
         local source = FetchSource(UPDATE_RAW .. "?v=" .. cacheBust)
         -- Последний резервный источник: jsDelivr CDN (ветки могут кешироваться до 12 часов).
         if not source or #source < 1000 or source:sub(1, 1) == "<" then
-            local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.txt?nocache=" .. cacheBust
+            local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?nocache=" .. cacheBust
             local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
             if type(req) == "function" then
                 local ok, response = pcall(req, {
@@ -18340,7 +18344,7 @@ end)()
             return
         end
         if state.lastSeenCommit ~= sha then
-            if manual then Notify("Sirius Update", "Найдено обновление файла SiriusLoader.txt.", 2, true) end
+            if manual then Notify("Sirius Update", "Найдено обновление файла SiriusLoader.lua.", 2, true) end
             showUpdateDialog(sha)
         elseif manual then
             Notify("Sirius Update", "У тебя установлена последняя версия.", 3, true)
@@ -18380,7 +18384,7 @@ end)()
             local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
             local source = FetchSource(UPDATE_RAW .. "?reload=" .. cacheBust)
             if not source or #source < 1000 or source:sub(1, 1) == "<" then
-                local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.txt?reload=" .. cacheBust
+                local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?reload=" .. cacheBust
                 local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
                 if type(req) == "function" then
                     local ok, response = pcall(req, {
