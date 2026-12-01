@@ -5436,25 +5436,16 @@ end)
 UI_TABS.Fling:Script("Touch Fling", function()
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
-    local ReplicatedStorage = game:GetService("ReplicatedStorage")
     local lp = Players.LocalPlayer
     local childContext = SiriusChild
     local hiddenfling = false
     local active = true
     local flingThread = nil
     local trackedConnections = {}
-    local ownedMarker = nil
     local function trackConnection(connection)
         if childContext then childContext:TrackConnection(connection)
         else table.insert(trackedConnections, connection) end
         return connection
-    end
-
-    if not ReplicatedStorage:FindFirstChild("juisdfj0i32i0eidsuf0iok") then
-        ownedMarker = Instance.new("Decal")
-        ownedMarker.Name = "juisdfj0i32i0eidsuf0iok"
-        ownedMarker.Parent = ReplicatedStorage
-        if childContext then childContext:TrackInstance(ownedMarker) end
     end
 
     local ScreenGui = Instance.new("ScreenGui")
@@ -5543,7 +5534,6 @@ UI_TABS.Fling:Script("Touch Fling", function()
         for i = #trackedConnections, 1, -1 do pcall(function() trackedConnections[i]:Disconnect() end) end
         table.clear(trackedConnections)
         pcall(function() ScreenGui:Destroy() end)
-        if ownedMarker and ownedMarker.Parent then pcall(function() ownedMarker:Destroy() end) end
     end
     if childContext then childContext:AddCleanup(cleanupTouchFling) else OnUnload(cleanupTouchFling) end
 end)
