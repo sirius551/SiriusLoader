@@ -14417,15 +14417,24 @@ UI_TABS.Player:Button("Время в игре (сессия)", function()
     Notify("Сессия", string.format("%d мин %d сек в игре", m, sc), 4, true)
 end)
 
--- Счётчик смертей
+-- Счётчик смертей своего персонажа. Все подключения отключаются при выгрузке.
 local deathCount = 0
-local deathCountConn
-LocalPlayer.CharacterAdded:Connect(function(char)
-    local h = char:WaitForChild("Humanoid", 5)
-    if h then
-        h.Died:Connect(function() deathCount += 1 end)
+local deathCountCharacterConn, deathCountHumanoidConn
+local function stopDeathCounter()
+    if deathCountCharacterConn then pcall(function() deathCountCharacterConn:Disconnect() end) deathCountCharacterConn = nil end
+    if deathCountHumanoidConn then pcall(function() deathCountHumanoidConn:Disconnect() end) deathCountHumanoidConn = nil end
+end
+local function hookOwnDeath(character)
+    if deathCountHumanoidConn then pcall(function() deathCountHumanoidConn:Disconnect() end) deathCountHumanoidConn = nil end
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not humanoid and character then humanoid = character:WaitForChild("Humanoid", 5) end
+    if humanoid and humanoid:IsA("Humanoid") then
+        deathCountHumanoidConn = humanoid.Died:Connect(function() deathCount += 1 end)
     end
-end)
+end
+if LocalPlayer.Character then hookOwnDeath(LocalPlayer.Character) end
+deathCountCharacterConn = LocalPlayer.CharacterAdded:Connect(hookOwnDeath)
+OnUnload(stopDeathCounter)
 UI_TABS.Player:Button("Показать счётчик смертей", function()
     Notify("Смерти", "В этой сессии: " .. deathCount, 3, true)
 end)
@@ -14434,33 +14443,50 @@ UI_TABS.Player:Button("Сбросить счётчик смертей", function
     Notify("Смерти", "Сброшен", 2)
 end)
 
--- Счётчик убийств (через Humanoid.Died других)
+-- Счётчик смертей других игроков в текущем сервере (не приписывает их себе как убийства).
 local killCount = 0
-local killCountConns = {}
-local function hookKillCount(p)
-    if p == LocalPlayer then return end
-    local function hookChar(char)
-        local h = char and char:FindFirstChildOfClass("Humanoid")
-        if not h then return end
-        local c = h.Died:Connect(function() killCount += 1 end)
-        table.insert(killCountConns, c)
+local killCountConnections = {}
+local function disconnectPlayerDeathCounter(player)
+    local connections = killCountConnections[player]
+    if not connections then return end
+    for _, connection in pairs(connections) do
+        if connection then pcall(function() connection:Disconnect() end) end
     end
-    if p.Character then hookChar(p.Character) end
-    local c = p.CharacterAdded:Connect(hookChar)
-    table.insert(killCountConns, c)
+    killCountConnections[player] = nil
 end
-for _, p in ipairs(Players:GetPlayers()) do hookKillCount(p) end
-local killPlayerConn = Players.PlayerAdded:Connect(hookKillCount)
+local function hookKillCount(player)
+    if player == LocalPlayer then return end
+    disconnectPlayerDeathCounter(player)
+    local connections = {}
+    killCountConnections[player] = connections
+    local function hookCharacter(character)
+        if connections.humanoidDied then
+            pcall(function() connections.humanoidDied:Disconnect() end)
+            connections.humanoidDied = nil
+        end
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not humanoid and character then humanoid = character:WaitForChild("Humanoid", 5) end
+        if humanoid and humanoid:IsA("Humanoid") and killCountConnections[player] == connections then
+            connections.humanoidDied = humanoid.Died:Connect(function() killCount += 1 end)
+        end
+    end
+    if player.Character then hookCharacter(player.Character) end
+    connections.characterAdded = player.CharacterAdded:Connect(hookCharacter)
+end
+for _, player in ipairs(Players:GetPlayers()) do hookKillCount(player) end
+local killPlayerAddedConn = Players.PlayerAdded:Connect(hookKillCount)
+local killPlayerRemovingConn = Players.PlayerRemoving:Connect(disconnectPlayerDeathCounter)
 OnUnload(function()
-    for _, c in ipairs(killCountConns) do pcall(function() c:Disconnect() end) end
-    killPlayerConn:Disconnect()
+    if killPlayerAddedConn then pcall(function() killPlayerAddedConn:Disconnect() end) end
+    if killPlayerRemovingConn then pcall(function() killPlayerRemovingConn:Disconnect() end) end
+    for player in pairs(killCountConnections) do disconnectPlayerDeathCounter(player) end
 end)
-UI_TABS.Player:Button("Показать счётчик убийств (клиент)", function()
-    Notify("Убийства", "Зафиксировано смертей других: " .. killCount, 3, true)
+UI_TABS.Player:Button("Показать счётчик смертей игроков", function()
+    Notify("Смерти игроков", "Зафиксировано: " .. killCount, 3, true)
 end)
-UI_TABS.Player:Button("Сбросить счётчик убийств", function()
+UI_TABS.Player:Button("Сбросить счётчик смертей игроков", function()
     killCount = 0
-    Notify("Убийства", "Сброшен", 2)
+    Notify("Смерти игроков", "Сброшен", 2)
 end)
 
 UI_TABS.Player:Section("Быстрые действия")
