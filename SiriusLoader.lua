@@ -3338,6 +3338,641 @@ local function CreateTab(name, icon)
         return obj
     end
 
+
+    -- Поисковый выпадающий список. Popup создаётся поверх ScreenGui, чтобы
+    -- не обрезаться карточкой Section и корректно работать в обеих темах.
+    local function createChoiceWidget(text, options, defaultValue, callback, multi)
+        local values = {}
+        local function valueOf(option)
+            if type(option) == "table" then
+                return tostring(option.value or option.id or option.name or option.label or "")
+            end
+            return tostring(option)
+        end
+        local function labelOf(option)
+            if type(option) == "table" then
+                return tostring(option.label or option.name or option.value or option.id or "")
+            end
+            return tostring(option)
+        end
+        local function setOptions(source)
+            values = {}
+            if type(source) == "table" then
+                for _, option in ipairs(source) do
+                    local value = valueOf(option)
+                    if value ~= "" then
+                        table.insert(values, {value = value, label = labelOf(option)})
+                    end
+                end
+            end
+        end
+        setOptions(options)
+
+        local frame = New("Frame", {
+            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 44), LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        Round(frame, 10)
+        New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 0),
+            Size = UDim2.new(0.42, -12, 1, 0), Font = Enum.Font.GothamMedium,
+            Text = mobileDisplayText(text, 20), TextColor3 = Theme.Text,
+            TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+        }, frame)
+        local chooseButton = New("TextButton", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0),
+            Size = UDim2.new(0.56, -2, 0, 28), Font = Enum.Font.GothamMedium,
+            Text = "", TextColor3 = Theme.SubText, TextSize = 10,
+            TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
+        }, frame)
+        Round(chooseButton, 7)
+
+        local selected = multi and {} or nil
+        if multi then
+            if type(defaultValue) == "table" then
+                for _, value in ipairs(defaultValue) do
+                    table.insert(selected, tostring(value))
+                end
+            end
+        else
+            selected = defaultValue ~= nil and tostring(defaultValue) or (values[1] and values[1].value or "")
+        end
+
+        local function isValid(value)
+            for _, option in ipairs(values) do
+                if option.value == tostring(value) then return true end
+            end
+            return false
+        end
+        local function contains(value)
+            for _, item in ipairs(selected) do
+                if item == value then return true end
+            end
+            return false
+        end
+        local function refreshButton()
+            if multi then
+                if #selected == 0 then
+                    chooseButton.Text = "Выбрать..."
+                elseif #selected <= 2 then
+                    chooseButton.Text = table.concat(selected, ", ")
+                else
+                    chooseButton.Text = tostring(#selected) .. " выбрано"
+                end
+            else
+                local display = "Не выбрано"
+                for _, option in ipairs(values) do
+                    if option.value == selected then display = option.label break end
+                end
+                chooseButton.Text = display .. "  ▾"
+            end
+        end
+        local function notifyChange(silent)
+            refreshButton()
+            if not silent and type(callback) == "function" then
+                local ok, err = pcall(callback, multi and table.clone(selected) or selected)
+                if not ok then warn("[SiriusLoader Dropdown Error] " .. tostring(text) .. ": " .. tostring(err)) end
+            end
+        end
+        local popup, overlay
+        local function closePopup()
+            if popup then pcall(function() popup:Destroy() end) popup = nil end
+            if overlay then pcall(function() overlay:Destroy() end) overlay = nil end
+        end
+        local function setValue(value, silent)
+            if multi then
+                local nextValues = {}
+                local seen = {}
+                if type(value) == "table" then
+                    for _, candidate in ipairs(value) do
+                        candidate = tostring(candidate)
+                        if isValid(candidate) and not seen[candidate] then
+                            seen[candidate] = true
+                            table.insert(nextValues, candidate)
+                        end
+                    end
+                end
+                selected = nextValues
+            else
+                value = tostring(value or "")
+                selected = isValid(value) and value or (values[1] and values[1].value or "")
+            end
+            notifyChange(silent)
+        end
+        local function renderOptions(list, searchBox, scroll, layout)
+            for _, child in ipairs(scroll:GetChildren()) do
+                if child:IsA("TextButton") then child:Destroy() end
+            end
+            local query = string.lower(tostring(searchBox.Text or ""))
+            local order = 0
+            for _, option in ipairs(list) do
+                if query == "" or string.find(string.lower(option.label), query, 1, true)
+                    or string.find(string.lower(option.value), query, 1, true) then
+                    order += 1
+                    local chosen = multi and contains(option.value) or (not multi and selected == option.value)
+                    local row = New("TextButton", {
+                        Name = "SiriusChoiceOption", BackgroundColor3 = chosen and Theme.Accent or Theme.Element,
+                        BackgroundTransparency = chosen and 0.12 or 0.08, BorderSizePixel = 0,
+                        Size = UDim2.new(1, -6, 0, 30), LayoutOrder = order,
+                        Font = Enum.Font.GothamMedium, Text = (chosen and "✓  " or "    ") .. option.label,
+                        TextColor3 = Theme.Text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 904,
+                    }, scroll)
+                    Round(row, 6)
+                    New("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
+                    row.MouseButton1Click:Connect(function()
+                        if multi then
+                            if contains(option.value) then
+                                for i = #selected, 1, -1 do
+                                    if selected[i] == option.value then table.remove(selected, i) end
+                                end
+                            else
+                                table.insert(selected, option.value)
+                            end
+                            notifyChange(false)
+                            renderOptions(values, searchBox, scroll, layout)
+                        else
+                            setValue(option.value, false)
+                            closePopup()
+                        end
+                    end)
+                end
+            end
+            if order == 0 then
+                local empty = New("TextLabel", {
+                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 30),
+                    Font = Enum.Font.Gotham, Text = "Ничего не найдено",
+                    TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 904,
+                }, scroll)
+            end
+            scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(layout.AbsoluteContentSize.Y + 4, 0))
+        end
+        local function openPopup()
+            closePopup()
+            local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+            local width = math.min(260, math.max(190, viewport.X - 24))
+            local height = math.min(250, math.max(116, #values * 30 + 56))
+            local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
+            local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
+            if y + height > viewport.Y - 8 then
+                y = math.max(8, chooseButton.AbsolutePosition.Y - height - 4)
+            end
+            overlay = New("TextButton", {
+                Name = "SiriusChoiceOverlay", BackgroundTransparency = 1, BorderSizePixel = 0,
+                Text = "", AutoButtonColor = false, Size = UDim2.new(1, 0, 1, 0), ZIndex = 900,
+            }, ScreenGui)
+            overlay.MouseButton1Click:Connect(closePopup)
+            popup = New("Frame", {
+                Name = "SiriusChoicePopup", Position = UDim2.fromOffset(x, y),
+                Size = UDim2.fromOffset(width, height), BackgroundColor3 = Theme.Background,
+                BorderSizePixel = 0, ZIndex = 901, ClipsDescendants = true,
+            }, overlay)
+            Round(popup, 10)
+            New("UIStroke", {Color = Theme.Accent, Thickness = 1, Transparency = 0.38}, popup)
+            local searchBox = New("TextBox", {
+                BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+                Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 30),
+                Font = Enum.Font.Gotham, Text = "", PlaceholderText = "Поиск...",
+                TextColor3 = Theme.Text, PlaceholderColor3 = Theme.SubText,
+                TextSize = 10, ClearTextOnFocus = false, ZIndex = 903,
+            }, popup)
+            Round(searchBox, 6)
+            local scroll = New("ScrollingFrame", {
+                BackgroundTransparency = 1, BorderSizePixel = 0,
+                Position = UDim2.fromOffset(5, 43), Size = UDim2.new(1, -10, 1, -48),
+                ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
+                CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
+                ZIndex = 902,
+            }, popup)
+            local layout = New("UIListLayout", {
+                Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder,
+                HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            }, scroll)
+            New("UIPadding", {PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 4)}, scroll)
+            searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+                renderOptions(values, searchBox, scroll, layout)
+            end)
+            renderOptions(values, searchBox, scroll, layout)
+            searchBox:CaptureFocus()
+        end
+
+        chooseButton.MouseButton1Click:Connect(openPopup)
+        local obj = {Kind = multi and "multidropdown" or "dropdown"}
+        function obj:Get() return multi and table.clone(selected) or selected end
+        function obj:Set(value, silent) setValue(value, silent) end
+        function obj:SetOptions(nextOptions)
+            setOptions(nextOptions)
+            setValue(selected, true)
+        end
+        function obj:DestroyPopup() closePopup() end
+        setValue(selected, true)
+        OnUnload(closePopup)
+        register(frame, text)
+        WidgetRegistry[name .. "/" .. text] = obj
+        return obj
+    end
+
+    function tab:Dropdown(text, options, defaultValue, callback)
+        return createChoiceWidget(text, options, defaultValue, callback, false)
+    end
+
+    function tab:MultiDropdown(text, options, defaultValues, callback)
+        return createChoiceWidget(text, options, defaultValues, callback, true)
+    end
+
+    -- RangeSlider составлен из двух синхронизированных Slider и сохраняет
+    -- единое значение {min, max} в профилях.
+    function tab:RangeSlider(text, min, max, defaultMin, defaultMax, callback, decimals)
+        min, max = tonumber(min) or 0, tonumber(max) or 100
+        if max < min then min, max = max, min end
+        local low = math.clamp(tonumber(defaultMin) or min, min, max)
+        local high = math.clamp(tonumber(defaultMax) or max, min, max)
+        if low > high then low, high = high, low end
+        local lowSlider, highSlider
+        local updating = false
+        local function changed(source)
+            if updating then return end
+            updating = true
+            if low > high then
+                if source == "low" then high = low highSlider:Set(high, true)
+                else low = high lowSlider:Set(low, true) end
+            end
+            updating = false
+            if type(callback) == "function" then
+                local ok, err = pcall(callback, low, high)
+                if not ok then warn("[SiriusLoader RangeSlider Error] " .. tostring(text) .. ": " .. tostring(err)) end
+            end
+        end
+        lowSlider = self:Slider(tostring(text) .. " · от", min, max, low, function(value)
+            low = value
+            changed("low")
+        end, decimals)
+        highSlider = self:Slider(tostring(text) .. " · до", min, max, high, function(value)
+            high = value
+            changed("high")
+        end, decimals)
+        local lowKey, highKey = name .. "/" .. tostring(text) .. " · от", name .. "/" .. tostring(text) .. " · до"
+        WidgetRegistry[lowKey], WidgetRegistry[highKey] = nil, nil
+        local obj = {Kind = "range", Min = min, Max = max}
+        function obj:Get() return {low, high} end
+        function obj:Set(value, silent)
+            if type(value) ~= "table" then return end
+            local a = math.clamp(tonumber(value[1] or value.min) or min, min, max)
+            local b = math.clamp(tonumber(value[2] or value.max) or max, min, max)
+            if a > b then a, b = b, a end
+            updating = true
+            low, high = a, b
+            lowSlider:Set(low, true)
+            highSlider:Set(high, true)
+            updating = false
+            if not silent and type(callback) == "function" then pcall(callback, low, high) end
+        end
+        WidgetRegistry[name .. "/" .. text] = obj
+        return obj
+    end
+
+    -- Компактный HEX/RGBA picker. Get/Set используют обычную таблицу чисел,
+    -- поэтому цвет безопасно проходит через JSON-конфиги и буфер обмена.
+    function tab:ColorPicker(text, defaultColor, callback)
+        local function unpackColor(value)
+            if typeof(value) == "Color3" then
+                return math.floor(value.R * 255 + 0.5), math.floor(value.G * 255 + 0.5), math.floor(value.B * 255 + 0.5), 1
+            end
+            if type(value) == "table" then
+                return math.clamp(math.floor(tonumber(value[1] or value.r) or 114), 0, 255),
+                    math.clamp(math.floor(tonumber(value[2] or value.g) or 137), 0, 255),
+                    math.clamp(math.floor(tonumber(value[3] or value.b) or 218), 0, 255),
+                    math.clamp(tonumber(value[4] or value.a) or 1, 0, 1)
+            end
+            return 114, 137, 218, 1
+        end
+        local red, green, blue, alpha = unpackColor(defaultColor)
+        local frame = New("Frame", {
+            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 48), LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        Round(frame, 10)
+        New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 0),
+            Size = UDim2.new(0.42, -12, 1, 0), Font = Enum.Font.GothamMedium,
+            Text = mobileDisplayText(text, 20), TextColor3 = Theme.Text, TextSize = 11,
+            TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+        }, frame)
+        local swatch = New("Frame", {
+            BackgroundColor3 = Color3.fromRGB(red, green, blue), BorderSizePixel = 0,
+            Position = UDim2.new(0.43, 0, 0.5, -12), Size = UDim2.fromOffset(24, 24),
+        }, frame)
+        Round(swatch, 6)
+        New("UIStroke", {Color = Theme.Text, Transparency = 0.65, Thickness = 1}, swatch)
+        local hexBox = New("TextBox", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Position = UDim2.new(0.43, 31, 0.5, -12), Size = UDim2.new(0.57, -86, 0, 24),
+            Font = Enum.Font.GothamBold, Text = string.format("#%02X%02X%02X", red, green, blue),
+            TextColor3 = Theme.Text, TextSize = 10, ClearTextOnFocus = false,
+        }, frame)
+        Round(hexBox, 6)
+        local alphaBox = New("TextBox", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
+            Size = UDim2.fromOffset(46, 24), Font = Enum.Font.GothamBold,
+            Text = tostring(alpha), TextColor3 = Theme.SubText, TextSize = 10,
+            ClearTextOnFocus = false,
+        }, frame)
+        Round(alphaBox, 6)
+        local function refreshColor(silent)
+            swatch.BackgroundColor3 = Color3.fromRGB(red, green, blue)
+            hexBox.Text = string.format("#%02X%02X%02X", red, green, blue)
+            alphaBox.Text = string.format("%.2f", alpha)
+            if not silent and type(callback) == "function" then
+                local ok, err = pcall(callback, Color3.fromRGB(red, green, blue), alpha)
+                if not ok then warn("[SiriusLoader ColorPicker Error] " .. tostring(text) .. ": " .. tostring(err)) end
+            end
+        end
+        local function parseHex()
+            local value = tostring(hexBox.Text or ""):gsub("#", ""):gsub("%s", "")
+            if #value ~= 6 or not value:match("^%x%x%x%x%x%x$") then return false end
+            red = tonumber(value:sub(1, 2), 16)
+            green = tonumber(value:sub(3, 4), 16)
+            blue = tonumber(value:sub(5, 6), 16)
+            alpha = math.clamp(tonumber(alphaBox.Text) or alpha, 0, 1)
+            refreshColor(false)
+            return true
+        end
+        hexBox.FocusLost:Connect(function(enterPressed)
+            if enterPressed and not parseHex() then
+                Notify("Color Picker", "HEX должен быть в формате #RRGGBB", 3, true)
+                refreshColor(true)
+            end
+        end)
+        alphaBox.FocusLost:Connect(function()
+            alpha = math.clamp(tonumber(alphaBox.Text) or alpha, 0, 1)
+            refreshColor(false)
+        end)
+        local obj = {Kind = "color"}
+        function obj:Get() return {red, green, blue, alpha} end
+        function obj:Set(value, silent)
+            red, green, blue, alpha = unpackColor(value)
+            refreshColor(silent)
+        end
+        refreshColor(true)
+        register(frame, text)
+        WidgetRegistry[name .. "/" .. text] = obj
+        return obj
+    end
+
+    function tab:SegmentedControl(text, options, defaultValue, callback)
+        local choices = {}
+        for _, option in ipairs(type(options) == "table" and options or {}) do
+            table.insert(choices, tostring(option))
+        end
+        local selected = tostring(defaultValue or choices[1] or "")
+        local frame = New("Frame", {
+            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        Round(frame, 10)
+        New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 2),
+            Size = UDim2.new(1, -24, 0, 18), Font = Enum.Font.GothamMedium,
+            Text = text, TextColor3 = Theme.SubText, TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, frame)
+        local holder = New("Frame", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Position = UDim2.new(0, 8, 0, 24), Size = UDim2.new(1, -16, 0, 28),
+        }, frame)
+        Round(holder, 7)
+        local buttons = {}
+        local function render()
+            for _, entry in ipairs(buttons) do
+                local active = entry.Value == selected
+                entry.Button.BackgroundColor3 = active and Theme.Accent or Theme.Top
+                entry.Button.TextColor3 = active and Color3.new(1, 1, 1) or Theme.SubText
+            end
+        end
+        local function setValue(value, silent)
+            value = tostring(value or "")
+            for _, choice in ipairs(choices) do
+                if choice == value then selected = value break end
+            end
+            render()
+            if not silent and type(callback) == "function" then
+                local ok, err = pcall(callback, selected)
+                if not ok then warn("[SiriusLoader Segmented Error] " .. tostring(text) .. ": " .. tostring(err)) end
+            end
+        end
+        for index, choice in ipairs(choices) do
+            local button = New("TextButton", {
+                BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+                Position = UDim2.new((index - 1) / math.max(#choices, 1), 2, 0, 2),
+                Size = UDim2.new(1 / math.max(#choices, 1), -4, 1, -4),
+                Font = Enum.Font.GothamBold, Text = choice, TextColor3 = Theme.SubText,
+                TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
+            }, holder)
+            Round(button, 6)
+            table.insert(buttons, {Value = choice, Button = button})
+            button.MouseButton1Click:Connect(function() setValue(choice, false) end)
+        end
+        local obj = {Kind = "segmented"}
+        function obj:Get() return selected end
+        function obj:Set(value, silent) setValue(value, silent) end
+        render()
+        register(frame, text)
+        WidgetRegistry[name .. "/" .. text] = obj
+        return obj
+    end
+
+    function tab:ProgressBar(text, min, max, default)
+        min, max = tonumber(min) or 0, tonumber(max) or 100
+        if max <= min then max = min + 1 end
+        local value = math.clamp(tonumber(default) or min, min, max)
+        local frame = New("Frame", {
+            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 42), LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        Round(frame, 9)
+        local title = New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 10, 0, 2),
+            Size = UDim2.new(0.7, -10, 0, 18), Font = Enum.Font.GothamMedium,
+            Text = text, TextColor3 = Theme.Text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
+        }, frame)
+        local valueLabel = New("TextLabel", {
+            BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -10, 0, 2), Size = UDim2.new(0.3, 0, 0, 18),
+            Font = Enum.Font.GothamBold, TextColor3 = Theme.SubText,
+            TextSize = 9, TextXAlignment = Enum.TextXAlignment.Right,
+        }, frame)
+        local track = New("Frame", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Position = UDim2.new(0, 10, 0, 25), Size = UDim2.new(1, -20, 0, 7),
+        }, frame)
+        Round(track, 4)
+        local fill = New("Frame", {BackgroundColor3 = Theme.Accent, BorderSizePixel = 0}, track)
+        Round(fill, 4)
+        BindAccent(fill, "BackgroundColor3")
+        local obj = {Kind = "progress", Min = min, Max = max}
+        local function update(nextValue)
+            value = math.clamp(tonumber(nextValue) or min, min, max)
+            local ratio = (value - min) / (max - min)
+            fill.Size = UDim2.new(ratio, 0, 1, 0)
+            valueLabel.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
+        end
+        function obj:Get() return value end
+        function obj:Set(nextValue) update(nextValue) end
+        update(value)
+        register(frame, text)
+        WidgetRegistry[name .. "/" .. text] = obj
+        return obj
+    end
+
+    function tab:Subsection(text)
+        local line = New("TextLabel", {
+            BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24),
+            Font = Enum.Font.GothamBold, Text = tostring(text or ""),
+            TextColor3 = Theme.Accent, TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        register(line, text)
+        return line
+    end
+
+    -- Универсальный биндабл-виджет: Press / Hold / Toggle / Always + Ctrl/Shift/Alt.
+    function tab:Keybind(text, defaultKey, defaultMode, callback)
+        local keyName = tostring(defaultKey or "")
+        local modes = {"Press", "Hold", "Toggle", "Always"}
+        local mode = table.find(modes, tostring(defaultMode)) and tostring(defaultMode) or "Press"
+        local enabled = mode == "Always"
+        local frame = New("Frame", {
+            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 44), LayoutOrder = nextOrder(),
+        }, currentSectionContainer)
+        Round(frame, 10)
+        New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 0),
+            Size = UDim2.new(0.43, -12, 1, 0), Font = Enum.Font.GothamMedium,
+            Text = text, TextColor3 = Theme.Text, TextSize = 11, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, frame)
+        local keyButton = New("TextButton", {
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Position = UDim2.new(0.45, 0, 0.5, -13), Size = UDim2.new(0.30, -2, 0, 26),
+            Font = Enum.Font.GothamBold, Text = keyName ~= "" and keyName or "Назначить",
+            TextColor3 = Theme.SubText, TextSize = 9, AutoButtonColor = false,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, frame)
+        Round(keyButton, 6)
+        local modeButton = New("TextButton", {
+            BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
+            Size = UDim2.new(0.23, 0, 0, 26), Font = Enum.Font.GothamBold,
+            Text = mode, TextColor3 = Color3.new(1, 1, 1), TextSize = 8, AutoButtonColor = false,
+        }, frame)
+        Round(modeButton, 6)
+        local function fire(value)
+            if type(callback) == "function" then
+                local ok, err = pcall(callback, value, mode, keyName)
+                if not ok then warn("[SiriusLoader Keybind Error] " .. tostring(text) .. ": " .. tostring(err)) end
+            end
+        end
+        local function hasModifier(name)
+            local pairsByName = {
+                Ctrl = {Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl},
+                Shift = {Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift},
+                Alt = {Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt},
+            }
+            for _, code in ipairs(pairsByName[name] or {}) do
+                if UIS:IsKeyDown(code) then return true end
+            end
+            return false
+        end
+        local function matches(input)
+            if input.UserInputType ~= Enum.UserInputType.Keyboard or keyName == "" then return false end
+            local parts = string.split(keyName, "+")
+            local expectedKey = parts[#parts]
+            if input.KeyCode.Name ~= expectedKey then return false end
+            local expected = {Ctrl = false, Shift = false, Alt = false}
+            for i = 1, #parts - 1 do expected[parts[i]] = true end
+            return hasModifier("Ctrl") == expected.Ctrl
+                and hasModifier("Shift") == expected.Shift
+                and hasModifier("Alt") == expected.Alt
+        end
+        local function activate()
+            if mode == "Hold" then
+                if not enabled then enabled = true fire(true) end
+            elseif mode == "Toggle" then
+                enabled = not enabled
+                fire(enabled)
+            elseif mode == "Press" then
+                fire(true)
+            end
+        end
+        local function deactivate()
+            if mode == "Hold" and enabled then enabled = false fire(false) end
+        end
+        local beginConn = Add(UIS.InputBegan:Connect(function(input, gameProcessed)
+            if Listening or UIS:GetFocusedTextBox() or gameProcessed then return end
+            if matches(input) then activate() end
+        end))
+        local endConn = Add(UIS.InputEnded:Connect(function(input)
+            if matches(input) then deactivate() end
+        end))
+        local obj = {Kind = "keybind"}
+        function obj:Get() return {key = keyName, mode = mode, enabled = enabled} end
+        function obj:Set(value, silent)
+            if type(value) ~= "table" then return end
+            local nextKey = tostring(value.key or "")
+            if nextKey == "" or nextKey:match("^[%a]+%+") or Enum.KeyCode[nextKey] then keyName = nextKey end
+            local nextMode = tostring(value.mode or mode)
+            if table.find(modes, nextMode) then
+                if mode == "Always" and nextMode ~= "Always" then enabled = false if not silent then fire(false) end end
+                mode = nextMode
+            end
+            enabled = mode == "Always" or (mode == "Toggle" and value.enabled == true)
+            keyButton.Text = keyName ~= "" and keyName or "Назначить"
+            modeButton.Text = mode
+            if mode == "Always" and not silent then fire(true) end
+        end
+        keyButton.MouseButton1Click:Connect(function()
+            keyButton.Text = "Нажми клавишу..."
+            local started = BeginBindCapture(function(captured)
+                if not captured then
+                    keyName = ""
+                else
+                    local modifiers = {}
+                    if hasModifier("Ctrl") then table.insert(modifiers, "Ctrl") end
+                    if hasModifier("Shift") then table.insert(modifiers, "Shift") end
+                    if hasModifier("Alt") then table.insert(modifiers, "Alt") end
+                    table.insert(modifiers, captured)
+                    keyName = table.concat(modifiers, "+")
+                end
+                keyButton.Text = keyName ~= "" and keyName or "Назначить"
+            end, function()
+                keyButton.Text = keyName ~= "" and keyName or "Назначить"
+            end)
+            if not started then keyButton.Text = keyName ~= "" and keyName or "Назначить" end
+        end)
+        modeButton.MouseButton1Click:Connect(function()
+            local oldMode = mode
+            local index = table.find(modes, mode) or 1
+            mode = modes[index % #modes + 1]
+            if oldMode == "Always" and mode ~= "Always" then enabled = false fire(false) end
+            if mode == "Always" then enabled = true fire(true) end
+            modeButton.Text = mode
+        end)
+        register(frame, text)
+        WidgetRegistry[name .. "/" .. text] = obj
+        OnUnload(function()
+            if beginConn then pcall(function() beginConn:Disconnect() end) end
+            if endConn then pcall(function() endConn:Disconnect() end) end
+            if enabled and (mode == "Hold" or mode == "Always") then
+                enabled = false
+                fire(false)
+            end
+        end)
+        return obj
+    end
+
     return tab
 end
 
