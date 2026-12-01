@@ -18901,10 +18901,15 @@ end, true)
 
 UI_TABS.Settings:Section("HUD активных биндов")
 local bindHudGui, bindHudConn
+local bindHudDragConnections = {}
 local function StopBindHUD()
     if bindHudConn then
         pcall(function() bindHudConn:Disconnect() end)
         bindHudConn = nil
+    end
+    for i = #bindHudDragConnections, 1, -1 do
+        pcall(function() bindHudDragConnections[i]:Disconnect() end)
+        bindHudDragConnections[i] = nil
     end
     if bindHudGui then
         pcall(function() bindHudGui:Destroy() end)
@@ -18930,7 +18935,35 @@ local function StartBindHUD()
         TextSize = 9, AutoButtonColor = false, ZIndex = 71,
     }, panel)
     Round(header, 10)
-    MakeDraggable(header, panel)
+    local dragging, dragInput, dragStart, panelStart = false, nil, nil, nil
+    table.insert(bindHudDragConnections, header.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if UIS:GetFocusedTextBox() then return end
+        dragging, dragInput = true, input
+        dragStart, panelStart = input.Position, panel.Position
+    end))
+    table.insert(bindHudDragConnections, UIS.InputChanged:Connect(function(input)
+        if not dragging or not dragInput then return end
+        local mouseMove = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement
+        local touchMove = dragInput.UserInputType == Enum.UserInputType.Touch
+            and input.UserInputType == Enum.UserInputType.Touch and input == dragInput
+        if not mouseMove and not touchMove then return end
+        local delta = input.Position - dragStart
+        panel.Position = UDim2.new(panelStart.X.Scale, panelStart.X.Offset + delta.X,
+            panelStart.Y.Scale, panelStart.Y.Offset + delta.Y)
+    end))
+    table.insert(bindHudDragConnections, UIS.InputEnded:Connect(function(input)
+        if not dragging or not dragInput then return end
+        local released = (dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseButton1)
+            or (dragInput.UserInputType == Enum.UserInputType.Touch and input == dragInput)
+        if released then
+            dragging, dragInput, dragStart, panelStart = false, nil, nil, nil
+            task.defer(function() if panel.Parent then ClampFrameToScreen(panel) end end)
+        end
+    end))
     local scroll = New("ScrollingFrame", {
         Name = "BindHUDList", BackgroundTransparency = 1, BorderSizePixel = 0,
         Position = UDim2.fromOffset(7, 35), Size = UDim2.new(1, -14, 1, -42),
@@ -19017,7 +19050,6 @@ local function StartBindHUD()
             refresh()
         end
     end)
-    Add(bindHudConn)
     panelStroke.Color = Theme.Accent
 end
 UI_TABS.Settings:Toggle("Показывать HUD биндов", Config.BindHUDEnabled, function(on)
@@ -19196,9 +19228,8 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     Config.HiddenTabs = {}
     Config.SectionOrder = {}
     for tabName, tabButton in pairs(UIState.TabButtons) do
-        if tabButton and tabButton.Parent then
-            tabButton.Visible = true
-        end
+        if tabButton and tabButton.Parent then tabButton.Visible = true end
+        if hiddenTabToggles[tabName] then hiddenTabToggles[tabName]:Set(true, true) end
     end
     selectedIntervalIndex = 2
     updateEnv.SiriusUpdateInterval = 120
@@ -19270,9 +19301,10 @@ end, true)
 
 UI_TABS.Settings:Section("Видимость вкладок")
 UI_TABS.Settings:Label("Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными.")
+local hiddenTabToggles = {}
 for _, tabName in ipairs(UIState.TabOrder) do
     if tabName ~= "Home" and tabName ~= "Settings" then
-        UI_TABS.Settings:Toggle("Показывать: " .. tabName, Config.HiddenTabs[tabName] ~= true, function(show)
+        hiddenTabToggles[tabName] = UI_TABS.Settings:Toggle("Показывать: " .. tabName, Config.HiddenTabs[tabName] ~= true, function(show)
             Config.HiddenTabs[tabName] = not show
             local tabButton = UIState.TabButtons[tabName]
             if tabButton then tabButton.Visible = show end
