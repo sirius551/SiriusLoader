@@ -1687,6 +1687,10 @@ local function DeleteProfile(name)
         if p.name == name then table.remove(ProfileList, i) break end
     end
     if ActiveProfile == name then ActiveProfile = nil end
+    for placeId, profileName in pairs(Config.GameProfileBindings) do
+        if profileName == name then Config.GameProfileBindings[placeId] = nil end
+    end
+    SaveConfig()
     SaveProfileIndex()
     Notify("Конфиги", "Удалён: " .. name, 2)
 end
@@ -1724,6 +1728,10 @@ local function RenameProfile(oldName, newName)
         end
     end
     if ActiveProfile == oldName then ActiveProfile = newName end
+    for placeId, profileName in pairs(Config.GameProfileBindings) do
+        if profileName == oldName then Config.GameProfileBindings[placeId] = newName end
+    end
+    SaveConfig()
     local indexOk, indexError = SaveProfileIndex()
     if not indexOk then
         Notify("Предупреждение", "Файл переименован, но список профилей не обновлён: " .. tostring(indexError), 5, true)
@@ -5436,8 +5444,13 @@ local UI_TABS = {
                 p.Name, math.floor(hum.Health), math.floor(hum.MaxHealth), dist, spd)
         end
         update()
-        liveInfoConn = RunService.Heartbeat:Connect(function()
-            if math.fmod(tick(), 1) < 0.02 then update() end
+        local elapsed = 0
+        liveInfoConn = RunService.Heartbeat:Connect(function(dt)
+            elapsed += math.max(0, tonumber(dt) or 0)
+            if elapsed >= 1 then
+                elapsed %= 1
+                update()
+            end
         end)
     end)
     OnUnload(function() if liveInfoConn then liveInfoConn:Disconnect() end end)
@@ -5727,9 +5740,14 @@ end)()
     -- Загружаем активный профиль после полной инициализации UI
     if _pendingProfile then
         task.delay(0.5, function()
-            if LoadProfile(_pendingProfile) then
-                RebuildProfileList()
+            local loaded = LoadProfile(_pendingProfile)
+            if not loaded and gameProfileName and ActiveProfile and ActiveProfile ~= _pendingProfile then
+                -- A stale game binding should not block the last known active profile.
+                Config.GameProfileBindings[tostring(game.PlaceId)] = nil
+                SaveConfig()
+                loaded = LoadProfile(ActiveProfile)
             end
+            if loaded then RebuildProfileList() end
         end)
     end
 end)() -- Configs module
@@ -14929,28 +14947,68 @@ OnUnload(closeServerBrowser)
 
 UI_TABS.Utility:Section("Камера")
 -- Freecam: ПК — ПКМ + WASD/E/Q (Shift быстрее); телефон — джойстик + свайп по экрану + кнопки ▲▼
-local fc = {conn = nil, touchConn = nil, speed = 60, gui = nil, up = false, down = false}
+local fc = {
+    conn = nil, touchConn = nil, characterConn = nil,
+    speed = 60, gui = nil, up = false, down = false,
+    active = false, originalCameraType = nil, originalCameraSubject = nil,
+    originalMouseBehavior = nil, rootPart = nil, rootWasAnchored = nil,
+}
+local freecamToggle
 local function StopFreecam()
-    if fc.conn then fc.conn:Disconnect() fc.conn = nil end
-    if fc.touchConn then fc.touchConn:Disconnect() fc.touchConn = nil end
-    if fc.gui then fc.gui:Destroy() fc.gui = nil end
+    if fc.conn then pcall(function() fc.conn:Disconnect() end) fc.conn = nil end
+    if fc.touchConn then pcall(function() fc.touchConn:Disconnect() end) fc.touchConn = nil end
+    if fc.characterConn then pcall(function() fc.characterConn:Disconnect() end) fc.characterConn = nil end
+    if fc.gui then pcall(function() fc.gui:Destroy() end) fc.gui = nil end
     fc.up, fc.down = false, false
-    UIS.MouseBehavior = Enum.MouseBehavior.Default
-    local cam = workspace.CurrentCamera
-    cam.CameraType = Enum.CameraType.Custom
-    local h, r = GetHum(), GetRoot()
-    if h then cam.CameraSubject = h end
-    if r then r.Anchored = false end
+
+    if fc.active then
+        local camera = workspace.CurrentCamera
+        if camera then
+            camera.CameraType = fc.originalCameraType or Enum.CameraType.Custom
+            local subject = fc.originalCameraSubject
+            if not subject or not subject.Parent then subject = GetHum() end
+            if subject then camera.CameraSubject = subject end
+        end
+        if fc.rootPart and fc.rootPart.Parent and fc.rootWasAnchored ~= nil then
+            pcall(function() fc.rootPart.Anchored = fc.rootWasAnchored end)
+        end
+        if fc.originalMouseBehavior then
+            UIS.MouseBehavior = fc.originalMouseBehavior
+        else
+            UIS.MouseBehavior = Enum.MouseBehavior.Default
+        end
+    end
+    fc.active = false
+    fc.originalCameraType, fc.originalCameraSubject = nil, nil
+    fc.originalMouseBehavior = nil
+    fc.rootPart, fc.rootWasAnchored = nil, nil
 end
-UI_TABS.Utility:Toggle("Freecam", false, function(on)
+freecamToggle = UI_TABS.Utility:Toggle("Freecam", false, function(on)
     StopFreecam()
     if not on then return end
     local cam = workspace.CurrentCamera
+    if not cam then
+        Notify("Freecam", "Камера ещё не создана", 3, true)
+        task.defer(function() if freecamToggle then freecamToggle:Set(false, true) end end)
+        return
+    end
     local pitch, yaw = cam.CFrame:ToEulerAnglesYXZ()
     local pos = cam.CFrame.Position
-    cam.CameraType = Enum.CameraType.Scriptable
     local r0 = GetRoot()
+    fc.active = true
+    fc.originalCameraType = cam.CameraType
+    fc.originalCameraSubject = cam.CameraSubject
+    fc.originalMouseBehavior = UIS.MouseBehavior
+    fc.rootPart = r0
+    fc.rootWasAnchored = r0 and r0.Anchored or nil
+    cam.CameraType = Enum.CameraType.Scriptable
     if r0 then r0.Anchored = true end
+    fc.characterConn = LocalPlayer.CharacterAdded:Connect(function()
+        task.defer(function()
+            StopFreecam()
+            if freecamToggle then freecamToggle:Set(false, true) end
+        end)
+    end)
 
     if isMobile then
         fc.gui = New("Frame", {
@@ -15009,7 +15067,13 @@ UI_TABS.Utility:Toggle("Freecam", false, function(on)
             local spd = fc.speed * (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 3 or 1)
             if mv.Magnitude > 0 then pos += rot:VectorToWorldSpace(mv.Unit) * spd * dt end
         end
-        cam.CFrame = CFrame.new(pos) * rot
+        local currentCamera = workspace.CurrentCamera
+        if currentCamera then
+            if currentCamera.CameraType ~= Enum.CameraType.Scriptable then
+                currentCamera.CameraType = Enum.CameraType.Scriptable
+            end
+            currentCamera.CFrame = CFrame.new(pos) * rot
+        end
     end)
 end)
 OnUnload(StopFreecam)
@@ -15019,29 +15083,66 @@ UI_TABS.Utility:Slider("Скорость Freecam", 10, 300, 60, function(v) fc.s
 local specName = ""
 UI_TABS.Utility:Input("Ник для наблюдения", "часть ника...", function(t) specName = t end)
 local specTg
+local spectateTarget, spectateCharacterConn, spectateRemovingConn = nil, nil, nil
+local spectateOriginalSubject = nil
+local function StopSpectate()
+    if spectateCharacterConn then pcall(function() spectateCharacterConn:Disconnect() end) spectateCharacterConn = nil end
+    if spectateRemovingConn then pcall(function() spectateRemovingConn:Disconnect() end) spectateRemovingConn = nil end
+    spectateTarget = nil
+    local camera = workspace.CurrentCamera
+    if camera then
+        local subject = spectateOriginalSubject
+        if not subject or not subject.Parent then subject = GetHum() end
+        if subject then camera.CameraSubject = subject end
+    end
+    spectateOriginalSubject = nil
+end
 specTg = UI_TABS.Utility:Toggle("Наблюдать за игроком", false, function(on)
+    StopSpectate()
+    if not on then return end
     local cam = workspace.CurrentCamera
-    if not on then
-        local h = GetHum()
-        if h then cam.CameraSubject = h end
+    if not cam then
+        Notify("Spectate", "Камера недоступна", 3, true)
+        task.defer(function() specTg:Set(false, true) end)
         return
     end
-    local q, target = string.lower(specName), nil
+    local q, target = string.lower(tostring(specName or "")):match("^%s*(.-)%s*$"), nil
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and q ~= "" and (string.find(string.lower(p.Name), q, 1, true) or string.find(string.lower(p.DisplayName), q, 1, true)) then
-            target = p break
+        if p ~= LocalPlayer and q ~= ""
+            and (string.find(string.lower(p.Name), q, 1, true)
+                or string.find(string.lower(p.DisplayName), q, 1, true)) then
+            target = p
+            break
         end
     end
-    local th = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
-    if th then
-        cam.CameraSubject = th
-        Notify("Spectate", "Наблюдаю за " .. target.Name, 2)
-    else
-        Notify("Spectate", "Игрок не найден", 3, true)
+    local hum = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+    if not (target and hum) then
+        Notify("Spectate", "Игрок или его персонаж не найден", 3, true)
         task.defer(function() specTg:Set(false, true) end)
+        return
     end
+
+    spectateOriginalSubject = cam.CameraSubject
+    spectateTarget = target
+    cam.CameraSubject = hum
+    spectateCharacterConn = target.CharacterAdded:Connect(function(character)
+        task.spawn(function()
+            local newHumanoid = character:WaitForChild("Humanoid", 5)
+            if newHumanoid and newHumanoid:IsA("Humanoid") and spectateTarget == target and specTg:Get() then
+                local currentCamera = workspace.CurrentCamera
+                if currentCamera then currentCamera.CameraSubject = newHumanoid end
+            end
+        end)
+    end)
+    spectateRemovingConn = Players.PlayerRemoving:Connect(function(leavingPlayer)
+        if leavingPlayer == target then
+            StopSpectate()
+            if specTg then specTg:Set(false, true) end
+        end
+    end)
+    Notify("Spectate", "Наблюдаю за " .. target.Name, 2)
 end)
-OnUnload(function() local h = GetHum() if h then workspace.CurrentCamera.CameraSubject = h end end)
+OnUnload(StopSpectate)
 
 local zoomSaved
 UI_TABS.Utility:Toggle("Снять лимит зума камеры", false, function(on)
