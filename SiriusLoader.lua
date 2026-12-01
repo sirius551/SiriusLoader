@@ -12401,11 +12401,16 @@ end)()
         end)
 
         local ESPPlayerConns = {}
+        local ESPCharacterConns = {}
         local function ESPHookPlayer(player)
-            table.insert(ESPPlayerConns, player.CharacterAdded:Connect(function()
+            if player == LocalPlayer then return end
+            local previous = ESPCharacterConns[player]
+            if previous then pcall(function() previous:Disconnect() end) end
+            ESPCharacterConns[player] = player.CharacterAdded:Connect(function()
                 task.wait(0.25)
-                ESPApplyChams(player)
-            end))
+                if player.Parent == Players then ESPApplyChams(player) end
+            end)
+            table.insert(ESPPlayerConns, ESPCharacterConns[player])
             if player.Character then ESPApplyChams(player) end
         end
         for _, player in ipairs(Players:GetPlayers()) do
@@ -12413,6 +12418,9 @@ end)()
         end
         table.insert(ESPPlayerConns, Players.PlayerAdded:Connect(ESPHookPlayer))
         table.insert(ESPPlayerConns, Players.PlayerRemoving:Connect(function(player)
+            local characterConn = ESPCharacterConns[player]
+            if characterConn then pcall(function() characterConn:Disconnect() end) end
+            ESPCharacterConns[player] = nil
             ESPRemoveChams(player)
             ESPDetectionState[player] = nil
             task.defer(refreshManualMarkStatus)
@@ -12433,6 +12441,8 @@ end)()
             for _, conn in ipairs(ESPPlayerConns) do
                 pcall(function() conn:Disconnect() end)
             end
+            table.clear(ESPPlayerConns)
+            table.clear(ESPCharacterConns)
             if preview and preview.Parent then preview:Destroy() end
             table.clear(ESPDetectionState)
         end)
