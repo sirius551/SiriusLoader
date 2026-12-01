@@ -103,6 +103,7 @@ local Config = {
     Notifications = true,
     Binds = {},
     HiddenTabs = {},
+    SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
     Language = nil,
@@ -173,6 +174,7 @@ Config.LightTheme = Config.LightTheme == true
 if Config.Language ~= "en" and Config.Language ~= "ru" then Config.Language = nil end
 Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
+Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
 for bindId, keyName in pairs(Config.Binds) do
@@ -2620,16 +2622,34 @@ local function CreateTab(name, icon)
         currentSectionName = tostring(text or "")
         if dashboardMode then
             local parent = page
+            local sectionColumn = dashboardColumns and dashboardColumnPick or 1
             if dashboardColumns then
                 parent = dashboardColumns[dashboardColumnPick].Frame
                 dashboardColumnPick = dashboardColumnPick == 1 and 2 or 1
             end
+            local sectionOrderKey = name .. "/" .. tostring(sectionColumn)
+            local sectionOrderMap = Config.SectionOrder[sectionOrderKey]
+            if type(sectionOrderMap) ~= "table" then
+                sectionOrderMap = {}
+                Config.SectionOrder[sectionOrderKey] = sectionOrderMap
+            end
+            local savedSectionOrder = tonumber(sectionOrderMap[tostring(text)])
+            local layoutOrder = savedSectionOrder
+            if not layoutOrder then
+                local maxOrder = 0
+                for _, value in pairs(sectionOrderMap) do
+                    maxOrder = math.max(maxOrder, tonumber(value) or 0)
+                end
+                layoutOrder = maxOrder > 0 and (maxOrder + 100) or nextOrder()
+            end
 
             local card = New("Frame", {
+                Name = "SiriusSectionCard",
                 BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
                 Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-                ClipsDescendants = true, LayoutOrder = nextOrder(),
+                ClipsDescendants = true, LayoutOrder = layoutOrder,
             }, parent)
+            card:SetAttribute("SiriusSectionName", tostring(text))
             Round(card, 15)
             BindBg(card, "BackgroundColor3", THEMES.dark.Element, THEMES.light.Element)
             New("UIStroke", {Color = Color3.fromRGB(54, 58, 68), Transparency = 0.48, Thickness = 1}, card)
@@ -2650,13 +2670,15 @@ local function CreateTab(name, icon)
                 TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = true, LayoutOrder = 1,
             }, card)
             BindBg(header, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
-            New("UIPadding", {PaddingRight = UDim.new(0, 72)}, header)
+            New("UIPadding", {PaddingRight = UDim.new(0, 112)}, header)
+            local sectionMoveBusy = false
             local function moveSection(delta)
-                local parent = card.Parent
-                if not parent then return end
+                if sectionMoveBusy or not card.Parent then return end
+                local container = card.Parent
                 local siblings = {}
-                for _, child in ipairs(parent:GetChildren()) do
-                    if child:IsA("Frame") and child:FindFirstChildWhichIsA("UIListLayout") then
+                for _, child in ipairs(container:GetChildren()) do
+                    if child:IsA("Frame") and child.Name == "SiriusSectionCard"
+                        and child:FindFirstChildWhichIsA("UIListLayout") then
                         table.insert(siblings, child)
                     end
                 end
@@ -2664,25 +2686,132 @@ local function CreateTab(name, icon)
                 local index
                 for i, sibling in ipairs(siblings) do if sibling == card then index = i break end end
                 local target = index and siblings[index + delta]
-                if target then
-                    local oldOrder = card.LayoutOrder
-                    card.LayoutOrder = target.LayoutOrder
-                    target.LayoutOrder = oldOrder
-                end
+                if not target or not target.Parent then return end
+                sectionMoveBusy = true
+
+                task.spawn(function()
+                    local originalParent = card.Parent
+                    local oldCardSize = card.Size
+                    local oldCardAnchor = card.AnchorPoint
+                    local oldOrder, targetOrder = card.LayoutOrder, target.LayoutOrder
+                    local startPosition = card.AbsolutePosition
+                    local cardSize = card.AbsoluteSize
+                    local success, err = pcall(function()
+                        -- Placeholder keeps the list layout stable while the real card
+                        -- temporarily travels above the UI to its new position.
+                        local placeholder = New("Frame", {
+                            Name = "SiriusSectionPlaceholder",
+                            BackgroundTransparency = 1, BorderSizePixel = 0,
+                            Size = UDim2.new(1, 0, 0, math.max(1, cardSize.Y)),
+                            LayoutOrder = targetOrder,
+                        }, originalParent)
+                        local overlay = New("Frame", {
+                            Name = "SiriusSectionMoveOverlay",
+                            BackgroundTransparency = 1, BorderSizePixel = 0,
+                            Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, 0, 1, 0),
+                            ZIndex = 950,
+                        }, ScreenGui)
+                        local zValues = {}
+                        local function raise(instance)
+                            if instance:IsA("GuiObject") then
+                                table.insert(zValues, {Object = instance, Z = instance.ZIndex})
+                                instance.ZIndex = math.min(1999, 950 + instance.ZIndex)
+                            end
+                        end
+                        raise(card)
+                        for _, descendant in ipairs(card:GetDescendants()) do raise(descendant) end
+
+                        card.LayoutOrder = targetOrder
+                        target.LayoutOrder = oldOrder
+                        card.Parent = overlay
+                        card.AnchorPoint = Vector2.zero
+                        card.Size = UDim2.fromOffset(cardSize.X, cardSize.Y)
+                        RunService.RenderStepped:Wait()
+                        local destination = placeholder.AbsolutePosition
+                        local overlayOrigin = overlay.AbsolutePosition
+                        card.Position = UDim2.fromOffset(startPosition.X - overlayOrigin.X, startPosition.Y - overlayOrigin.Y)
+                        local tween = Tween(card, 0.28, {
+                            Position = UDim2.fromOffset(destination.X - overlayOrigin.X, destination.Y - overlayOrigin.Y),
+                        }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+                        tween.Completed:Wait()
+
+                        card.Parent = originalParent
+                        card.AnchorPoint = oldCardAnchor
+                        card.Size = oldCardSize
+                        card.LayoutOrder = targetOrder
+                        for _, entry in ipairs(zValues) do
+                            if entry.Object and entry.Object.Parent then entry.Object.ZIndex = entry.Z end
+                        end
+                        placeholder:Destroy()
+                        overlay:Destroy()
+
+                        -- Normalize and save the order so new launches preserve it.
+                        local reordered = {}
+                        for _, sibling in ipairs(originalParent:GetChildren()) do
+                            if sibling:IsA("Frame") and sibling.Name == "SiriusSectionCard" then
+                                table.insert(reordered, sibling)
+                            end
+                        end
+                        table.sort(reordered, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+                        local saved = {}
+                        for orderIndex, sibling in ipairs(reordered) do
+                            sibling.LayoutOrder = orderIndex * 100
+                            saved[sibling:GetAttribute("SiriusSectionName") or tostring(orderIndex)] = orderIndex * 100
+                        end
+                        Config.SectionOrder[sectionOrderKey] = saved
+                        SaveConfig()
+                    end)
+                    if not success then
+                        warn("[SiriusLoader Section Reorder] " .. tostring(err))
+                        pcall(function()
+                            if card and card.Parent ~= originalParent then
+                                card.Parent = originalParent
+                                card.AnchorPoint = oldCardAnchor
+                                card.Size = oldCardSize
+                                card.LayoutOrder = oldOrder
+                            end
+                        end)
+                    end
+                    sectionMoveBusy = false
+                end)
+            end
+            local function styleMoveButton(button)
+                Round(button, 7)
+                local hovered = false
+                button.MouseEnter:Connect(function()
+                    hovered = true
+                    Tween(button, 0.14, {BackgroundColor3 = Theme.ElementHover, BackgroundTransparency = 0}, Enum.EasingStyle.Quad)
+                    Tween(button, 0.14, {TextColor3 = Theme.Accent}, Enum.EasingStyle.Quad)
+                end)
+                button.MouseLeave:Connect(function()
+                    hovered = false
+                    Tween(button, 0.14, {BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.18}, Enum.EasingStyle.Quad)
+                    Tween(button, 0.14, {TextColor3 = Theme.SubText}, Enum.EasingStyle.Quad)
+                end)
+                button.MouseButton1Down:Connect(function()
+                    Tween(button, 0.08, {Size = UDim2.fromOffset(25, 25)}, Enum.EasingStyle.Quad)
+                end)
+                button.MouseButton1Up:Connect(function()
+                    Tween(button, 0.12, {Size = UDim2.fromOffset(28, 28)}, Enum.EasingStyle.Back)
+                end)
             end
             local moveUp = New("TextButton", {
-                BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -48, 0.5, 0), Size = UDim2.fromOffset(18, 22),
-                Text = "↑", Font = Enum.Font.GothamBold, TextSize = 12,
+                BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.18,
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -72, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+                Text = "↑", Font = Enum.Font.GothamBold, TextSize = 16,
                 TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
             }, header)
+            styleMoveButton(moveUp)
             moveUp.MouseButton1Click:Connect(function() moveSection(-1) end)
             local moveDown = New("TextButton", {
-                BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -29, 0.5, 0), Size = UDim2.fromOffset(18, 22),
-                Text = "↓", Font = Enum.Font.GothamBold, TextSize = 12,
+                BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.18,
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -39, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+                Text = "↓", Font = Enum.Font.GothamBold, TextSize = 16,
                 TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
             }, header)
+            styleMoveButton(moveDown)
             moveDown.MouseButton1Click:Connect(function() moveSection(1) end)
             local arrow = New("TextLabel", {
                 BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
