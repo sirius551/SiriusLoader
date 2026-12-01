@@ -15486,6 +15486,98 @@ local DS_LIST = {
 
 local ksIdx, dsIdx = 1, 1
 local ksCustomId, dsCustomId = "", ""
+
+local function playSound(assetId)
+    local value = tostring(assetId or ""):match("^%s*(.-)%s*$")
+    if value == "" then error("ID звука пустой", 0) end
+    local soundId = value:match("^rbxassetid://") and value or ("rbxassetid://" .. value)
+    local camera = workspace.CurrentCamera
+    local parent = camera or game:GetService("SoundService") or workspace
+    local sound = New("Sound", {
+        Name = "SiriusLoader_OneShotSound",
+        SoundId = soundId,
+        Volume = 1,
+        RollOffMaxDistance = 9999,
+        RollOffMinDistance = 9999,
+    }, parent)
+    local finished = false
+    local endedConnection
+    local function cleanup()
+        if finished then return end
+        finished = true
+        if endedConnection then pcall(function() endedConnection:Disconnect() end) end
+        if sound and sound.Parent then pcall(function() sound:Destroy() end) end
+    end
+    endedConnection = sound.Ended:Connect(cleanup)
+    sound:Play()
+    task.delay(15, cleanup)
+    return sound
+end
+
+local function getCurrentKsId()
+    if ksCustomId ~= "" then return ksCustomId end
+    return KS_LIST[ksIdx] and KS_LIST[ksIdx].id or ""
+end
+
+local function getCurrentDsId()
+    if dsCustomId ~= "" then return dsCustomId end
+    return DS_LIST[dsIdx] and DS_LIST[dsIdx].id or ""
+end
+
+-- Death Sound owns and restores only the default death sounds it actually changes.
+local dsCharConn
+local dsGeneration = 0
+local dsConnections = {}
+local dsSavedVolumes = setmetatable({}, {__mode = "k"})
+
+local function restoreDeathSoundVolumes()
+    for sound, originalVolume in pairs(dsSavedVolumes) do
+        if sound and sound.Parent then
+            pcall(function() sound.Volume = originalVolume end)
+        end
+        dsSavedVolumes[sound] = nil
+    end
+end
+
+local function muteDefaultDeathSound(character)
+    if not character then return nil end
+    local root = character:WaitForChild("HumanoidRootPart", 3)
+    if not root then return nil end
+    local function isDeathSound(sound)
+        if not sound or not sound:IsA("Sound") then return false end
+        local name = string.lower(sound.Name)
+        return name:find("died", 1, true) ~= nil
+            or name:find("death", 1, true) ~= nil
+            or name:find("uuhhh", 1, true) ~= nil
+            or name:find("oof", 1, true) ~= nil
+    end
+    local function silenceSound(sound)
+        if not isDeathSound(sound) then return end
+        if dsSavedVolumes[sound] == nil then dsSavedVolumes[sound] = sound.Volume end
+        pcall(function()
+            sound.Volume = 0
+            sound:Stop()
+        end)
+    end
+    for _, sound in ipairs(root:GetChildren()) do silenceSound(sound) end
+    return root.ChildAdded:Connect(function(child)
+        if isDeathSound(child) then task.defer(silenceSound, child) end
+    end)
+end
+
+local function cleanupDeathSound()
+    dsGeneration += 1
+    dsActive = false
+    if dsCharConn then
+        pcall(function() dsCharConn:Disconnect() end)
+        dsCharConn = nil
+    end
+    for _, connection in ipairs(dsConnections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(dsConnections)
+    restoreDeathSoundVolumes()
+end
 -- All event connections are owned by the feature and are disconnected when it is disabled.
 local ksGlobalConns = {}
 local ksPlayerRecords = {}
@@ -15593,26 +15685,39 @@ end)
 -- ── Death Sound ──────────────────────────────────────────────────────────────
 local dsSoundToggle
 dsSoundToggle = UI_TABS.Fun:Toggle(Lang.deathSound, false, function(on)
-    dsActive = on
-    if dsCharConn then dsCharConn:Disconnect() dsCharConn = nil end
-    if not on then Notify(Lang.deathSound, Lang.soundOff, 1.5) return end
+    cleanupDeathSound()
+    if not on then
+        Notify(Lang.deathSound, Lang.soundOff, 1.5)
+        return
+    end
 
-    local function hookDeath(char)
-        if not char then return end
+    dsActive = true
+    local generation = dsGeneration
+    local function hookDeath(character)
+        if not character then return end
         task.spawn(function()
-            -- Глушим дефолтный OOF — это главная причина "крипового" поведения
-            muteDefaultDeathSound(char)
+            local rootConnection = muteDefaultDeathSound(character)
+            if rootConnection then
+                if dsActive and generation == dsGeneration then
+                    table.insert(dsConnections, rootConnection)
+                else
+                    pcall(function() rootConnection:Disconnect() end)
+                end
+            end
 
-            local hum = char:WaitForChild("Humanoid", 5)
-            if not hum then return end
-            hum.Died:Connect(function()
-                if not dsActive then return end
+            local humanoid = character:WaitForChild("Humanoid", 5)
+            if not humanoid or not humanoid:IsA("Humanoid") then return end
+            if not dsActive or generation ~= dsGeneration or LocalPlayer.Character ~= character then return end
+
+            local diedConnection = humanoid.Died:Connect(function()
+                if not dsActive or generation ~= dsGeneration then return end
                 local id = getCurrentDsId()
                 if id == "" then return end
-                -- Небольшая задержка чтобы наш звук стартовал после того
-                -- как движок закончит своё (на случай если OOF не замьютился)
-                task.delay(0.05, function() playSound(id) end)
+                task.delay(0.05, function()
+                    if dsActive and generation == dsGeneration then playSound(id) end
+                end)
             end)
+            table.insert(dsConnections, diedConnection)
         end)
     end
 
@@ -15620,20 +15725,7 @@ dsSoundToggle = UI_TABS.Fun:Toggle(Lang.deathSound, false, function(on)
     dsCharConn = LocalPlayer.CharacterAdded:Connect(hookDeath)
     Notify(Lang.deathSound, Lang.soundOn, 1.5)
 end)
-OnUnload(function()
-    if dsCharConn then dsCharConn:Disconnect() end
-    dsActive = false
-    -- Восстанавливаем OOF при выгрузке (опционально)
-    pcall(function()
-        local char = LocalPlayer.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if root then
-            for _, snd in ipairs(root:GetChildren()) do
-                if snd:IsA("Sound") then snd.Volume = 1 end
-            end
-        end
-    end)
-end)
+OnUnload(cleanupDeathSound)
 
 local dsBtnRef
 dsBtnRef = UI_TABS.Fun:Button(Lang.deathSound .. ": " .. DS_LIST[1].name .. " (нажми для смены)", function()
