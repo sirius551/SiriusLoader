@@ -15486,127 +15486,90 @@ local DS_LIST = {
 
 local ksIdx, dsIdx = 1, 1
 local ksCustomId, dsCustomId = "", ""
--- Глобальные соединения kill/death sound — хранятся чтобы корректно отключать
-local ksConns  = {}   -- {conn, ...} для kill sound (PlayerAdded + CharacterAdded)
-local dsCharConn      -- CharacterAdded для death sound
+-- All event connections are owned by the feature and are disconnected when it is disabled.
+local ksGlobalConns = {}
+local ksPlayerRecords = {}
+local ksGeneration = 0
 
--- Проигрывает звук один раз через камеру (клиентски, без RollOff)
-local function playSound(assetId)
-    local cam = workspace.CurrentCamera
-    local snd = New("Sound", {
-        SoundId            = "rbxassetid://" .. tostring(assetId),
-        Volume             = 1,
-        RollOffMaxDistance = 9999,
-        RollOffMinDistance = 9999,
-    }, cam)
-    snd:Play()
-    -- Удаляем после окончания или через 15 секунд (страховка)
-    local done = false
-    snd.Ended:Connect(function()
-        if not done then done = true snd:Destroy() end
-    end)
-    task.delay(15, function()
-        if not done then done = true pcall(function() snd:Destroy() end) end
-    end)
-end
-
-local function getCurrentKsId()
-    if ksCustomId ~= "" then return ksCustomId end
-    return KS_LIST[ksIdx] and KS_LIST[ksIdx].id or ""
-end
-local function getCurrentDsId()
-    if dsCustomId ~= "" then return dsCustomId end
-    return DS_LIST[dsIdx] and DS_LIST[dsIdx].id or ""
-end
-
--- Заглушает дефолтный OOF звук Roblox внутри персонажа
--- Roblox хранит его как Sound с Name="Died" внутри HumanoidRootPart
-local function muteDefaultDeathSound(char)
-    if not char then return end
-    local root = char:WaitForChild("HumanoidRootPart", 3)
-    if not root then return end
-    -- Ищем стандартный sound "Died" / OOF
-    local function silenceSound(snd)
-        if snd and snd:IsA("Sound") then
-            snd.Volume = 0
-            -- Дополнительно останавливаем если уже играет
-            pcall(function() snd:Stop() end)
+local function disconnectRecord(record)
+    if not record then return end
+    for _, connection in pairs(record) do
+        if typeof(connection) == "RBXScriptConnection" then
+            pcall(function() connection:Disconnect() end)
         end
     end
-    -- Roblox именует их по-разному в зависимости от игры: "Died", "uuhhh", "HumanoidDied"
-    for _, snd in ipairs(root:GetChildren()) do
-        if snd:IsA("Sound") then
-            local n = snd.Name:lower()
-            if n:find("died") or n:find("death") or n:find("uuhhh") or n:find("oof") then
-                silenceSound(snd)
-            end
-        end
-    end
-    -- Слушаем добавление новых звуков (игра может добавить его динамически)
-    root.ChildAdded:Connect(function(child)
-        if child:IsA("Sound") then
-            local n = child.Name:lower()
-            if n:find("died") or n:find("death") or n:find("uuhhh") or n:find("oof") then
-                task.defer(function() silenceSound(child) end)
-            end
-        end
-    end)
-end
-
--- ── Kill Sound ───────────────────────────────────────────────────────────────
--- Хукаем Humanoid.Died для конкретного персонажа.
--- Используем WeakTable чтобы не держать мёртвые Humanoid в памяти.
-local hookedHumanoids = setmetatable({}, {__mode = "k"})
-
-local function hookKillSound(char)
-    if not char then return end
-    -- Ждём Humanoid асинхронно чтобы не блокировать поток
-    task.spawn(function()
-        local hum = char:WaitForChild("Humanoid", 5)
-        if not hum then return end
-        if hookedHumanoids[hum] then return end   -- уже захукан
-        hookedHumanoids[hum] = true
-        hum.Died:Connect(function()
-            if not ksActive then return end
-            local id = getCurrentKsId()
-            if id ~= "" then task.spawn(playSound, id) end
-        end)
-    end)
+    table.clear(record)
 end
 
 local function disconnectKsConns()
-    for _, c in ipairs(ksConns) do pcall(function() c:Disconnect() end) end
-    table.clear(ksConns)
-    hookedHumanoids = setmetatable({}, {__mode = "k"})
+    ksGeneration += 1
+    ksActive = false
+    for player, record in pairs(ksPlayerRecords) do
+        disconnectRecord(record)
+        ksPlayerRecords[player] = nil
+    end
+    for _, connection in ipairs(ksGlobalConns) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(ksGlobalConns)
+end
+
+local function hookKillSoundPlayer(player, generation)
+    if player == LocalPlayer or not ksActive or generation ~= ksGeneration then return end
+    local previous = ksPlayerRecords[player]
+    if previous then disconnectRecord(previous) end
+    local record = {}
+    ksPlayerRecords[player] = record
+
+    local function hookCharacter(character)
+        if record.died then
+            pcall(function() record.died:Disconnect() end)
+            record.died = nil
+        end
+        if not character then return end
+        task.spawn(function()
+            local humanoid = character:WaitForChild("Humanoid", 5)
+            if not humanoid or not humanoid:IsA("Humanoid") then return end
+            if not ksActive or generation ~= ksGeneration
+                or ksPlayerRecords[player] ~= record
+                or player.Parent ~= Players or player.Character ~= character then
+                return
+            end
+            record.died = humanoid.Died:Connect(function()
+                if not ksActive or generation ~= ksGeneration then return end
+                local id = getCurrentKsId()
+                if id ~= "" then task.spawn(playSound, id) end
+            end)
+        end)
+    end
+
+    record.characterAdded = player.CharacterAdded:Connect(hookCharacter)
+    if player.Character then hookCharacter(player.Character) end
 end
 
 local ksSoundToggle
 ksSoundToggle = UI_TABS.Fun:Toggle(Lang.killSound, false, function(on)
-    ksActive = on
     disconnectKsConns()
-    if not on then Notify(Lang.killSound, Lang.soundOff, 1.5) return end
-
-    -- Хукаем всех уже существующих игроков
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then
-            if p.Character then hookKillSound(p.Character) end
-            -- Следим за респавном каждого существующего игрока
-            local c = p.CharacterAdded:Connect(hookKillSound)
-            table.insert(ksConns, c)
-        end
+    if not on then
+        Notify(Lang.killSound, Lang.soundOff, 1.5)
+        return
     end
-    -- Следим за новыми игроками
-    local c = Players.PlayerAdded:Connect(function(p)
-        if p == LocalPlayer then return end
-        local cc = p.CharacterAdded:Connect(hookKillSound)
-        table.insert(ksConns, cc)
-        if p.Character then hookKillSound(p.Character) end
-    end)
-    table.insert(ksConns, c)
-
+    ksActive = true
+    local generation = ksGeneration
+    for _, player in ipairs(Players:GetPlayers()) do
+        hookKillSoundPlayer(player, generation)
+    end
+    table.insert(ksGlobalConns, Players.PlayerAdded:Connect(function(player)
+        hookKillSoundPlayer(player, generation)
+    end))
+    table.insert(ksGlobalConns, Players.PlayerRemoving:Connect(function(player)
+        local record = ksPlayerRecords[player]
+        if record then disconnectRecord(record) end
+        ksPlayerRecords[player] = nil
+    end))
     Notify(Lang.killSound, Lang.soundOn, 1.5)
 end)
-OnUnload(function() disconnectKsConns() ksActive = false end)
+OnUnload(disconnectKsConns)
 
 -- Выбор Kill Sound
 local ksBtnRef
