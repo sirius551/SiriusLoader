@@ -2756,6 +2756,7 @@ local function CreateTab(name, icon)
                 task.spawn(function()
                     local originalParent = card.Parent
                     local oldCardSize = card.Size
+                    local oldCardPosition = card.Position
                     local oldCardAnchor = card.AnchorPoint
                     local oldOrder, targetOrder = card.LayoutOrder, target.LayoutOrder
                     local startPosition = card.AbsolutePosition
@@ -2802,6 +2803,7 @@ local function CreateTab(name, icon)
 
                         card.Parent = originalParent
                         card.AnchorPoint = oldCardAnchor
+                        card.Position = oldCardPosition
                         card.Size = oldCardSize
                         card.LayoutOrder = targetOrder
                         for _, entry in ipairs(zValues) do
@@ -2832,10 +2834,12 @@ local function CreateTab(name, icon)
                             if card and card.Parent ~= originalParent then
                                 card.Parent = originalParent
                                 card.AnchorPoint = oldCardAnchor
+                                card.Position = oldCardPosition
                                 card.Size = oldCardSize
                                 card.LayoutOrder = oldOrder
                             elseif card and card.Parent == originalParent then
                                 card.AnchorPoint = oldCardAnchor
+                                card.Position = oldCardPosition
                                 card.Size = oldCardSize
                                 card.LayoutOrder = oldOrder
                             end
@@ -3940,6 +3944,7 @@ local function CreateTab(name, icon)
         Round(alphaBox, 6)
         local function refreshColor(silent)
             swatch.BackgroundColor3 = Color3.fromRGB(red, green, blue)
+            swatch.BackgroundTransparency = 1 - alpha
             hexBox.Text = string.format("#%02X%02X%02X", red, green, blue)
             alphaBox.Text = string.format("%.2f", alpha)
             if not silent and type(callback) == "function" then
