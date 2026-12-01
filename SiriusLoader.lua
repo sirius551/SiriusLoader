@@ -102,6 +102,9 @@ local Config = {
     BlockGamePassPrompts = true,
     Notifications = true,
     Binds = {},
+    HiddenTabs = {},
+    AutoGameProfiles = true,
+    GameProfileBindings = {},
     Language = nil,
     LightTheme = false,
     WallpaperId = "",
@@ -169,6 +172,9 @@ end
 Config.LightTheme = Config.LightTheme == true
 if Config.Language ~= "en" and Config.Language ~= "ru" then Config.Language = nil end
 Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
+Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
+Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
+Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
 for bindId, keyName in pairs(Config.Binds) do
     if type(bindId) ~= "string" or type(keyName) ~= "string" or keyName == "" or keyName == "Unknown" or not Enum.KeyCode[keyName] then
         Config.Binds[bindId] = nil
@@ -1698,8 +1704,10 @@ end
 
 -- Загружаем индекс при старте
 LoadProfileIndex()
--- Если был активный профиль — загрузим его после инициализации UI
-local _pendingProfile = ActiveProfile
+-- Если для этой игры привязан профиль, он имеет приоритет над последним активным профилем.
+local gameProfileName = Config.GameProfileBindings[tostring(game.PlaceId)]
+local _pendingProfile = (Config.AutoGameProfiles and type(gameProfileName) == "string" and gameProfileName ~= "")
+    and gameProfileName or ActiveProfile
 
 local function FetchSource(url)
     local src
@@ -2448,6 +2456,7 @@ end
 SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch)
 
 SelectTab = function(name)
+    if Config.HiddenTabs[name] == true and name ~= "Home" and name ~= "Settings" then name = "Home" end
     if UIState.ActiveTab ~= name and ActiveSliderDrag and ActiveSliderDrag.Release then
         pcall(ActiveSliderDrag.Release)
     end
@@ -2483,6 +2492,7 @@ local function CreateTab(name, icon)
         BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0,
         BorderSizePixel = 0, AutoButtonColor = false,
         Size = isMobile and UDim2.new(0, 112, 0, 38) or UDim2.new(1, -12, 0, dashboardMode and 39 or 36),
+        Visible = (name == "Home" or name == "Settings") or Config.HiddenTabs[name] ~= true,
         Font = Enum.Font.GothamMedium,
         Text = ((dashboardMode and not isMobile) and "   " or "") .. (icon and (icon .. "  ") or "") .. name,
         TextColor3 = Theme.SubText, TextSize = isMobile and 10 or 12,
@@ -2640,7 +2650,40 @@ local function CreateTab(name, icon)
                 TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = true, LayoutOrder = 1,
             }, card)
             BindBg(header, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
-            New("UIPadding", {PaddingRight = UDim.new(0, 28)}, header)
+            New("UIPadding", {PaddingRight = UDim.new(0, 72)}, header)
+            local function moveSection(delta)
+                local parent = card.Parent
+                if not parent then return end
+                local siblings = {}
+                for _, child in ipairs(parent:GetChildren()) do
+                    if child:IsA("Frame") and child:FindFirstChildWhichIsA("UIListLayout") then
+                        table.insert(siblings, child)
+                    end
+                end
+                table.sort(siblings, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+                local index
+                for i, sibling in ipairs(siblings) do if sibling == card then index = i break end end
+                local target = index and siblings[index + delta]
+                if target then
+                    local oldOrder = card.LayoutOrder
+                    card.LayoutOrder = target.LayoutOrder
+                    target.LayoutOrder = oldOrder
+                end
+            end
+            local moveUp = New("TextButton", {
+                BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -48, 0.5, 0), Size = UDim2.fromOffset(18, 22),
+                Text = "↑", Font = Enum.Font.GothamBold, TextSize = 12,
+                TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
+            }, header)
+            moveUp.MouseButton1Click:Connect(function() moveSection(-1) end)
+            local moveDown = New("TextButton", {
+                BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -29, 0.5, 0), Size = UDim2.fromOffset(18, 22),
+                Text = "↓", Font = Enum.Font.GothamBold, TextSize = 12,
+                TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
+            }, header)
+            moveDown.MouseButton1Click:Connect(function() moveSection(1) end)
             local arrow = New("TextLabel", {
                 BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
                 Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.new(0, 20, 0, 24),
@@ -4639,6 +4682,7 @@ local UI_TABS = {
     World = CreateTab("World", "🌍"),
     Client = CreateTab("Client", "💻"),
     Executor = CreateTab("Executor", "⌨"),
+    Diagnostics = CreateTab("Diagnostics", "▣"),
     Settings = CreateTab("Settings", "⚙"),
     Extras = CreateTab("Extras", "✨"),
     Configs = CreateTab("Configs", "💾"),
@@ -16946,6 +16990,141 @@ UI_TABS.Executor:Button("📜 Список файлов", function()
     Notify("Файлы", #names > 0 and table.concat(names, ", ") or "пусто", 6, true)
 end, true)
 
+end)()
+-- ==================== DIAGNOSTICS MODULE ====================
+;(function()
+    UI_TABS.Diagnostics:Section("Состояние SiriusLoader")
+    local logEntries = {}
+    local logLimit = 180
+    local logFilter = "Все"
+    local diagnosticsClock = 0
+    local runtimeLabel = UI_TABS.Diagnostics:Label("Ожидание диагностики...")
+    local logLabel = UI_TABS.Diagnostics:Label("Журнал пока пуст.")
+    local statusLabel = UI_TABS.Diagnostics:Label("Инициализация...")
+    local function executorName()
+        local name = "Неизвестен"
+        if type(identifyexecutor) == "function" then
+            local ok, result = pcall(identifyexecutor)
+            if ok and type(result) == "string" and result ~= "" then name = result end
+        end
+        return name
+    end
+    local function available(value)
+        local kind = type(value)
+        return kind == "function" or kind == "table" or kind == "userdata"
+    end
+    local function makeReport()
+        local checks = {
+            {"Drawing API", available(Drawing)},
+            {"HTTP request", available((ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request)},
+            {"loadstring", type(loadstring) == "function"},
+            {"readfile / writefile", type(readfile) == "function" and type(writefile) == "function"},
+            {"isfile / makefolder", type(isfile) == "function" and type(makefolder) == "function"},
+            {"setclipboard", type(setclipboard) == "function" or type(toclipboard) == "function"},
+            {"getgenv", type(getgenv) == "function"},
+            {"hookmetamethod", type(hookmetamethod) == "function"},
+            {"identifyexecutor", type(identifyexecutor) == "function"},
+        }
+        local widgetCount = 0
+        for _ in pairs(WidgetRegistry) do widgetCount += 1 end
+        local lines = {
+            "SiriusLoader diagnostics",
+            "Executor: " .. executorName(),
+            "PlaceId: " .. tostring(game.PlaceId),
+            "JobId: " .. tostring(game.JobId),
+            "Players: " .. tostring(#Players:GetPlayers()) .. "/" .. tostring(Players.MaxPlayers),
+            "Widgets: " .. tostring(widgetCount),
+            "Tracked child scripts: " .. tostring(#ChildScripts),
+        }
+        for _, check in ipairs(checks) do
+            table.insert(lines, string.format("%s: %s", check[1], check[2] and "available" or "missing"))
+        end
+        return table.concat(lines, "\n")
+    end
+    local function refreshRuntime()
+        local widgetCount = 0
+        for _ in pairs(WidgetRegistry) do widgetCount += 1 end
+        runtimeLabel.Text = "Executor: " .. executorName()
+            .. " | Widgets: " .. tostring(widgetCount)
+            .. " | Child scripts: " .. tostring(#ChildScripts)
+    end
+    local function refreshLog()
+        local visible = {}
+        for i = #logEntries, math.max(1, #logEntries - 39), -1 do
+            local entry = logEntries[i]
+            local include = logFilter == "Все"
+                or (logFilter == "Ошибки" and entry.kind == "ERROR")
+                or (logFilter == "Предупреждения" and entry.kind == "WARN")
+                or (logFilter == "Информация" and entry.kind == "INFO")
+            if include then
+                table.insert(visible, string.format("[%s] %s  %s", entry.time, entry.kind, entry.message))
+            end
+        end
+        logLabel.Text = #visible > 0 and table.concat(visible, "\n") or "Нет записей для выбранного фильтра."
+    end
+    UI_TABS.Diagnostics:Section("Журнал событий")
+    UI_TABS.Diagnostics:Dropdown("Фильтр журнала", {"Все", "Ошибки", "Предупреждения", "Информация"}, "Все", function(value)
+        logFilter = value
+        refreshLog()
+    end)
+    UI_TABS.Diagnostics:Button("Скопировать журнал", function()
+        local lines = {}
+        for _, entry in ipairs(logEntries) do
+            table.insert(lines, string.format("[%s] %s  %s", entry.time, entry.kind, entry.message))
+        end
+        local payload = #lines > 0 and table.concat(lines, "\n") or "SiriusLoader log is empty."
+        local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
+        if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
+        writer(payload)
+        Notify("Diagnostics", "Журнал скопирован (" .. tostring(#logEntries) .. " записей)", 2)
+    end, true)
+    UI_TABS.Diagnostics:Button("Очистить журнал", function()
+        table.clear(logEntries)
+        refreshLog()
+        Notify("Diagnostics", "Журнал очищен", 2)
+    end, true)
+    UI_TABS.Diagnostics:Section("Проверка окружения")
+    UI_TABS.Diagnostics:Button("Обновить диагностику", function()
+        refreshRuntime()
+        statusLabel.Text = makeReport()
+        Notify("Diagnostics", "Проверка завершена", 2)
+    end, true)
+    UI_TABS.Diagnostics:Button("Скопировать отчёт окружения", function()
+        local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
+        if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
+        writer(makeReport())
+        Notify("Diagnostics", "Отчёт скопирован", 2)
+    end, true)
+    statusLabel.Text = makeReport()
+    refreshRuntime()
+    refreshLog()
+
+    local okLog, logService = pcall(function() return game:GetService("LogService") end)
+    if okLog and logService then
+        Add(logService.MessageOut:Connect(function(message, messageType)
+            local kind = "INFO"
+            local typeName = tostring(messageType)
+            if typeName:find("Error") then kind = "ERROR"
+            elseif typeName:find("Warning") then kind = "WARN" end
+            table.insert(logEntries, {
+                time = os.date("%H:%M:%S"),
+                kind = kind,
+                message = tostring(message):gsub("[\r\n]+", " "):sub(1, 260),
+            })
+            while #logEntries > logLimit do table.remove(logEntries, 1) end
+            refreshLog()
+        end))
+    else
+        table.insert(logEntries, {time = os.date("%H:%M:%S"), kind = "WARN", message = "LogService.MessageOut недоступен"})
+        refreshLog()
+    end
+    Add(RunService.Heartbeat:Connect(function(dt)
+        diagnosticsClock += dt
+        if diagnosticsClock >= 2 then
+            diagnosticsClock = 0
+            refreshRuntime()
+        end
+    end))
 end)()
 -- ==================== SETTINGS MODULE ====================
 ;(function()
