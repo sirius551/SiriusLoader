@@ -13841,51 +13841,216 @@ UI_TABS.Player:Button("Показать количество частей пер
 end)
 
 UI_TABS.Player:Section("Вид и камера")
-UI_TABS.Player:Toggle("Скрыть локальную тень персонажа", false, function(on)
-    local c = GetChar()
-    if c then
-        for _, obj in ipairs(c:GetDescendants()) do
-            if obj:IsA("BasePart") then obj.CastShadow = not on end
+
+-- Local visual overrides remember each object's original values. Multiple toggles
+-- can overlap without one toggle accidentally re-enabling effects disabled by another.
+local localVisualFlags = {
+    hideShadows = false,
+    disableParticles = false,
+    hideTrails = false,
+    invisible = false,
+}
+local localVisualOriginals = setmetatable({}, {__mode = "k"})
+local localVisualCharacter = nil
+local localVisualDescendantConn = nil
+
+local function restoreLocalVisualObject(object)
+    local saved = localVisualOriginals[object]
+    if not saved then return end
+    pcall(function()
+        if object:IsA("BasePart") then
+            if saved.CastShadow ~= nil then object.CastShadow = saved.CastShadow end
+            if saved.LocalTransparencyModifier ~= nil then
+                object.LocalTransparencyModifier = saved.LocalTransparencyModifier
+            end
+        elseif saved.Enabled ~= nil and (object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Beam")) then
+            object.Enabled = saved.Enabled
         end
+    end)
+    localVisualOriginals[object] = nil
+end
+
+local function applyLocalVisualObject(object)
+    if not object or not object.Parent then return end
+    if not (object:IsA("BasePart") or object:IsA("ParticleEmitter")
+        or object:IsA("Trail") or object:IsA("Beam")) then return end
+    local saved = localVisualOriginals[object]
+    if not saved then
+        saved = {}
+        localVisualOriginals[object] = saved
     end
-end)
-UI_TABS.Player:Toggle("Отключить локальные частицы персонажа", false, function(on)
-    local c = GetChar()
-    if c then
-        for _, obj in ipairs(c:GetDescendants()) do
-            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-                obj.Enabled = not on
+    pcall(function()
+        if object:IsA("BasePart") then
+            if saved.CastShadow == nil then saved.CastShadow = object.CastShadow end
+            if saved.LocalTransparencyModifier == nil then
+                saved.LocalTransparencyModifier = object.LocalTransparencyModifier
+            end
+            if localVisualFlags.hideShadows then
+                object.CastShadow = false
+            else
+                object.CastShadow = saved.CastShadow
+            end
+            if localVisualFlags.invisible then
+                object.LocalTransparencyModifier = 1
+            else
+                object.LocalTransparencyModifier = saved.LocalTransparencyModifier
+            end
+        else
+            if saved.Enabled == nil then saved.Enabled = object.Enabled end
+            local shouldDisable = localVisualFlags.disableParticles
+                or (localVisualFlags.hideTrails and (object:IsA("Trail") or object:IsA("Beam")))
+            if shouldDisable then
+                object.Enabled = false
+            else
+                object.Enabled = saved.Enabled
             end
         end
+    end)
+end
+
+local function applyLocalVisualsToCharacter(character)
+    if not character or not character.Parent then return end
+    for _, object in ipairs(character:GetDescendants()) do
+        applyLocalVisualObject(object)
     end
-end)
-UI_TABS.Player:Toggle("Скрыть локальные следы/трейлы", false, function(on)
-    local c = GetChar()
-    if c then
-        for _, obj in ipairs(c:GetDescendants()) do
-            if obj:IsA("Trail") or obj:IsA("Beam") then obj.Enabled = not on end
+end
+
+local function bindLocalVisualCharacter(character)
+    if localVisualDescendantConn then
+        pcall(function() localVisualDescendantConn:Disconnect() end)
+        localVisualDescendantConn = nil
+    end
+    if localVisualCharacter and localVisualCharacter ~= character then
+        for _, object in ipairs(localVisualCharacter:GetDescendants()) do
+            restoreLocalVisualObject(object)
         end
     end
+    localVisualCharacter = character
+    if not character then return end
+    localVisualDescendantConn = character.DescendantAdded:Connect(applyLocalVisualObject)
+    applyLocalVisualsToCharacter(character)
+end
+
+local function setLocalVisualFlag(flag, enabled)
+    localVisualFlags[flag] = enabled == true
+    applyLocalVisualsToCharacter(GetChar())
+end
+
+local hideShadowToggle = UI_TABS.Player:Toggle("Скрыть локальную тень персонажа", false, function(on)
+    setLocalVisualFlag("hideShadows", on)
 end)
+local disableParticlesToggle = UI_TABS.Player:Toggle("Отключить локальные частицы персонажа", false, function(on)
+    setLocalVisualFlag("disableParticles", on)
+end)
+local hideTrailsToggle = UI_TABS.Player:Toggle("Скрыть локальные следы/трейлы", false, function(on)
+    setLocalVisualFlag("hideTrails", on)
+end)
+local invisibleToggle = UI_TABS.Player:Toggle("Невидимый (тело, локально)", false, function(on)
+    setLocalVisualFlag("invisible", on)
+end)
+
+local function clearOwnHighlight(character)
+    local target = character or GetChar()
+    local existing = target and target:FindFirstChild("SiriusLoaderOwnHighlight")
+    if existing then pcall(function() existing:Destroy() end) end
+end
 UI_TABS.Player:Toggle("Локальная подсветка своего персонажа", false, function(on)
     local c = GetChar()
     local existing = c and c:FindFirstChild("SiriusLoaderOwnHighlight")
     if on and c and not existing then
         New("Highlight", {Name = "SiriusLoaderOwnHighlight", FillColor = Theme.Accent,
             OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.75}, c)
-    elseif not on and existing then
-        existing:Destroy()
+    elseif not on then
+        clearOwnHighlight(c)
     end
 end)
-OnUnload(function()
-    local c = GetChar()
-    local h = c and c:FindFirstChild("SiriusLoaderOwnHighlight")
-    if h then h:Destroy() end
+
+local cameraLockCharacterConn
+local cameraLockOriginalSubject
+local cameraLockActive = false
+local cameraLockToggle
+local function setCameraFollowLock(on)
+    if cameraLockCharacterConn then
+        pcall(function() cameraLockCharacterConn:Disconnect() end)
+        cameraLockCharacterConn = nil
+    end
+    local camera = workspace.CurrentCamera
+    if not on then
+        cameraLockActive = false
+        if camera then
+            local subject = cameraLockOriginalSubject
+            if not subject or not subject.Parent then subject = GetHum() end
+            if subject then camera.CameraSubject = subject end
+        end
+        cameraLockOriginalSubject = nil
+        return
+    end
+    if not camera then
+        Notify("Камера", "Камера пока недоступна", 3, true)
+        if cameraLockToggle then cameraLockToggle:Set(false, true) end
+        return
+    end
+    if not cameraLockActive then cameraLockOriginalSubject = camera.CameraSubject end
+    cameraLockActive = true
+    local humanoid = GetHum()
+    if humanoid then camera.CameraSubject = humanoid end
+    cameraLockCharacterConn = LocalPlayer.CharacterAdded:Connect(function(character)
+        task.spawn(function()
+            local nextHumanoid = character:WaitForChild("Humanoid", 5)
+            if nextHumanoid and nextHumanoid:IsA("Humanoid") and cameraLockActive then
+                local currentCamera = workspace.CurrentCamera
+                if currentCamera then currentCamera.CameraSubject = nextHumanoid end
+            end
+        end)
+    end)
+end
+cameraLockToggle = UI_TABS.Player:Toggle("Зафиксировать камеру на своём персонаже", false, setCameraFollowLock)
+
+local playerVisualCharacterAdded = LocalPlayer.CharacterAdded:Connect(function(character)
+    task.defer(function()
+        if character.Parent then bindLocalVisualCharacter(character) end
+        if cameraLockActive then
+            local humanoid = character:WaitForChild("Humanoid", 5)
+            local camera = workspace.CurrentCamera
+            if humanoid and camera and cameraLockActive then camera.CameraSubject = humanoid end
+        end
+    end)
 end)
-UI_TABS.Player:Toggle("Зафиксировать камеру на своём персонаже", false, function(on)
-    local cam = workspace.CurrentCamera
-    local h = GetHum()
-    if cam then cam.CameraSubject = on and h or h end
+local playerVisualCharacterRemoving = LocalPlayer.CharacterRemoving:Connect(function(character)
+    if character == localVisualCharacter then bindLocalVisualCharacter(nil) end
+end)
+bindLocalVisualCharacter(GetChar())
+
+UI_TABS.Player:Button("Сбросить локальные визуальные изменения персонажа", function()
+    localVisualFlags.hideShadows = false
+    localVisualFlags.disableParticles = false
+    localVisualFlags.hideTrails = false
+    localVisualFlags.invisible = false
+    if hideShadowToggle then hideShadowToggle:Set(false, true) end
+    if disableParticlesToggle then disableParticlesToggle:Set(false, true) end
+    if hideTrailsToggle then hideTrailsToggle:Set(false, true) end
+    if invisibleToggle then invisibleToggle:Set(false, true) end
+    applyLocalVisualsToCharacter(GetChar())
+    clearOwnHighlight()
+    Notify("Персонаж", "Исходные локальные визуальные значения восстановлены", 3)
+end)
+
+OnUnload(function()
+    localVisualFlags.hideShadows = false
+    localVisualFlags.disableParticles = false
+    localVisualFlags.hideTrails = false
+    localVisualFlags.invisible = false
+    if localVisualDescendantConn then pcall(function() localVisualDescendantConn:Disconnect() end) end
+    if playerVisualCharacterAdded then pcall(function() playerVisualCharacterAdded:Disconnect() end) end
+    if playerVisualCharacterRemoving then pcall(function() playerVisualCharacterRemoving:Disconnect() end) end
+    if localVisualCharacter then
+        for _, object in ipairs(localVisualCharacter:GetDescendants()) do
+            restoreLocalVisualObject(object)
+        end
+    end
+    for object in pairs(localVisualOriginals) do restoreLocalVisualObject(object) end
+    clearOwnHighlight()
+    if cameraLockActive then setCameraFollowLock(false) end
 end)
 UI_TABS.Player:Button("Вернуть камеру к персонажу", function()
     local cam, h = workspace.CurrentCamera, GetHum()
@@ -13979,36 +14144,6 @@ UI_TABS.Player:Toggle("Радужное тело (анимация)", false, fun
     end)
 end)
 OnUnload(restoreRainbowBody)
-
--- Невидимое тело (только свой персонаж)
-local invisConn
-UI_TABS.Player:Toggle("Невидимый (тело, локально)", false, function(on)
-    if invisConn then invisConn:Disconnect() invisConn = nil end
-    if not on then
-        local c = GetChar()
-        if c then
-            for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") then p.LocalTransparencyModifier = 0 end
-            end
-        end
-        return
-    end
-    local invisElapsed = 0
-    invisConn = RunService.Heartbeat:Connect(function(dt)
-        invisElapsed += math.max(0, tonumber(dt) or 0)
-        if invisElapsed < 0.15 then return end
-        invisElapsed = 0
-        local c = GetChar()
-        if c then
-            for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
-                    p.LocalTransparencyModifier = 1
-                end
-            end
-        end
-    end)
-end)
-OnUnload(function() if invisConn then invisConn:Disconnect() end end)
 
 -- Масштабирование R15: размер тела и головы управляются независимо.
 -- R6 не содержит стандартных NumberValue-масштабов, поэтому там эти ползунки не поддерживаются.
