@@ -102,6 +102,7 @@ local Config = {
     BlockGamePassPrompts = true,
     Notifications = true,
     Binds = {},
+    BindModes = {},
     HiddenTabs = {},
     SectionOrder = {},
     AutoGameProfiles = true,
@@ -173,13 +174,31 @@ end
 Config.LightTheme = Config.LightTheme == true
 if Config.Language ~= "en" and Config.Language ~= "ru" then Config.Language = nil end
 Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
+Config.BindModes = type(Config.BindModes) == "table" and Config.BindModes or {}
+local validBindModes = {Press = true, Hold = true, Toggle = true, Always = true}
+local function ParseBindName(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    local parts = string.split(value, "+")
+    local keyName = parts[#parts]
+    if not Enum.KeyCode[keyName] then return nil end
+    local modifiers = {Ctrl = false, Shift = false, Alt = false}
+    for i = 1, #parts - 1 do
+        local modifier = parts[i]
+        if not modifiers[modifier] or modifiers[modifier] then return nil end
+        modifiers[modifier] = true
+    end
+    return keyName, modifiers
+end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
 for bindId, keyName in pairs(Config.Binds) do
-    if type(bindId) ~= "string" or type(keyName) ~= "string" or keyName == "" or keyName == "Unknown" or not Enum.KeyCode[keyName] then
+    if type(bindId) ~= "string" or not ParseBindName(keyName) then
         Config.Binds[bindId] = nil
+        Config.BindModes[bindId] = nil
+    elseif not validBindModes[Config.BindModes[bindId]] then
+        Config.BindModes[bindId] = "Press"
     end
 end
 if tonumber(Config.InterfaceStyleVersion) ~= 4 then
@@ -1577,6 +1596,13 @@ end
 
 -- Применяет снапшот к виджетам (silent = не вызывать callbacks)
 local function ApplySnapshot(snap, silent)
+    for id in pairs(BindToggleObjects) do
+        if Config.BindModes[id] == "Always" then
+            local obj = BindToggleObjects[id]
+            if obj then pcall(function() obj:Set(false, true) end) end
+        end
+    end
+    table.clear(HeldBinds)
     for key, v in pairs(snap) do
         local obj = WidgetRegistry[key]
         if obj then
@@ -1977,6 +2003,8 @@ end
 
 -- Чип с биндом клавиши рядом с функцией
 local PinnedWidgets = {}
+local BindToggleObjects = {}
+local HeldBinds = {}
 local PinnedPanel, PinnedList
 local function RefreshPinnedPanel()
     if not PinnedPanel or not PinnedPanel.Parent then return end
@@ -2121,7 +2149,9 @@ local function BeginBindCapture(onKey, onTimeout)
     bindCaptureConnection = UIS.InputBegan:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         local keyName = input.KeyCode.Name
-        if keyName == "Unknown" then return end
+        if keyName == "Unknown" or keyName == "LeftControl" or keyName == "RightControl"
+            or keyName == "LeftShift" or keyName == "RightShift"
+            or keyName == "LeftAlt" or keyName == "RightAlt" then return end
         local capturedKey = (keyName == "Escape" or keyName == "Backspace") and nil or keyName
         StopBindCapture()
         local ok, err = pcall(onKey, capturedKey, keyName)
@@ -2140,17 +2170,21 @@ end
 
 local function AttachBind(parent, id, action, pos, toggleObject, displayName)
     Actions[id] = action
+    BindToggleObjects[id] = toggleObject
     local saved = Config.Binds[id]
-    if type(saved) ~= "string" or saved == "" or saved == "Unknown" or not Enum.KeyCode[saved] then
+    if not ParseBindName(saved) then
         saved = nil
         Config.Binds[id] = nil
     end
+    local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
+        or (toggleObject and "Toggle" or "Press")
+    Config.BindModes[id] = mode
     local chip = New("TextButton", {
         Name = "SiriusBindChip",
         BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
         AnchorPoint = Vector2.new(1, 0.5), Position = pos, Size = UDim2.new(0, 46, 0, 20),
         Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
-        Text = saved and string.sub(saved, 1, 6) or "—", ZIndex = 5,
+        Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
     }, parent)
     Round(chip, 5)
     if toggleObject then
@@ -2172,17 +2206,25 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
         if Listening then return end
         chip.Text = "..."
         local started = BeginBindCapture(function(keyName)
+            if keyName then
+                local modifiers = {}
+                if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
+                if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
+                if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
+                table.insert(modifiers, keyName)
+                keyName = table.concat(modifiers, "+")
+            end
             Config.Binds[id] = keyName
-            chip.Text = keyName and string.sub(keyName, 1, 6) or "—"
+            chip.Text = keyName and string.sub(keyName, 1, 8) or "—"
             SaveConfig()
         end, function()
             local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 6) or "—"
+            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
             Notify("Назначение бинда", "Время ожидания истекло. Нажми на кнопку бинда и выбери клавишу ещё раз.", 3)
         end)
         if not started then
             local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 6) or "—"
+            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
         end
     end)
     return chip
@@ -4586,8 +4628,53 @@ Add(UIS.InputBegan:Connect(function(input, gpe)
     end
 
     if gpe then return end
-    for id, key in pairs(Config.Binds) do
-        if key == kn and Actions[id] then task.spawn(Actions[id]) end
+    local function modifierDown(kind)
+        if kind == "Ctrl" then
+            return UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl)
+        elseif kind == "Shift" then
+            return UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+        elseif kind == "Alt" then
+            return UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)
+        end
+        return false
+    end
+    for id, bindName in pairs(Config.Binds) do
+        local baseKey, modifiers = ParseBindName(bindName)
+        if baseKey == kn and Actions[id] then
+            local matches = modifiers
+                and modifierDown("Ctrl") == modifiers.Ctrl
+                and modifierDown("Shift") == modifiers.Shift
+                and modifierDown("Alt") == modifiers.Alt
+            if matches then
+                local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
+                    or (BindToggleObjects[id] and "Toggle" or "Press")
+                local toggleObject = BindToggleObjects[id]
+                if mode == "Always" then
+                    if toggleObject and not toggleObject:Get() then toggleObject:Set(true) end
+                elseif mode == "Hold" and toggleObject then
+                    if not HeldBinds[id] then
+                        HeldBinds[id] = true
+                        toggleObject:Set(true)
+                    end
+                elseif mode == "Toggle" and toggleObject then
+                    toggleObject:Set(not toggleObject:Get())
+                else
+                    task.spawn(Actions[id])
+                end
+            end
+        end
+    end
+end))
+Add(UIS.InputEnded:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    local releasedKey = input.KeyCode.Name
+    for id in pairs(HeldBinds) do
+        local baseKey = ParseBindName(Config.Binds[id])
+        if baseKey == releasedKey then
+            HeldBinds[id] = nil
+            local toggleObject = BindToggleObjects[id]
+            if toggleObject then toggleObject:Set(false) end
+        end
     end
 end))
 
@@ -4657,6 +4744,11 @@ local UnloadConfirmOpen = false
 local function UnloadHub()
     if Unloading then return end
     Unloading = true
+    for id in pairs(HeldBinds) do
+        local obj = BindToggleObjects[id]
+        if obj then pcall(function() obj:Set(false) end) end
+    end
+    table.clear(HeldBinds)
     pcall(function()
         Tween(MainFrame, 0.25, {BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 0)})
     end)
@@ -18199,6 +18291,51 @@ keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay()
     end)
     if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
 end, true)
+UI_TABS.Settings:Section("Расширенные бинды")
+UI_TABS.Settings:Label("Press — действие при нажатии. Hold — включено, пока держишь клавишу. Toggle — переключение. Always — постоянно включено.")
+local bindChoices = {}
+for id in pairs(Actions) do table.insert(bindChoices, id) end
+table.sort(bindChoices)
+local selectedBindId = bindChoices[1] or ""
+local bindChoice
+local bindModeChoice
+local function refreshBindModeChoices()
+    local options = BindToggleObjects[selectedBindId]
+        and {"Press", "Hold", "Toggle", "Always"} or {"Press"}
+    if bindModeChoice then
+        bindModeChoice:SetOptions(options)
+        bindModeChoice:Set(Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"), true)
+    end
+end
+bindModeChoice = UI_TABS.Settings:Dropdown("Режим бинда", {"Press", "Hold", "Toggle", "Always"},
+    Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"),
+    function(value)
+        if selectedBindId == "" then return end
+        local oldMode = Config.BindModes[selectedBindId]
+        local object = BindToggleObjects[selectedBindId]
+        if object and oldMode == "Always" and value ~= "Always" then
+            object:Set(false)
+        end
+        Config.BindModes[selectedBindId] = value
+        if object and value == "Always" then object:Set(true) end
+        HeldBinds[selectedBindId] = nil
+        SaveConfig()
+    end)
+bindChoice = UI_TABS.Settings:Dropdown("Функция", bindChoices, selectedBindId, function(value)
+    selectedBindId = value
+    refreshBindModeChoices()
+end)
+UI_TABS.Settings:Button("Сбросить режим бинда", function()
+    if selectedBindId == "" then return end
+    local defaultMode = BindToggleObjects[selectedBindId] and "Toggle" or "Press"
+    local object = BindToggleObjects[selectedBindId]
+    if object and Config.BindModes[selectedBindId] == "Always" then object:Set(false) end
+    Config.BindModes[selectedBindId] = defaultMode
+    HeldBinds[selectedBindId] = nil
+    bindModeChoice:Set(defaultMode, true)
+    SaveConfig()
+end, true)
+
 do
     local detectedSourcePath = type(ExecutorEnv.SiriusLoaderSourcePath) == "string" and ExecutorEnv.SiriusLoaderSourcePath or Config.SourceFilePath or ""
     local sourcePathBox = UI_TABS.Settings:Input("Исходный файл SiriusLoader", "Например: SiriusLoader.txt или полный путь", function(value)
