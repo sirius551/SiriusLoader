@@ -13994,7 +13994,7 @@ local function clearOwnHighlight(character)
     local existing = target and target:FindFirstChild("SiriusLoaderOwnHighlight")
     if existing then pcall(function() existing:Destroy() end) end
 end
-UI_TABS.Player:Toggle("Локальная подсветка своего персонажа", false, function(on)
+local ownHighlightToggle = UI_TABS.Player:Toggle("Локальная подсветка своего персонажа", false, function(on)
     local c = GetChar()
     local existing = c and c:FindFirstChild("SiriusLoaderOwnHighlight")
     if on and c and not existing then
@@ -14070,6 +14070,9 @@ UI_TABS.Player:Button("Сбросить локальные визуальные 
     if disableParticlesToggle then disableParticlesToggle:Set(false, true) end
     if hideTrailsToggle then hideTrailsToggle:Set(false, true) end
     if invisibleToggle then invisibleToggle:Set(false, true) end
+    if ownHighlightToggle then ownHighlightToggle:Set(false, true) end
+    if cameraLockToggle then cameraLockToggle:Set(false, true) end
+    setCameraFollowLock(false)
     applyLocalVisualsToCharacter(GetChar())
     clearOwnHighlight()
     Notify("Персонаж", "Исходные локальные визуальные значения восстановлены", 3)
