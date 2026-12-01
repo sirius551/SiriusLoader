@@ -121,6 +121,7 @@ local Config = {
     MenuBlurSize = 16,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
+    ESPBoxStyle = "Corners",
     ESPChamsFillEnabled = true,
     ESPChamsOutlineEnabled = true,
     ESPChamsGlowEnabled = true,
@@ -2143,7 +2144,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
     }, parent)
     Round(chip, 5)
     if toggleObject then
-        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -96, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
+        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -112, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
             if PinnedWidgets[id] then
@@ -2942,18 +2943,28 @@ local function CreateTab(name, icon)
         b:SetAttribute("SiriusTextRightReserve", 98)
         local refreshScriptButton = ButtonHeightRefreshers[b]
         if refreshScriptButton then refreshScriptButton(true) end
+        local controls = New("Frame", {
+            Name = "SiriusScriptControls",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            Size = UDim2.fromOffset(72, 24),
+            ZIndex = 5,
+        }, b)
         local bindChip = b:FindFirstChild("SiriusBindChip")
         if bindChip and bindChip:IsA("TextButton") then
+            bindChip.Parent = controls
+            bindChip.AnchorPoint = Vector2.new(0, 0.5)
             bindChip.Size = UDim2.fromOffset(40, 20)
-            bindChip.Position = UDim2.new(1, -10, 0.5, 0)
+            bindChip.Position = UDim2.new(0, 28, 0.5, 0)
         end
         local pin = New("TextButton", {
             Name = "SiriusScriptPin",
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -56, 0.5, 0),
+            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
             Size = UDim2.new(0, 20, 0, 20), Text = PinnedWidgets[id] and "★" or "☆",
             TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
-        }, b)
+        }, controls)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
             if PinnedWidgets[id] then
@@ -3065,9 +3076,10 @@ local function CreateTab(name, icon)
                 or (dashboardMode and UDim2.new(0, 38, 0, 20) or UDim2.new(0, 40, 0, 22)),
         }, f)
         Round(sw, 10)
+        local knobY = isMobile and -9 or -8
         local knob = New("Frame", {
             BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
-            Position = UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, -9),
+            Position = UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, knobY),
             Size = UDim2.new(0, isMobile and 18 or 16, 0, isMobile and 18 or 16),
         }, sw)
         Round(knob, 8)
@@ -3080,8 +3092,8 @@ local function CreateTab(name, icon)
                     or (dashboardMode and Color3.fromRGB(60, 60, 75) or Color3.fromRGB(66, 72, 86)),
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             Tween(knob, t, {
-                Position = state and UDim2.new(1, isMobile and -21 or (dashboardMode and -18 or -19), 0.5, -9)
-                    or UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, -9),
+                Position = state and UDim2.new(1, isMobile and -21 or (dashboardMode and -18 or -19), 0.5, knobY)
+                    or UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, knobY),
             }, dashboardMode and Enum.EasingStyle.Quad or Enum.EasingStyle.Back, Enum.EasingDirection.Out)
         end
         obj.Render = function() render(false) end
@@ -3119,7 +3131,7 @@ local function CreateTab(name, icon)
         AttachBind(f, name .. "/" .. text, function()
             obj:Set(not state)
             Notify(text, state and "ВКЛ" or "ВЫКЛ", 1.2)
-        end, UDim2.new(1, -42, 0.5, 0), obj, text)
+        end, UDim2.new(1, -58, 0.5, 0), obj, text)
 
         render(false)
         if state then task.spawn(function() pcall(callback, state) end) end
@@ -9010,7 +9022,7 @@ end)()
 -- Локализация подписей для этого блока (предыдущая функция находится в отдельной области do...end)
 -- Все эффекты ниже клиентские. Для Drawing-оверлеев нужен executor с Drawing API.
 local VFX = {
-    Tracers = false, Boxes = false, HeadDots = false, Names = false,
+    Tracers = false, Boxes = false, BoxStyle = "Corners", HeadDots = false, Names = false,
     HealthBars = false, Distances = false, TeamColors = false,
     Chams = false, LocalAura = false, OrbitRing = false,
     JumpCircle = false, LandingRipple = false, FootstepRings = false,
@@ -9116,14 +9128,16 @@ end
 local function VFXCreatePlayerDrawings()
     local entry = {
         tracer = VFXDrawing("Line"),
-        box1 = VFXDrawing("Line"), box2 = VFXDrawing("Line"),
-        box3 = VFXDrawing("Line"), box4 = VFXDrawing("Line"),
+        boxLines = {},
         head = VFXDrawing("Circle"), name = VFXDrawing("Text"),
         healthBack = VFXDrawing("Line"),
         healthSegments = {},
         healthText = VFXDrawing("Text"),
         distance = VFXDrawing("Text"),
     }
+    for index = 1, 12 do
+        entry.boxLines[index] = VFXDrawing("Line")
+    end
     -- A segmented vertical gradient: green at full health, red near zero.
     for index = 1, 16 do
         entry.healthSegments[index] = VFXDrawing("Line")
@@ -9185,22 +9199,26 @@ local function VFXUpdatePlayerOverlay()
                 -- The old Head + HRP constants clipped tall hair above the ESP box.
                 local minX, minY = math.huge, math.huge
                 local maxX, maxY = -math.huge, -math.huge
+                local projectedCorners = {}
                 local boundsOk, boundsCF, boundsSize = pcall(function()
                     return char:GetBoundingBox()
                 end)
                 if boundsOk and typeof(boundsCF) == "CFrame" and typeof(boundsSize) == "Vector3" then
                     local half = boundsSize * 0.5
+                    local cornerIndex = 1
                     for _, sx in ipairs({-1, 1}) do
                         for _, sy in ipairs({-1, 1}) do
                             for _, sz in ipairs({-1, 1}) do
                                 local corner = (boundsCF * CFrame.new(half.X * sx, half.Y * sy, half.Z * sz)).Position
                                 local projected = cam:WorldToViewportPoint(corner)
                                 if projected.Z > 0 then
+                                    projectedCorners[cornerIndex] = Vector2.new(projected.X, projected.Y)
                                     minX = math.min(minX, projected.X)
                                     minY = math.min(minY, projected.Y)
                                     maxX = math.max(maxX, projected.X)
                                     maxY = math.max(maxY, projected.Y)
                                 end
+                                cornerIndex += 1
                             end
                         end
                     end
@@ -9265,17 +9283,49 @@ local function VFXUpdatePlayerOverlay()
                         e.tracer.Color, e.tracer.Thickness = tracerColor, ESPLineThickness or 1.5
                         e.tracer.Visible = VFX.Tracers
                     end
-                    local corners = {
-                        {Vector2.new(x, y), Vector2.new(x + w, y)},
-                        {Vector2.new(x + w, y), Vector2.new(x + w, y + h)},
-                        {Vector2.new(x + w, y + h), Vector2.new(x, y + h)},
-                        {Vector2.new(x, y + h), Vector2.new(x, y)},
-                    }
-                    for i = 1, 4 do
-                        local line = e["box" .. i]
+                    local boxSegments = {}
+                    local boxStyle = VFX.BoxStyle or "Corners"
+                    if boxStyle == "Box3D" then
+                        local edges = {
+                            {1, 5}, {2, 6}, {3, 7}, {4, 8},
+                            {1, 3}, {2, 4}, {5, 7}, {6, 8},
+                            {1, 2}, {3, 4}, {5, 6}, {7, 8},
+                        }
+                        for i, edge in ipairs(edges) do
+                            local fromPoint = projectedCorners[edge[1]]
+                            local toPoint = projectedCorners[edge[2]]
+                            boxSegments[i] = fromPoint and toPoint and {fromPoint, toPoint} or false
+                        end
+                    elseif boxStyle == "Box2D" then
+                        boxSegments = {
+                            {Vector2.new(x, y), Vector2.new(x + w, y)},
+                            {Vector2.new(x + w, y), Vector2.new(x + w, y + h)},
+                            {Vector2.new(x + w, y + h), Vector2.new(x, y + h)},
+                            {Vector2.new(x, y + h), Vector2.new(x, y)},
+                        }
+                    else
+                        local cornerW, cornerH = math.max(5, w * 0.24), math.max(5, h * 0.20)
+                        boxSegments = {
+                            {Vector2.new(x, y), Vector2.new(x + cornerW, y)},
+                            {Vector2.new(x, y), Vector2.new(x, y + cornerH)},
+                            {Vector2.new(x + w - cornerW, y), Vector2.new(x + w, y)},
+                            {Vector2.new(x + w, y), Vector2.new(x + w, y + cornerH)},
+                            {Vector2.new(x + w - cornerW, y + h), Vector2.new(x + w, y + h)},
+                            {Vector2.new(x + w, y + h - cornerH), Vector2.new(x + w, y + h)},
+                            {Vector2.new(x, y + h - cornerH), Vector2.new(x, y + h)},
+                            {Vector2.new(x, y + h), Vector2.new(x + cornerW, y + h)},
+                        }
+                    end
+                    for i = 1, 12 do
+                        local line = e.boxLines and e.boxLines[i]
+                        local segment = boxSegments[i]
                         if line then
-                            line.From, line.To, line.Color = corners[i][1], corners[i][2], boxColor
-                            line.Thickness, line.Visible = ESPBoxThickness or 1.5, VFX.Boxes
+                            if segment and segment ~= false then
+                                line.From, line.To, line.Color = segment[1], segment[2], boxColor
+                                line.Thickness, line.Visible = ESPBoxThickness or 1.5, VFX.Boxes
+                            else
+                                line.Visible = false
+                            end
                         end
                     end
                     if e.head then
@@ -9693,6 +9743,9 @@ end)()
         ESPNameTextSize = math.clamp(tonumber(Config.ESPNameTextSize) or ESPNameTextSize, 10, 22)
         ESPDistanceTextSize = math.clamp(tonumber(Config.ESPDistanceTextSize) or ESPDistanceTextSize, 9, 20)
         ESPHealthTextSize = math.clamp(tonumber(Config.ESPHealthTextSize) or ESPHealthTextSize, 9, 18)
+        local validESPBoxStyles = {Corners = true, Box2D = true, Box3D = true}
+        Config.ESPBoxStyle = validESPBoxStyles[Config.ESPBoxStyle] and Config.ESPBoxStyle or "Corners"
+        VFX.BoxStyle = Config.ESPBoxStyle
         Config.ESPLayoutOffsets = type(Config.ESPLayoutOffsets) == "table" and Config.ESPLayoutOffsets or {}
         ESPLayoutOffsets = Config.ESPLayoutOffsets
         for _, layoutKey in ipairs({"box", "name", "head", "health", "distance", "tracer"}) do
@@ -9896,9 +9949,36 @@ end)()
         UI_TABS.ESP:Toggle("Линии до игроков", false, function(on)
             VFX.Tracers = on
         end)
-        UI_TABS.ESP:Toggle("2D рамки", false, function(on)
+        UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
+        local boxStyles = {
+            {id = "Corners", ru = "Углы", en = "Corners"},
+            {id = "Box2D", ru = "2D коробка", en = "2D box"},
+            {id = "Box3D", ru = "3D коробка", en = "3D box"},
+        }
+        local function boxStyleText()
+            for _, style in ipairs(boxStyles) do
+                if style.id == VFX.BoxStyle then
+                    return Config.Language == "en" and style.en or style.ru
+                end
+            end
+            return "Углы"
+        end
+        local boxStyleButton
+        local function refreshBoxStyleButton()
+            boxStyleButton.Text = VisualText("Тип рамки: ", "Box type: ") .. boxStyleText()
+        end
+        boxStyleButton = UI_TABS.ESP:Button(VisualText("Тип рамки: ", "Box type: ") .. boxStyleText(), function()
+            local currentIndex = 1
+            for i, style in ipairs(boxStyles) do
+                if style.id == VFX.BoxStyle then currentIndex = i break end
+            end
+            VFX.BoxStyle = boxStyles[currentIndex % #boxStyles + 1].id
+            Config.ESPBoxStyle = VFX.BoxStyle
+            refreshBoxStyleButton()
+            SaveConfig()
+        end, true)
         UI_TABS.ESP:Toggle("Точка над головой", false, function(on)
             VFX.HeadDots = on
         end)
@@ -18096,12 +18176,8 @@ end)()
 
 -- ==================== UPDATE MODULE ====================
 ;(function()
-       -- Сверяем только историю SiriusLoader.lua, а не любые коммиты репозитория.
-    -- GitHub REST API: без User-Agent возвращает 403.
-    -- Используем jsDelivr data API как основной источник (нет rate limit),
-    -- REST API как запасной (может требовать User-Agent).
-    local UPDATE_API = "https://data.jsdelivr.com/v1/package/gh/sirius551/SiriusLoader@main"
-    local UPDATE_API_FALLBACK = "https://api.github.com/repos/sirius551/SiriusLoader/commits?path=SiriusLoader.txt&per_page=1"
+       -- Проверяем конкретный файл через GitHub Atom feed; REST API намеренно не вызываем,
+    -- поскольку его rate limit зависит от IP executor и часто отвечает HTTP 403.
     local UPDATE_RAW = "https://raw.githubusercontent.com/sirius551/SiriusLoader/refs/heads/main/SiriusLoader.lua"
     local UPDATE_STATE_FILE = "SiriusLoader_UpdateState.json"
     local UPDATE_PENDING_FILE = "SiriusLoader_PendingRestore.json"
@@ -18114,7 +18190,7 @@ end)()
                 local ok, response = pcall(req, {
                     Url = url, Method = "GET",
                     Headers = {
-                        ["Accept"] = accept or "application/vnd.github+json",
+                        ["Accept"] = accept or "text/plain",
                         ["Cache-Control"] = "no-cache, no-store",
                         ["Pragma"] = "no-cache",
                         ["User-Agent"] = "SiriusLoader",
@@ -18130,21 +18206,8 @@ end)()
             return nil, nil
         end
 
-        -- Источник 1: GitHub REST API. Запрашиваем последний коммит конкретного файла.
-        local apiUrl = "https://api.github.com/repos/sirius551/SiriusLoader/commits?path=SiriusLoader.lua&per_page=1"
-        local apiStatus, apiRaw = httpGet(apiUrl)
-        if apiStatus == 200 and type(apiRaw) == "string" then
-            local ok, commits = pcall(function() return HttpService:JSONDecode(apiRaw) end)
-            if ok and type(commits) == "table" and type(commits[1]) == "table"
-                and type(commits[1].sha) == "string" and #commits[1].sha >= 7 then
-                return commits[1].sha
-            end
-        elseif apiStatus then
-            warn("[Sirius Update] GitHub API HTTP " .. tostring(apiStatus))
-        end
-
-        -- Источник 2: Atom feed — резерв без REST rate limit.
-        local atomUrl = "https://github.com/sirius551/SiriusLoader/commits/main/SiriusLoader.lua.atom?nocache=" .. tostring(os.clock())
+        local nonce = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
+        local atomUrl = "https://github.com/sirius551/SiriusLoader/commits/main/SiriusLoader.lua.atom?nocache=" .. nonce
         local atomStatus, atom = httpGet(atomUrl, "application/atom+xml")
         if atomStatus == 200 and type(atom) == "string" then
             local sha = atom:match("Grit::Commit/([%da-fA-F]+)")
@@ -18155,16 +18218,25 @@ end)()
             warn("[Sirius Update] Atom feed HTTP " .. tostring(atomStatus))
         end
 
-        -- Последний резерв: jsDelivr CDN. У веток CDN может быть кеш до 12 часов,
-        -- поэтому этот путь используется только если REST API и Atom недоступны.
-        local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?check=" .. tostring(os.clock())
+        -- Fallback сравнивает кеш-обходную копию исходника, а не GitHub REST API.
+        local rawStatus, rawSource = httpGet(UPDATE_RAW .. "?check=" .. nonce, "text/plain")
+        if rawStatus == 200 and type(rawSource) == "string" and #rawSource > 1000 then
+            local hash = 0
+            for i = 1, #rawSource do
+                hash = (hash * 31 + string.byte(rawSource, i)) % 2147483647
+            end
+            return "raw-" .. tostring(hash)
+        elseif rawStatus then
+            warn("[Sirius Update] Raw source HTTP " .. tostring(rawStatus))
+        end
+
+        local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?check=" .. nonce
         local cdnStatus, cdnSource = httpGet(cdnUrl, "text/plain")
         if cdnStatus == 200 and type(cdnSource) == "string" and #cdnSource > 1000 then
             local hash = 0
             for i = 1, #cdnSource do
                 hash = (hash * 31 + string.byte(cdnSource, i)) % 2147483647
             end
-            warn("[Sirius Update] Using jsDelivr CDN fallback for version check.")
             return "cdn-" .. tostring(hash)
         elseif cdnStatus then
             warn("[Sirius Update] jsDelivr CDN HTTP " .. tostring(cdnStatus))
