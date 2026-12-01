@@ -14145,10 +14145,11 @@ UI_TABS.Player:Toggle("Радужное тело (анимация)", false, fun
 end)
 OnUnload(restoreRainbowBody)
 
--- Масштабирование R15: размер тела и головы управляются независимо.
--- R6 не содержит стандартных NumberValue-масштабов, поэтому там эти ползунки не поддерживаются.
-local sizeConn, charScale = nil, 1
-local bodyScaleEnabled = false
+-- Масштабирование R15: сохраняем исходные значения отдельно для каждого Humanoid.
+-- Не сбрасываем всё к 1: у аватара могут быть собственные масштабы до запуска меню.
+local charScale, headScale2 = 1, 1
+local bodyScaleEnabled, bigHeadEnabled = false, false
+local scaleOriginals = setmetatable({}, {__mode = "k"})
 local function getScaleValues(h)
     if not h then return nil end
     local depth = h:FindFirstChild("BodyDepthScale")
@@ -14158,62 +14159,86 @@ local function getScaleValues(h)
     if not (depth and height and width and head) then return nil end
     return depth, height, width, head
 end
-local function applyBodyScale()
-    local h = GetHum()
-    local depth, height, width = getScaleValues(h)
-    if depth then
-        depth.Value, height.Value, width.Value = charScale, charScale, charScale
+local function getOrCaptureScaleOriginals(h, depth, height, width, head)
+    local saved = scaleOriginals[h]
+    if not saved then
+        saved = {
+            depth = depth.Value,
+            height = height.Value,
+            width = width.Value,
+            head = head.Value,
+        }
+        scaleOriginals[h] = saved
     end
+    return saved
 end
-UI_TABS.Player:Toggle("Кастомный размер персонажа", false, function(on)
-    bodyScaleEnabled = on
-    if sizeConn then sizeConn:Disconnect() sizeConn = nil end
-    if not on then
-        local h = GetHum()
-        local depth, height, width = getScaleValues(h)
-        if depth then depth.Value, height.Value, width.Value = 1, 1, 1 end
-        return
+local function applyCharacterScale(humanoid)
+    local h = humanoid or GetHum()
+    local depth, height, width, head = getScaleValues(h)
+    if not depth then return false end
+    local saved = getOrCaptureScaleOriginals(h, depth, height, width, head)
+    if bodyScaleEnabled then
+        depth.Value, height.Value, width.Value = charScale, charScale, charScale
+    else
+        depth.Value, height.Value, width.Value = saved.depth, saved.height, saved.width
     end
-    sizeConn = RunService.Heartbeat:Connect(applyBodyScale)
-    applyBodyScale()
-    if not getScaleValues(GetHum()) then
+    head.Value = bigHeadEnabled and headScale2 or saved.head
+    return true
+end
+local function restoreCharacterScale(h)
+    local saved = h and scaleOriginals[h]
+    if not saved then return end
+    local depth, height, width, head = getScaleValues(h)
+    if depth then
+        pcall(function()
+            depth.Value, height.Value, width.Value, head.Value =
+                saved.depth, saved.height, saved.width, saved.head
+        end)
+    end
+    scaleOriginals[h] = nil
+end
+local function restoreAllCharacterScales()
+    for humanoid in pairs(scaleOriginals) do restoreCharacterScale(humanoid) end
+end
+local bodyScaleToggle = UI_TABS.Player:Toggle("Кастомный размер персонажа", false, function(on)
+    bodyScaleEnabled = on
+    if not applyCharacterScale() and on then
         Notify("Размер персонажа", "Нужен R15-аватар с поддержкой масштабов", 3, true)
     end
 end)
-OnUnload(function()
-    if sizeConn then sizeConn:Disconnect() end
-    local h = GetHum()
-    local depth, height, width = getScaleValues(h)
-    if depth then depth.Value, height.Value, width.Value = 1, 1, 1 end
-end)
-UI_TABS.Player:Slider("Размер персонажа", 0.5, 2, 1, function(v) charScale = v if bodyScaleEnabled then applyBodyScale() end end, 2)
+UI_TABS.Player:Slider("Размер персонажа", 0.5, 2, 1, function(v)
+    charScale = v
+    if bodyScaleEnabled then applyCharacterScale() end
+end, 2)
 
-local bigHeadConn, headScale2 = nil, 1
-local bigHeadEnabled = false
-local function applyHeadScale()
-    local values = {getScaleValues(GetHum())}
-    if values[4] then values[4].Value = headScale2 end
-end
-UI_TABS.Player:Toggle("Кастомный размер головы", false, function(on)
+local headScaleToggle = UI_TABS.Player:Toggle("Кастомный размер головы", false, function(on)
     bigHeadEnabled = on
-    if bigHeadConn then bigHeadConn:Disconnect() bigHeadConn = nil end
-    if not on then
-        local values = {getScaleValues(GetHum())}
-        if values[4] then values[4].Value = 1 end
-        return
-    end
-    bigHeadConn = RunService.Heartbeat:Connect(applyHeadScale)
-    applyHeadScale()
-    if not getScaleValues(GetHum()) then
+    if not applyCharacterScale() and on then
         Notify("Размер головы", "Нужен R15-аватар с поддержкой масштабов", 3, true)
     end
 end)
-OnUnload(function()
-    if bigHeadConn then bigHeadConn:Disconnect() end
-    local values = {getScaleValues(GetHum())}
-    if values[4] then values[4].Value = 1 end
+UI_TABS.Player:Slider("Размер головы", 0.5, 3, 1, function(v)
+    headScale2 = v
+    if bigHeadEnabled then applyCharacterScale() end
+end, 2)
+
+local scaleCharacterAdded = LocalPlayer.CharacterAdded:Connect(function(character)
+    task.spawn(function()
+        local humanoid = character:WaitForChild("Humanoid", 5)
+        if humanoid and humanoid:IsA("Humanoid") and (bodyScaleEnabled or bigHeadEnabled) then
+            applyCharacterScale(humanoid)
+        end
+    end)
 end)
-UI_TABS.Player:Slider("Размер головы", 0.5, 3, 1, function(v) headScale2 = v if bigHeadEnabled then applyHeadScale() end end, 2)
+local scaleCharacterRemoving = LocalPlayer.CharacterRemoving:Connect(function(character)
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if humanoid then restoreCharacterScale(humanoid) end
+end)
+OnUnload(function()
+    if scaleCharacterAdded then scaleCharacterAdded:Disconnect() end
+    if scaleCharacterRemoving then scaleCharacterRemoving:Disconnect() end
+    restoreAllCharacterScales()
+end)
 
 -- Хитбокс персонажа (HumanoidRootPart)
 local hbSaved
