@@ -2945,12 +2945,12 @@ local function CreateTab(name, icon)
         local bindChip = b:FindFirstChild("SiriusBindChip")
         if bindChip and bindChip:IsA("TextButton") then
             bindChip.Size = UDim2.fromOffset(40, 20)
-            bindChip.Position = UDim2.new(1, -26, 0.5, 0)
+            bindChip.Position = UDim2.new(1, -10, 0.5, 0)
         end
         local pin = New("TextButton", {
             Name = "SiriusScriptPin",
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -50, 0.5, 0),
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -56, 0.5, 0),
             Size = UDim2.new(0, 20, 0, 20), Text = PinnedWidgets[id] and "★" or "☆",
             TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
         }, b)
