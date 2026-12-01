@@ -184,7 +184,7 @@ local function ParseBindName(value)
     local modifiers = {Ctrl = false, Shift = false, Alt = false}
     for i = 1, #parts - 1 do
         local modifier = parts[i]
-        if not modifiers[modifier] or modifiers[modifier] then return nil end
+        if modifiers[modifier] == nil or modifiers[modifier] then return nil end
         modifiers[modifier] = true
     end
     return keyName, modifiers
@@ -1454,6 +1454,7 @@ local ButtonHeightRefreshers = setmetatable({}, {__mode = "k"})
 local Toggles = {}
 local Listening = false
 local Actions = {}
+local BindToggleObjects, HeldBinds = {}, {}
 -- Глобальный мьютекс для слайдеров: хранит TouchInputObject который сейчас перетаскивает слайдер.
 -- Пока он не nil — ни один другой слайдер не реагирует на InputBegan/Touch.
 local ActiveSliderTouch = nil
@@ -1596,12 +1597,6 @@ end
 
 -- Применяет снапшот к виджетам (silent = не вызывать callbacks)
 local function ApplySnapshot(snap, silent)
-    for id in pairs(BindToggleObjects) do
-        if Config.BindModes[id] == "Always" then
-            local obj = BindToggleObjects[id]
-            if obj then pcall(function() obj:Set(false, true) end) end
-        end
-    end
     table.clear(HeldBinds)
     for key, v in pairs(snap) do
         local obj = WidgetRegistry[key]
@@ -1609,6 +1604,12 @@ local function ApplySnapshot(snap, silent)
             pcall(function()
                 obj:Set(v, silent)
             end)
+        end
+    end
+    -- Always mode wins over a saved toggle state and is reapplied after profile load.
+    for id, obj in pairs(BindToggleObjects) do
+        if Config.BindModes[id] == "Always" and obj then
+            pcall(function() obj:Set(true, silent) end)
         end
     end
 end
@@ -1745,8 +1746,14 @@ local function FetchSource(url)
     if ok and type(src) == "string" and #src > 0 then return src end
     local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
     if req then
-        local ok2, res = pcall(req, {Url = url, Method = "GET"})
-        if ok2 and res and type(res.Body) == "string" and #res.Body > 0 then return res.Body end
+        local ok2, res = pcall(req, {Url = url, Method = "GET", Headers = {["Cache-Control"] = "no-cache"}})
+        if ok2 and type(res) == "table" then
+            local status = tonumber(res.StatusCode or res.Status)
+            if (not status or (status >= 200 and status < 300))
+                and type(res.Body) == "string" and #res.Body > 0 then
+                return res.Body
+            end
+        end
     end
     return nil
 end
@@ -2003,8 +2010,6 @@ end
 
 -- Чип с биндом клавиши рядом с функцией
 local PinnedWidgets = {}
-local BindToggleObjects = {}
-local HeldBinds = {}
 local PinnedPanel, PinnedList
 local function RefreshPinnedPanel()
     if not PinnedPanel or not PinnedPanel.Parent then return end
@@ -2179,6 +2184,13 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
     local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
         or (toggleObject and "Toggle" or "Press")
     Config.BindModes[id] = mode
+    if toggleObject and mode == "Always" then
+        task.defer(function()
+            if not Unloading and toggleObject:Get() ~= true then
+                pcall(function() toggleObject:Set(true) end)
+            end
+        end)
+    end
     local chip = New("TextButton", {
         Name = "SiriusBindChip",
         BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
@@ -4129,14 +4141,16 @@ local function CreateTab(name, icon)
             if matches(input) then activate() end
         end))
         local endConn = Add(UIS.InputEnded:Connect(function(input)
-            if matches(input) then deactivate() end
+            if input.UserInputType ~= Enum.UserInputType.Keyboard or mode ~= "Hold" then return end
+            local parts = string.split(keyName, "+")
+            if input.KeyCode.Name == parts[#parts] then deactivate() end
         end))
         local obj = {Kind = "keybind"}
         function obj:Get() return {key = keyName, mode = mode, enabled = enabled} end
         function obj:Set(value, silent)
             if type(value) ~= "table" then return end
             local nextKey = tostring(value.key or "")
-            if nextKey == "" or nextKey:match("^[%a]+%+") or Enum.KeyCode[nextKey] then keyName = nextKey end
+            if nextKey == "" or ParseBindName(nextKey) then keyName = nextKey end
             local nextMode = tostring(value.mode or mode)
             if table.find(modes, nextMode) then
                 if mode == "Always" and nextMode ~= "Always" then enabled = false if not silent then fire(false) end end
@@ -4677,6 +4691,15 @@ Add(UIS.InputEnded:Connect(function(input)
         end
     end
 end))
+pcall(function()
+    Add(UIS.WindowFocusReleased:Connect(function()
+        for id in pairs(HeldBinds) do
+            HeldBinds[id] = nil
+            local toggleObject = BindToggleObjects[id]
+            if toggleObject then pcall(function() toggleObject:Set(false) end) end
+        end
+    end))
+end)
 
 
 -- Общая плавная анимация модальных окон (предупреждения, подтверждения, обновления).
@@ -4755,6 +4778,7 @@ local function UnloadHub()
     task.wait(0.27)
     -- Останавливаем включённые штатные функции, затем дочерние скрипты.
     for _, tg in ipairs(Toggles) do pcall(function() if tg:Get() then tg:Set(false) end end) end
+    task.wait(0.05)
     for i = #UILists.Cleanups, 1, -1 do pcall(UILists.Cleanups[i]) end
     CleanupChildScripts()
     for i = #UILists.Conns, 1, -1 do
@@ -18313,7 +18337,7 @@ bindModeChoice = UI_TABS.Settings:Dropdown("Режим бинда", {"Press", "H
         if selectedBindId == "" then return end
         local oldMode = Config.BindModes[selectedBindId]
         local object = BindToggleObjects[selectedBindId]
-        if object and oldMode == "Always" and value ~= "Always" then
+        if object and (oldMode == "Always" or oldMode == "Hold") and value ~= oldMode then
             object:Set(false)
         end
         Config.BindModes[selectedBindId] = value
