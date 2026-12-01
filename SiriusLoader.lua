@@ -12525,36 +12525,63 @@ UI_TABS.Fun:Section("Локальные эффекты")
 local FunLighting = game:GetService("Lighting")
 local FunRunService = game:GetService("RunService")
 local FunActive = {}
-local FunOriginalFov = nil
+local FunToggleObjects = {}
+local FunFovOwner = nil
+local FunOriginalFovByCamera = setmetatable({}, {__mode = "k"})
+
+local function rememberFunFov(camera)
+    if camera and FunOriginalFovByCamera[camera] == nil then
+        FunOriginalFovByCamera[camera] = camera.FieldOfView
+    end
+    return camera and FunOriginalFovByCamera[camera]
+end
+
+local function restoreFunFov()
+    for camera, originalFov in pairs(FunOriginalFovByCamera) do
+        if camera and camera.Parent then
+            pcall(function() camera.FieldOfView = originalFov end)
+        end
+        FunOriginalFovByCamera[camera] = nil
+    end
+    FunFovOwner = nil
+end
 
 local function FunCleanup(key)
     local item = FunActive[key]
-    if not item then return end
-    if key == "FovBreathing" or key == "ZoomWave" then
-        local cam = workspace.CurrentCamera
-        if cam and FunOriginalFov then cam.FieldOfView = FunOriginalFov end
-        FunOriginalFov = nil
+    if item then
+        if item.conn then pcall(function() item.conn:Disconnect() end) end
+        if item.object then pcall(function() item.object:Destroy() end) end
+        if item.objects then
+            for _, obj in ipairs(item.objects) do pcall(function() obj:Destroy() end) end
+        end
+        FunActive[key] = nil
     end
-    if item.conn then pcall(function() item.conn:Disconnect() end) end
-    if item.object then pcall(function() item.object:Destroy() end) end
-    if item.objects then
-        for _, obj in ipairs(item.objects) do pcall(function() obj:Destroy() end) end
-    end
-    FunActive[key] = nil
+    if FunFovOwner == key then restoreFunFov() end
 end
 
 local function FunEffectToggle(label, key, create)
-    UI_TABS.Fun:Toggle(label, false, function(on)
+    local toggleObject = UI_TABS.Fun:Toggle(label, false, function(on)
+        if key == "FovBreathing" or key == "ZoomWave" then
+            local otherKey = key == "FovBreathing" and "ZoomWave" or "FovBreathing"
+            if FunActive[otherKey] or FunFovOwner == otherKey then
+                FunCleanup(otherKey)
+                local otherToggle = FunToggleObjects[otherKey]
+                if otherToggle then otherToggle:Set(false, true) end
+            end
+        end
         FunCleanup(key)
         if on then
             local ok, result = pcall(create)
             if ok and result then
                 FunActive[key] = result
             else
+                FunCleanup(key)
                 Notify(label, "Не удалось включить эффект: " .. tostring(result), 4, true)
+                if toggleObject then toggleObject:Set(false, true) end
             end
         end
     end)
+    FunToggleObjects[key] = toggleObject
 end
 
 local function FunLightingToggle(label, key, className, properties)
@@ -12634,11 +12661,15 @@ end)
 FunEffectToggle("Дыхание FOV", "FovBreathing", function()
     local cam = workspace.CurrentCamera
     if not cam then error("Камера недоступна") end
-    FunOriginalFov = cam.FieldOfView
+    FunFovOwner = "FovBreathing"
+    rememberFunFov(cam)
     local started = tick()
     local conn = FunRunService.RenderStepped:Connect(function()
         local current = workspace.CurrentCamera
-        if current then current.FieldOfView = (FunOriginalFov or 70) + math.sin((tick() - started) * 1.1) * 3 end
+        if current then
+            local original = rememberFunFov(current) or 70
+            current.FieldOfView = original + math.sin((tick() - started) * 1.1) * 3
+        end
     end)
     return {conn = conn}
 end)
@@ -12668,11 +12699,15 @@ end)
 FunEffectToggle("Плавающий зум", "ZoomWave", function()
     local cam = workspace.CurrentCamera
     if not cam then error("Камера недоступна") end
-    FunOriginalFov = cam.FieldOfView
+    FunFovOwner = "ZoomWave"
+    rememberFunFov(cam)
     local started = tick()
     local conn = FunRunService.RenderStepped:Connect(function()
         local current = workspace.CurrentCamera
-        if current then current.FieldOfView = (FunOriginalFov or 70) + math.sin((tick() - started) * 0.55) * 6 end
+        if current then
+            local original = rememberFunFov(current) or 70
+            current.FieldOfView = original + math.sin((tick() - started) * 0.55) * 6
+        end
     end)
     return {conn = conn}
 end)
@@ -12940,17 +12975,22 @@ FunEffectToggle("🎆 Конфетти при прыжке", "Confetti", functio
 end)
 
 UI_TABS.Fun:Button("Сбросить эффекты Fun", function()
-    for key in pairs(FunActive) do FunCleanup(key) end
-    local cam = workspace.CurrentCamera
-    if cam and FunOriginalFov then cam.FieldOfView = FunOriginalFov end
-    FunOriginalFov = nil
+    local keys = {}
+    for key in pairs(FunActive) do table.insert(keys, key) end
+    for _, key in ipairs(keys) do
+        FunCleanup(key)
+        local toggleObject = FunToggleObjects[key]
+        if toggleObject then toggleObject:Set(false, true) end
+    end
+    restoreFunFov()
     Notify("Fun", "Локальные эффекты отключены", 3)
 end)
 OnUnload(function()
-    for key in pairs(FunActive) do FunCleanup(key) end
-    local cam = workspace.CurrentCamera
-    if cam and FunOriginalFov then cam.FieldOfView = FunOriginalFov end
-    FunOriginalFov = nil
+    local keys = {}
+    for key in pairs(FunActive) do table.insert(keys, key) end
+    for _, key in ipairs(keys) do FunCleanup(key) end
+    restoreFunFov()
+    table.clear(FunToggleObjects)
 end)
 
 
