@@ -3914,7 +3914,7 @@ local function CreateTab(name, icon)
         local red, green, blue, alpha = unpackColor(defaultColor)
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 48), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 74), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(frame, 10)
         New("TextLabel", {
@@ -3925,30 +3925,40 @@ local function CreateTab(name, icon)
         }, frame)
         local swatch = New("Frame", {
             BackgroundColor3 = Color3.fromRGB(red, green, blue), BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 0, 0.5, -12), Size = UDim2.fromOffset(24, 24),
+            Position = UDim2.new(0.43, 0, 0, 7), Size = UDim2.fromOffset(24, 24),
         }, frame)
         Round(swatch, 6)
         New("UIStroke", {Color = Theme.Text, Transparency = 0.65, Thickness = 1}, swatch)
         local hexBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 31, 0.5, -12), Size = UDim2.new(0.57, -86, 0, 24),
+            Position = UDim2.new(0.43, 31, 0, 7), Size = UDim2.new(0.57, -86, 0, 24),
             Font = Enum.Font.GothamBold, Text = string.format("#%02X%02X%02X", red, green, blue),
             TextColor3 = Theme.Text, TextSize = 10, ClearTextOnFocus = false,
         }, frame)
         Round(hexBox, 6)
         local alphaBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
+            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 7),
             Size = UDim2.fromOffset(46, 24), Font = Enum.Font.GothamBold,
             Text = tostring(alpha), TextColor3 = Theme.SubText, TextSize = 10,
             ClearTextOnFocus = false,
         }, frame)
         Round(alphaBox, 6)
+        local rgbBox = New("TextBox", {
+            Name = "ColorPickerRGB",
+            BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Position = UDim2.new(0.43, 0, 0, 39), Size = UDim2.new(0.57, -8, 0, 24),
+            Font = Enum.Font.Gotham, Text = string.format("%d, %d, %d", red, green, blue),
+            TextColor3 = Theme.SubText, TextSize = 10, ClearTextOnFocus = false,
+            PlaceholderText = "R, G, B",
+        }, frame)
+        Round(rgbBox, 6)
         local function refreshColor(silent)
             swatch.BackgroundColor3 = Color3.fromRGB(red, green, blue)
             swatch.BackgroundTransparency = 1 - alpha
             hexBox.Text = string.format("#%02X%02X%02X", red, green, blue)
             alphaBox.Text = string.format("%.2f", alpha)
+            rgbBox.Text = string.format("%d, %d, %d", red, green, blue)
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, Color3.fromRGB(red, green, blue), alpha)
                 if not ok then warn("[SiriusLoader ColorPicker Error] " .. tostring(text) .. ": " .. tostring(err)) end
@@ -3969,6 +3979,21 @@ local function CreateTab(name, icon)
                 Notify("Color Picker", "HEX должен быть в формате #RRGGBB", 3, true)
                 refreshColor(true)
             end
+        end)
+        rgbBox.FocusLost:Connect(function()
+            local values = {}
+            for part in tostring(rgbBox.Text or ""):gmatch("[^,%s]+") do
+                table.insert(values, tonumber(part))
+            end
+            if #values ~= 3 or not values[1] or not values[2] or not values[3] then
+                Notify("Color Picker", "RGB должен быть в формате 114, 137, 218", 3, true)
+                refreshColor(true)
+                return
+            end
+            red = math.clamp(math.floor(values[1] + 0.5), 0, 255)
+            green = math.clamp(math.floor(values[2] + 0.5), 0, 255)
+            blue = math.clamp(math.floor(values[3] + 0.5), 0, 255)
+            refreshColor(false)
         end)
         alphaBox.FocusLost:Connect(function()
             alpha = math.clamp(tonumber(alphaBox.Text) or alpha, 0, 1)
