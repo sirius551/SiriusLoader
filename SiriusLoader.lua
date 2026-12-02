@@ -3155,8 +3155,8 @@ local function CreateTab(name, icon)
             BackgroundTransparency = dashboardMode and 0 or 0.10,
             BorderSizePixel = 0, AutoButtonColor = false,
             Size = UDim2.new(1, 0, 0, buttonHeight),
-            Font = Enum.Font.GothamMedium, Text = text,
-            TextTransparency = 1, -- visual text is rendered by the bounded child label below
+            Font = Enum.Font.GothamMedium, Text = "",
+            TextTransparency = 1, -- the child label is the only visible text layer
             TextStrokeTransparency = 1, -- hide the stroke of the transparent backing text
             TextColor3 = Theme.Text, TextSize = isMobile and 13 or 12,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
@@ -3171,7 +3171,7 @@ local function CreateTab(name, icon)
             Position = UDim2.new(0, leftTextInset, 0, 3),
             Size = UDim2.new(1, -(leftTextInset + rightTextInset), 1, -6),
             Font = Enum.Font.GothamMedium,
-            Text = b.Text,
+            Text = rawButtonText,
             TextColor3 = Theme.Text,
             TextStrokeTransparency = 1,
             TextSize = isMobile and 13 or 12,
@@ -3184,9 +3184,15 @@ local function CreateTab(name, icon)
         }, b)
         BindBg(buttonTextLabel, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
         b:GetPropertyChangedSignal("Text"):Connect(function()
+            local nextText = b.Text
+            if nextText == "" then return end
             if buttonTextLabel and buttonTextLabel.Parent then
-                buttonTextLabel.Text = b.Text
+                rawButtonText = nextText
+                buttonTextLabel.Text = nextText
             end
+            -- Never leave text on the full-width backing button: some UI paths
+            -- reset TextTransparency and make a second, offset caption visible.
+            b.Text = ""
         end)
         b:SetAttribute("SiriusTextLeftReserve", leftTextInset)
         b:SetAttribute("SiriusTextRightReserve", rightTextInset)
@@ -6335,7 +6341,7 @@ UI_TABS.Fling:Script("Fling GUI", "https://raw.githubusercontent.com/K1LAS1K/Ult
 UI_TABS.Fling:Script("Invisible Fling", "https://raw.githubusercontent.com/Gvobannyyyyy/88.5-invisible-fling-script/refs/heads/main/88.5%25%20accuracy%20invisible%20fling")
 UI_TABS.Fling:Script("DropKick", "https://raw.githubusercontent.com/platinww/CrustyMain/refs/heads/main/universal/DropKick.lua")
 UI_TABS.Fling:Script("Anti Fling", "https://scriptblox.com/raw/Universal-Script-Anti-fling-73205")
-UI_TABS.Fling:Script("FlingTrap", function()
+local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
     -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
     -- Обычная гравитация, прыжок и свободное падение не считаются fling.
@@ -6708,7 +6714,7 @@ UI_TABS.Fling:Script("FlingTrap", function()
 
     ExecutorEnv.SiriusFlingTrapCleanup = cleanupFlingTrap
     if childContext then childContext:AddCleanup(cleanupFlingTrap) else OnUnload(cleanupFlingTrap) end
-end)
+end
 UI_TABS.Fling:Script("Touch Fling", function()
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -6814,6 +6820,64 @@ UI_TABS.Fling:Script("Touch Fling", function()
     if childContext then childContext:AddCleanup(cleanupTouchFling) else OnUnload(cleanupTouchFling) end
 end)
 UI_TABS.Fling:Section("Встроенное")
+local flingTrapChild
+local flingTrapToggle
+
+local function setFlingTrapEnabled(enabled)
+    if enabled then
+        if flingTrapChild and not flingTrapChild.Stopped then return end
+        Notify("FlingTrap", "Загрузка защиты...", 1.5, true)
+        local child = CreateChildScript("FlingTrap")
+        flingTrapChild = child
+        child:Spawn(function()
+            local ok, result = pcall(wrapEnv(runFlingTrap, child))
+            if not ok then
+                local message = tostring(result)
+                task.defer(function()
+                    if not child.Stopped then CleanupChild(child) end
+                    if flingTrapChild == child then
+                        flingTrapChild = nil
+                        if flingTrapToggle and flingTrapToggle:Get() then
+                            flingTrapToggle:Set(false, true)
+                        end
+                    end
+                    Notify("Ошибка FlingTrap", message:sub(1, 160), 5, true)
+                end)
+                return
+            end
+            if type(result) == "function" then
+                child:AddCleanup(result)
+            elseif type(result) == "table" then
+                if type(result.Cleanup) == "function" then
+                    child:AddCleanup(function() result:Cleanup() end)
+                end
+                if type(result.Destroy) == "function" then
+                    child:AddCleanup(function() result:Destroy() end)
+                end
+            end
+            if flingTrapChild == child and not child.Stopped then
+                Notify("FlingTrap включён", "Защита отслеживает подозрительные физические импульсы.", 3, true)
+            end
+        end)
+    else
+        local child = flingTrapChild
+        flingTrapChild = nil
+        if child then CleanupChild(child) end
+        Notify("FlingTrap", "Защита выключена", 2)
+    end
+end
+
+flingTrapToggle = UI_TABS.Fling:Toggle(
+    "FlingTrap · защита от флинга",
+    false,
+    setFlingTrapEnabled
+)
+
+OnUnload(function()
+    local child = flingTrapChild
+    flingTrapChild = nil
+    if child then CleanupChild(child) end
+end)
 local flingModuleActive = true
 local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
 local previousFlingOldPos = ExecutorEnv.OldPos
