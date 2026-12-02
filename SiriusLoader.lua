@@ -11684,12 +11684,15 @@ end)()
 
             local pad = 12
             local left = math.clamp(minX - pad, 0, viewportSize.X - 40)
-            local top = math.clamp(minY - pad, 0, viewportSize.Y - 80)
             local right = math.clamp(maxX + pad, left + 36, viewportSize.X)
-            local bottomReserve = math.max(44, ESPDistanceTextSize + 24)
+            local bottomReserve = math.min(
+                math.max(44, ESPDistanceTextSize + 24),
+                math.max(20, viewportSize.Y - 80)
+            )
             local bottomLimit = viewportSize.Y - bottomReserve
-            local minimumBottom = math.min(top + 80, bottomLimit)
-            local bottom = math.clamp(maxY + pad, minimumBottom, bottomLimit)
+            local topLimit = math.max(0, bottomLimit - 80)
+            local top = math.clamp(minY - pad, 0, topLimit)
+            local bottom = math.clamp(maxY + pad, top + 80, bottomLimit)
             local boxWidth = math.max(36, right - left)
             local boxHeight = math.max(80, bottom - top)
             previewBox.Size = UDim2.fromOffset(boxWidth, boxHeight)
