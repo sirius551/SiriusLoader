@@ -109,6 +109,7 @@ local Config = {
     BindModes = {},
     BindHUDEnabled = false,
     HiddenTabs = {},
+    HiddenTabsVersion = 1,
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
@@ -159,7 +160,15 @@ local Config = {
 pcall(function()
     if isfile and readfile and isfile(CONFIG_FILE) then
         local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
-        for k, v in pairs(data) do Config[k] = v end
+        if type(data) == "table" then
+            -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
+            -- Without an explicit schema marker, start with every category visible.
+            if tonumber(data.HiddenTabsVersion) ~= 1 then
+                data.HiddenTabs = {}
+                data.HiddenTabsVersion = 1
+            end
+            for k, v in pairs(data) do Config[k] = v end
+        end
     end
 end)
 
@@ -2754,13 +2763,27 @@ local function CreateTab(name, icon)
 
             local header = New("TextButton", {
                 BackgroundTransparency = 1, AutoButtonColor = false,
-                Size = UDim2.new(1, 0, 0, 28), AutomaticSize = Enum.AutomaticSize.Y,
-                Font = Enum.Font.GothamBold, Text = mobileDisplayText(text, 18), TextColor3 = Theme.Text,
-                TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
-                TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = true, LayoutOrder = 1,
+                Size = UDim2.new(1, 0, 0, 32),
+                Text = "", LayoutOrder = 1,
             }, card)
-            BindBg(header, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
-            New("UIPadding", {PaddingRight = UDim.new(0, 112)}, header)
+            -- Keep the title in its own bounded label so reorder/collapse controls
+            -- never draw over long section names on narrow windows.
+            local headerTitle = New("TextLabel", {
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 0, 0, 0),
+                Size = UDim2.new(1, -108, 1, 0),
+                Font = Enum.Font.GothamBold,
+                Text = mobileDisplayText(text, 18),
+                TextColor3 = Theme.Text,
+                TextSize = 14,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextYAlignment = Enum.TextYAlignment.Center,
+                TextWrapped = false,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Active = false,
+                Selectable = false,
+            }, header)
+            BindBg(headerTitle, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
             local sectionMoveBusy = false
             local function moveSection(delta)
                 if sectionMoveBusy or not card.Parent then return end
