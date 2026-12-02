@@ -11476,6 +11476,7 @@ end)()
 
         -- The right-hand preview uses a real Roblox Bacon avatar in a ViewportFrame.
         UI_TABS.ESP:Section("Пример · Bacon")
+        local previewSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         local baconModel
         local baconBasePivot
         local baconRotation = 0
@@ -11494,7 +11495,6 @@ end)()
         UI_TABS.ESP:Button(VisualText("Повернуть Bacon вправо ↷", "Rotate Bacon right ↷"), function()
             rotateBacon(1)
         end, true)
-        local previewSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         local previewParent = (previewSection and previewSection.Content) or UI_TABS.ESP.Page
         local preview = New("ViewportFrame", {
             Name = "SiriusESPPreview",
