@@ -50,7 +50,12 @@ do
 end
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+if not LocalPlayer then LocalPlayer = Players.PlayerAdded:Wait() end
+local PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    or LocalPlayer:WaitForChild("PlayerGui", 15)
+if not PlayerGui then
+    error("[SiriusLoader] PlayerGui не появился за 15 секунд. Перезапусти скрипт после полной загрузки Roblox.", 0)
+end
 local Camera = workspace.CurrentCamera
 
 -- ==================== ЗАЩИТА ОТ ДУБЛЯ ====================
@@ -1851,23 +1856,94 @@ local gameProfileName = Config.GameProfileBindings[tostring(game.PlaceId)]
 local _pendingProfile = (Config.AutoGameProfiles and type(gameProfileName) == "string" and gameProfileName ~= "")
     and gameProfileName or ActiveProfile
 
+local function IsUsableSource(source)
+    if type(source) ~= "string" then return false end
+    source = source:gsub("^\\239\\187\\191", ""):gsub("^%s+", "")
+    if #source < 20 then return false end
+    local head = source:sub(1, 500):lower()
+    if head:match("^<!doctype%s+html") or head:match("^<html") or head:match("^<head")
+        or head:match("^<body") or head:match("^<%?xml")
+        or head:match("^404:%s*not found") then
+        return false
+    end
+    return true
+end
+
 local function FetchSource(url)
-    local src
-    local ok = pcall(function() src = game:HttpGet(url) end)
-    if ok and type(src) == "string" and #src > 0 then return src end
-    ok = pcall(function() src = game:HttpGet(url, true) end)
-    if ok and type(src) == "string" and #src > 0 then return src end
-    local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
-    if req then
-        local ok2, res = pcall(req, {Url = url, Method = "GET", Headers = {["Cache-Control"] = "no-cache"}})
-        if ok2 and type(res) == "table" then
-            local status = tonumber(res.StatusCode or res.Status)
-            if (not status or (status >= 200 and status < 300))
-                and type(res.Body) == "string" and #res.Body > 0 then
-                return res.Body
+    if type(url) ~= "string" or not url:match("^https?://") then
+        warn("[Sirius HTTP] Rejected invalid URL")
+        return nil
+    end
+
+    local lastError
+    local function accept(body, transport)
+        if IsUsableSource(body) then return body end
+        if type(body) == "string" and body ~= "" then lastError = transport .. " вернул HTML или неполный ответ" end
+        return nil
+    end
+
+    for attempt = 1, 2 do
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if ok then
+            local valid = accept(body, "HttpGet")
+            if valid then return valid end
+        else
+            lastError = "HttpGet: " .. tostring(body)
+        end
+
+        local compatOk, compatBody = pcall(function() return game:HttpGet(url, true) end)
+        if compatOk then
+            local valid = accept(compatBody, "HttpGet compatibility")
+            if valid then return valid end
+        else
+            lastError = "HttpGet compatibility: " .. tostring(compatBody)
+        end
+        if attempt < 2 then task.wait(0.25 * attempt) end
+    end
+
+    local requestFunctions = {}
+    local function addRequest(candidate)
+        if type(candidate) ~= "function" then return end
+        for _, existing in ipairs(requestFunctions) do
+            if existing == candidate then return end
+        end
+        table.insert(requestFunctions, candidate)
+    end
+    addRequest(ExecutorEnv.syn and ExecutorEnv.syn.request)
+    addRequest(ExecutorEnv.http and ExecutorEnv.http.request)
+    addRequest(http and http.request)
+    addRequest(http_request)
+    addRequest(request)
+
+    for _, req in ipairs(requestFunctions) do
+        for attempt = 1, 2 do
+            local ok, response = pcall(req, {
+                Url = url, Method = "GET",
+                Headers = {
+                    ["Cache-Control"] = "no-cache, no-store",
+                    ["Pragma"] = "no-cache",
+                    ["User-Agent"] = "SiriusLoader",
+                },
+            })
+            if ok and type(response) == "table" then
+                local status = tonumber(response.StatusCode or response.Status or response.status_code)
+                local body = response.Body or response.body or response.ResponseBody
+                if not status or (status >= 200 and status < 300) then
+                    local valid = accept(body, "request")
+                    if valid then return valid end
+                else
+                    lastError = "HTTP " .. tostring(status)
+                end
+            elseif not ok then
+                lastError = "request: " .. tostring(response)
+            else
+                lastError = "request вернул неизвестный формат ответа"
             end
+            if attempt < 2 then task.wait(0.25 * attempt) end
         end
     end
+
+    if lastError then warn("[Sirius HTTP] " .. tostring(lastError) .. " | " .. url) end
     return nil
 end
 
@@ -2094,13 +2170,17 @@ end
 local function RunUrl(name, url)
     Notify("Загрузка", name .. "...", 1.5)
     local src = FetchSource(url)
-    if not src then error("не удалось скачать скрипт (ссылка недоступна?)", 0) end
+    if not src then error("не удалось скачать исходник после повторных попыток; проверь ссылку и доступность HTTP в executor", 0) end
     src = src:gsub("^\239\187\191", "")
-    if string.find(string.sub(src, 1, 300):lower(), "^%s*<") then
-        error("ссылка вернула HTML-страницу, а не Lua (скрипт удалён или заблокирован)", 0)
+    if not IsUsableSource(src) then
+        error("сервер вернул HTML, ошибку или неполный ответ вместо Lua", 0)
     end
-    local fn, cerr = loadstring(src)
-    if not fn then error("ошибка компиляции: " .. tostring(cerr), 0) end
+    if type(loadstring) ~= "function" then
+        error("этот executor не предоставляет loadstring; запуск внешних Lua-скриптов недоступен", 0)
+    end
+    local compileOk, fn, cerr = pcall(loadstring, src)
+    if not compileOk then error("loadstring завершился с ошибкой: " .. tostring(fn), 0) end
+    if type(fn) ~= "function" then error("ошибка компиляции: " .. tostring(cerr), 0) end
     local child = CreateChildScript(name)
     child:Spawn(function()
         local ok, result = pcall(wrapEnv(fn, child))
