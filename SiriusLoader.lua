@@ -109,7 +109,7 @@ local Config = {
     BindModes = {},
     BindHUDEnabled = false,
     HiddenTabs = {},
-    HiddenTabsVersion = 1,
+    HiddenTabsVersion = 2,
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
@@ -164,9 +164,9 @@ pcall(function()
         if type(data) == "table" then
             -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
             -- Without an explicit schema marker, start with every category visible.
-            if tonumber(data.HiddenTabsVersion) ~= 1 then
+            if tonumber(data.HiddenTabsVersion) ~= 2 then
                 data.HiddenTabs = {}
-                data.HiddenTabsVersion = 1
+                data.HiddenTabsVersion = 2
             end
             -- Ensure the shipped default blur is enabled for configs created by older builds.
             if tonumber(data.MenuBlurDefaultsVersion) ~= 1 then
