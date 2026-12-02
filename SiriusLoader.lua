@@ -11518,7 +11518,7 @@ end)()
 
         UI_TABS.ESP:Section("ESP")
         UI_TABS.ESP:Label("Настройка отображения игроков. Дистанция показывается в studs.")
-        UI_TABS.ESP:Section("Дистанция ESP", true)
+        UI_TABS.ESP:Section("Дистанция ESP")
         UI_TABS.ESP:Toggle(VisualText("Без ограничения дистанции", "Unlimited ESP distance"), espUnlimitedDistance, function(on)
             espUnlimitedDistance = on
             Config.ESPUnlimitedDistance = on
@@ -11536,7 +11536,7 @@ end)()
             end
         )
         espDistanceRange.OnRelease = SaveConfig
-        UI_TABS.ESP:Section("Трейсеры", true)
+        UI_TABS.ESP:Section("Трейсеры")
         UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
         end)
@@ -11573,7 +11573,7 @@ end)()
             end,
             true
         )
-        UI_TABS.ESP:Section("Рамки и скелет", true)
+        UI_TABS.ESP:Section("Рамки и скелет")
         UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
@@ -11612,7 +11612,7 @@ end)()
         UI_TABS.ESP:Toggle("Имена игроков", false, function(on)
             VFX.Names = on
         end)
-        UI_TABS.ESP:Section("Здоровье и дистанция", true)
+        UI_TABS.ESP:Section("Здоровье и дистанция")
         VFX.HealthText = Config.ESPHealthText ~= false
         UI_TABS.ESP:Toggle("Полосы здоровья", false, function(on)
             VFX.HealthBars = on
@@ -11757,7 +11757,7 @@ end)()
             ESPApplyChamsVisuals(player)
         end
 
-        UI_TABS.ESP:Section("Настройки чамсов", true)
+        UI_TABS.ESP:Section("Настройки чамсов")
         UI_TABS.ESP:Toggle(VisualText("Чамсы", "Chams"), false, function(on)
             VFX.Chams = on
             for _, player in ipairs(Players:GetPlayers()) do
@@ -12687,7 +12687,7 @@ end)()
             SaveConfig()
         end, true)
 
-        UI_TABS.ESP:Section("Цвета ESP", true)
+        UI_TABS.ESP:Section("Цвета ESP")
         local colorSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         UI_TABS.ESP:Label("Сначала выбери элемент, затем цвет из палитры. Для проверки подозрительной подсветки включи режим примера выше.")
         local colorTargets = {
@@ -12818,7 +12818,7 @@ end)()
         end, true)
 
         UI_TABS.ESP:Label("Цвет команды может переопределять обычные цвета. Подозрительные игроки выделяются цветом рамки, линии, ника и других включённых элементов.")
-        UI_TABS.ESP:Section("Размеры ESP", true)
+        UI_TABS.ESP:Section("Размеры ESP")
         local lineThicknessSlider = UI_TABS.ESP:Slider("Толщина трейсеров", 1, 5, ESPLineThickness, function(v)
             ESPLineThickness = v
             applyProjectedPreviewLayout(false)
