@@ -10456,8 +10456,7 @@ local function VFXUpdatePlayerOverlay()
         end
     elseif tracerOriginMode == "Cursor" then
         local cursorOk, cursorPosition = pcall(function()
-            local mouse = LocalPlayer:GetMouse()
-            return Vector2.new(mouse.X, mouse.Y)
+            return UIS:GetMouseLocation()
         end)
         if cursorOk and cursorPosition then tracerOrigin = cursorPosition end
     end
@@ -11955,8 +11954,7 @@ end)()
                 tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
             elseif tracerOriginMode == "Cursor" then
                 local cursorOk, cursorPoint = pcall(function()
-                    local mouse = LocalPlayer:GetMouse()
-                    return Vector2.new(mouse.X, mouse.Y) - preview.AbsolutePosition
+                    return UIS:GetMouseLocation() - preview.AbsolutePosition
                 end)
                 if cursorOk and cursorPoint
                     and cursorPoint.X >= 0 and cursorPoint.X <= viewportSize.X
