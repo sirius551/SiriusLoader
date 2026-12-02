@@ -11161,6 +11161,7 @@ end)()
         local ESPApplyChams
         local previewChams, previewGlowInner, previewGlowOuter
         local refreshPreview
+        local applyProjectedPreviewLayout
         local function refreshAllESPVisuals()
             for _, player in ipairs(Players:GetPlayers()) do
                 if VFX.Chams then
@@ -11221,6 +11222,7 @@ end)()
             Config.ESPBoxStyle = VFX.BoxStyle
             refreshBoxStyleButton()
             if refreshPreview then refreshPreview() end
+            if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
             SaveConfig()
         end, true)
         UI_TABS.ESP:Toggle("Точка над головой", false, function(on)
@@ -11651,7 +11653,7 @@ end)()
             return Vector2.new(x, y), depth
         end
 
-        local function applyProjectedPreviewLayout(forceReset)
+        applyProjectedPreviewLayout = function(forceReset)
             if not baconModel or not baconModel.Parent or #baconModel:GetDescendants() == 0 then return end
             local viewportSize = preview.AbsoluteSize
             if viewportSize.X < 80 or viewportSize.Y < 100 then return end
@@ -11685,7 +11687,9 @@ end)()
             local top = math.clamp(minY - pad, 0, viewportSize.Y - 80)
             local right = math.clamp(maxX + pad, left + 36, viewportSize.X)
             local bottomReserve = math.max(44, ESPDistanceTextSize + 24)
-            local bottom = math.clamp(maxY + pad, top + 80, viewportSize.Y - bottomReserve)
+            local bottomLimit = viewportSize.Y - bottomReserve
+            local minimumBottom = math.min(top + 80, bottomLimit)
+            local bottom = math.clamp(maxY + pad, minimumBottom, bottomLimit)
             local boxWidth = math.max(36, right - left)
             local boxHeight = math.max(80, bottom - top)
             previewBox.Size = UDim2.fromOffset(boxWidth, boxHeight)
