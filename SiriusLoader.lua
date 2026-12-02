@@ -10705,8 +10705,10 @@ local function VFXUpdatePlayerOverlay()
                         or teamColor or colors.Box or Color3.fromRGB(80, 190, 255)
                     local nameColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Name or Color3.new(1, 1, 1)
+                    -- Head outline stays white by default; TeamColors only affects
+                    -- the box/tracer/name layers, not the neutral head marker.
                     local headColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
-                        or teamColor or colors.Head or Color3.new(1, 1, 1)
+                        or colors.Head or Color3.new(1, 1, 1)
                     local skeletonColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Skeleton or Color3.new(1, 1, 1)
                     local h = math.max(8, bottomY - topY)
@@ -10878,9 +10880,13 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                     if e.healthText then
-                        e.healthText.Text = string.format("%d/%d", math.floor(hum.Health + 0.5), math.floor(hum.MaxHealth + 0.5))
-                        e.healthText.Position = Vector2.new(healthX - healthThickness - 10, healthTop + healthHeight * 0.5)
-                        e.healthText.Size = ESPHealthTextSize or 10
+                        local healthTextSize = ESPHealthTextSize or 10
+                        e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
+                        e.healthText.Position = Vector2.new(
+                            healthX,
+                            healthTop - healthTextSize * 0.5 - 3
+                        )
+                        e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
                         e.healthText.Center = true
                         e.healthText.Outline = true
@@ -11590,25 +11596,32 @@ end)()
             local style = ESPChamsStyle
             local useGlow = ESPChamsGlowEnabled and (style == "Glow" or style == "Glow + Fill")
             local useFill = ESPChamsFillEnabled and style ~= "Outline" and style ~= "Glow"
-            local useOutline = (ESPChamsOutlineEnabled and style ~= "Flat") or useGlow
+            local useOutline = ESPChamsOutlineEnabled and style ~= "Flat"
             local glowStrength = math.clamp(ESPChamsGlowIntensity, 0, 1)
             local highlight = layer.base
 
-            -- Keep the outline strongly visible when enabled. Roblox can fail to
-            -- initialize a scripted Highlight's outline if it is first parented enabled.
+            -- Keep the actual Adornee separate from its Highlight instance. Parenting
+            -- Highlight under Workspace is the stable path used by the previous version.
+            highlight.Adornee = player.Character
             highlight.FillColor = activeColor
-            highlight.OutlineColor = useGlow and activeColor or ESPColors.ChamsOutline
+            highlight.OutlineColor = ESPColors.ChamsOutline
             highlight.FillTransparency = useFill and ESPChamsFillTransparency or 1
             highlight.OutlineTransparency = useOutline
-                and (useGlow and (0.16 - glowStrength * 0.08) or math.clamp(ESPChamsOutlineTransparency, 0, 1)) or 1
+                and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
             highlight.DepthMode = ESPChamsDepthMode()
+            highlight.Enabled = useFill or useOutline
 
-            if layer.refreshOnEnable then
-                highlight.Enabled = false
-                highlight.Enabled = true
-                layer.refreshOnEnable = false
-            elseif not highlight.Enabled then
-                highlight.Enabled = true
+            -- Glow is a dedicated outline layer, not just a colour change on the
+            -- regular outline. It is allocated only once per player and enabled
+            -- only for Glow / Glow + Fill styles.
+            local glow = layer.glow
+            if glow then
+                glow.Adornee = player.Character
+                glow.FillTransparency = 1
+                glow.OutlineColor = activeColor
+                glow.OutlineTransparency = math.clamp(0.76 - glowStrength * 0.48, 0.18, 0.76)
+                glow.DepthMode = ESPChamsDepthMode()
+                glow.Enabled = useGlow
             end
         end
 
@@ -11616,7 +11629,9 @@ end)()
             local old = ESPChams[player]
             if old then
                 for _, object in pairs(old) do
-                    if object then pcall(function() object:Destroy() end) end
+                    if typeof(object) == "Instance" then
+                        pcall(function() object:Destroy() end)
+                    end
                 end
                 ESPChams[player] = nil
             end
@@ -11642,12 +11657,20 @@ end)()
             end
 
             local layer = ESPChams[player]
-            if not layer or not layer.base or not layer.base.Parent or layer.base.Adornee ~= character then
+            if not layer or not layer.base or not layer.base.Parent
+                or layer.base.Adornee ~= character or layer.base.Parent ~= workspace
+                or not layer.glow or not layer.glow.Parent then
                 ESPRemoveChams(player)
-                -- Remove legacy stacked layers from previous versions before allocating one Highlight.
-                for _, child in ipairs(character:GetChildren()) do
-                    if child:IsA("Highlight") and (child.Name == "SiriusLoader_ESPChamsGlowInner" or child.Name == "SiriusLoader_ESPChamsGlowOuter") then
-                        pcall(function() child:Destroy() end)
+                -- Clear orphaned layers left by older executions before rebuilding
+                -- the pair managed by this ESP instance.
+                for _, object in ipairs(workspace:GetChildren()) do
+                    if object:IsA("Highlight")
+                        and (object.Name == "SiriusLoader_ESPChams"
+                            or object.Name == "SiriusLoader_ESPChamsGlow"
+                            or object.Name == "SiriusLoader_ESPChamsGlowInner"
+                            or object.Name == "SiriusLoader_ESPChamsGlowOuter")
+                        and object.Adornee == character then
+                        pcall(function() object:Destroy() end)
                     end
                 end
                 local baseHighlight = Instance.new("Highlight")
@@ -11656,12 +11679,22 @@ end)()
                 baseHighlight.Adornee = character
                 baseHighlight.FillColor = ESPColors.ChamsFill
                 baseHighlight.OutlineColor = ESPColors.ChamsOutline
-                baseHighlight.FillTransparency = ESPChamsFillTransparency
-                baseHighlight.OutlineTransparency = ESPChamsOutlineTransparency
+                baseHighlight.FillTransparency = 1
+                baseHighlight.OutlineTransparency = 1
                 baseHighlight.DepthMode = ESPChamsDepthMode()
-                -- Parenting under the Adornee keeps the Highlight scoped to this character.
-                baseHighlight.Parent = character
-                layer = {base = baseHighlight, refreshOnEnable = true}
+                baseHighlight.Parent = workspace
+
+                local glowHighlight = Instance.new("Highlight")
+                glowHighlight.Name = "SiriusLoader_ESPChamsGlow"
+                glowHighlight.Enabled = false
+                glowHighlight.Adornee = character
+                glowHighlight.FillTransparency = 1
+                glowHighlight.OutlineColor = ESPColors.ChamsFill
+                glowHighlight.OutlineTransparency = 1
+                glowHighlight.DepthMode = ESPChamsDepthMode()
+                glowHighlight.Parent = workspace
+
+                layer = {base = baseHighlight, glow = glowHighlight}
                 ESPChams[player] = layer
             end
             ESPApplyChamsVisuals(player)
@@ -12000,10 +12033,11 @@ end)()
         }, previewHealth)
         local previewHealthText = New("TextLabel", {
             BackgroundTransparency = 1,
-            Position = UDim2.new(0, -64, 0.5, -8),
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 0, -4),
             Size = UDim2.fromOffset(58, 16),
             Font = Enum.Font.GothamBold,
-            Text = "82/100",
+            Text = "82",
             TextColor3 = Color3.fromRGB(245, 247, 252),
             TextSize = ESPHealthTextSize,
             TextStrokeTransparency = 0.5,
@@ -12115,7 +12149,8 @@ end)()
             previewTracer.Size = UDim2.fromOffset(ESPLineThickness, math.max(8, previewTracer.AbsoluteSize.Y))
             previewName.Size = UDim2.fromOffset(math.max(112, ESPNameTextSize * 9), ESPNameTextSize + 10)
             previewDistance.Size = UDim2.fromOffset(math.max(92, ESPDistanceTextSize * 7), ESPDistanceTextSize + 9)
-            previewHealthText.Position = UDim2.new(0, -64, 0.5, -8)
+            previewHealthText.AnchorPoint = Vector2.new(0.5, 1)
+            previewHealthText.Position = UDim2.new(0.5, 0, 0, -4)
             previewHealthText.Size = UDim2.fromOffset(58, 16)
 
             local function projectedPosition(worldPosition)
@@ -12495,7 +12530,7 @@ end)()
                 line.BackgroundColor3 = previewColors.Skeleton or Color3.new(1, 1, 1)
             end
             previewHealth.BackgroundColor3 = Color3.new(1, 1, 1)
-            previewHealthText.Text = "82/100"
+            previewHealthText.Text = "82"
             previewHealthText.TextColor3 = Color3.fromRGB(245, 247, 252)
             previewHealthText.Visible = VFX.HealthText ~= false
             previewDistance.TextColor3 = previewColors.Distance
