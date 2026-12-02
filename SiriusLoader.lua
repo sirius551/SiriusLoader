@@ -1858,7 +1858,7 @@ local _pendingProfile = (Config.AutoGameProfiles and type(gameProfileName) == "s
 
 local function IsUsableSource(source)
     if type(source) ~= "string" then return false end
-    source = source:gsub("^\\239\\187\\191", ""):gsub("^%s+", "")
+    source = source:gsub("^\239\187\191", ""):gsub("^%s+", "")
     if #source < 20 then return false end
     local head = source:sub(1, 500):lower()
     if head:match("^<!doctype%s+html") or head:match("^<html") or head:match("^<head")
@@ -1867,6 +1867,15 @@ local function IsUsableSource(source)
         return false
     end
     return true
+end
+
+local function CompileSource(source)
+    if not IsUsableSource(source) then return nil, "ответ не похож на Lua-исходник" end
+    if type(loadstring) ~= "function" then return nil, "executor не поддерживает loadstring" end
+    local callOk, compiled, compileError = pcall(loadstring, source)
+    if not callOk then return nil, tostring(compiled) end
+    if type(compiled) ~= "function" then return nil, tostring(compileError or "компилятор не вернул функцию") end
+    return compiled
 end
 
 local function FetchSource(url)
@@ -2172,15 +2181,8 @@ local function RunUrl(name, url)
     local src = FetchSource(url)
     if not src then error("не удалось скачать исходник после повторных попыток; проверь ссылку и доступность HTTP в executor", 0) end
     src = src:gsub("^\239\187\191", "")
-    if not IsUsableSource(src) then
-        error("сервер вернул HTML, ошибку или неполный ответ вместо Lua", 0)
-    end
-    if type(loadstring) ~= "function" then
-        error("этот executor не предоставляет loadstring; запуск внешних Lua-скриптов недоступен", 0)
-    end
-    local compileOk, fn, cerr = pcall(loadstring, src)
-    if not compileOk then error("loadstring завершился с ошибкой: " .. tostring(fn), 0) end
-    if type(fn) ~= "function" then error("ошибка компиляции: " .. tostring(cerr), 0) end
+    local fn, cerr = CompileSource(src)
+    if not fn then error("ошибка подготовки скрипта: " .. tostring(cerr), 0) end
     local child = CreateChildScript(name)
     child:Spawn(function()
         local ok, result = pcall(wrapEnv(fn, child))
@@ -21914,7 +21916,7 @@ end)()
         local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
         local source = FetchSource(UPDATE_RAW .. "?v=" .. cacheBust)
         -- Последний резервный источник: jsDelivr CDN (ветки могут кешироваться до 12 часов).
-        if not source or #source < 1000 or source:sub(1, 1) == "<" then
+        if not source or #source < 1000 or not IsUsableSource(source) then
             local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?nocache=" .. cacheBust
             local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
             if type(req) == "function" then
@@ -21925,11 +21927,11 @@ end)()
                 if ok and type(response) == "table" and tonumber(response.StatusCode or response.Status) == 200
                     and type(response.Body) == "string" then source = response.Body end
             end
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 source = FetchSource(cdnUrl)
             end
         end
-        if not source or #source < 1000 or source:sub(1, 1) == "<" then
+        if not source or #source < 1000 or not IsUsableSource(source) then
             updateBusy = false
             Notify("Обновление", "Не удалось скачать новую версию ни с GitHub, ни с jsDelivr CDN.", 5, true)
             return
@@ -21944,11 +21946,11 @@ end)()
             Notify("Обновление", "Не удалось сохранить включённые функции.", 5, true)
             return
         end
-        local compiled, compileError = loadstring(source)
+        local compiled, compileError = CompileSource(source)
         if type(compiled) ~= "function" then
             updateBusy = false
-            pcall(function() delfile(UPDATE_PENDING_FILE) end)
-            Notify("Обновление", "Ошибка компиляции новой версии: " .. tostring(compileError), 5, true)
+            pcall(function() if delfile then delfile(UPDATE_PENDING_FILE) end end)
+            Notify("Обновление", "Ошибка проверки/компиляции новой версии: " .. tostring(compileError), 5, true)
             return
         end
         Notify("Sirius Update", "Сохраняю настройки и перезапускаю скрипт...", 2, true)
@@ -22016,7 +22018,7 @@ end)()
 
             local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
             local source = FetchSource(UPDATE_RAW .. "?reload=" .. cacheBust)
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?reload=" .. cacheBust
                 local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
                 if type(req) == "function" then
@@ -22031,21 +22033,21 @@ end)()
                         source = response.Body
                     end
                 end
-                if not source or #source < 1000 or source:sub(1, 1) == "<" then
+                if not source or #source < 1000 or not IsUsableSource(source) then
                     source = FetchSource(cdnUrl)
                 end
             end
 
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 updateBusy = false
                 Notify("Перезагрузка", "Не удалось получить исходник с GitHub/CDN. Текущий скрипт не затронут.", 5, true)
                 return
             end
 
-            local compiled, compileError = loadstring(source)
+            local compiled, compileError = CompileSource(source)
             if type(compiled) ~= "function" then
                 updateBusy = false
-                Notify("Перезагрузка", "Ошибка компиляции: " .. tostring(compileError), 5, true)
+                Notify("Перезагрузка", "Ошибка проверки/компиляции: " .. tostring(compileError), 5, true)
                 return
             end
 
