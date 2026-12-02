@@ -2786,7 +2786,7 @@ local function CreateTab(name, icon)
         })
     end
 
-    function tab:Section(text)
+    function tab:Section(text, defaultCollapsed)
         currentSectionName = tostring(text or "")
         if dashboardMode then
             local parent = page
@@ -3027,7 +3027,7 @@ local function CreateTab(name, icon)
                 HorizontalAlignment = Enum.HorizontalAlignment.Center,
             }, content)
 
-            local collapseState = {Collapsed = false, Generation = 0, Tween = nil}
+            local collapseState = {Collapsed = defaultCollapsed == true, Generation = 0, Tween = nil}
             local function setCollapsed(wantCollapsed, animate)
                 collapseState.Collapsed = wantCollapsed == true
                 collapseState.Generation += 1
@@ -3097,6 +3097,9 @@ local function CreateTab(name, icon)
             header.MouseButton1Click:Connect(function()
                 setCollapsed(not collapseState.Collapsed, true)
             end)
+            if collapseState.Collapsed then
+                setCollapsed(true, false)
+            end
 
             currentSectionContainer = content
             currentSectionCard = card
@@ -3868,7 +3871,7 @@ local function CreateTab(name, icon)
                 for _, option in ipairs(values) do
                     if option.value == selected then display = option.label break end
                 end
-                chooseButton.Text = display .. "  ▾"
+                chooseButton.Text = display .. "  v"
             end
         end
         local function notifyChange(silent)
@@ -3879,9 +3882,41 @@ local function CreateTab(name, icon)
             end
         end
         local popup, overlay
-        local function closePopup()
-            if popup then pcall(function() popup:Destroy() end) popup = nil end
-            if overlay then pcall(function() overlay:Destroy() end) overlay = nil end
+        local function closePopup(instant)
+            local oldPopup, oldOverlay = popup, overlay
+            popup, overlay = nil, nil
+            if not oldPopup and oldOverlay then
+                pcall(function() oldOverlay:Destroy() end)
+                return
+            end
+            if not oldPopup then return end
+            if instant or not oldPopup.Parent then
+                pcall(function()
+                    if oldOverlay and oldOverlay.Parent then oldOverlay:Destroy()
+                    elseif oldPopup.Parent then oldPopup:Destroy() end
+                end)
+                return
+            end
+
+            local currentSize = oldPopup.Size
+            local scale = oldPopup:FindFirstChildOfClass("UIScale")
+            local stroke = oldPopup:FindFirstChildOfClass("UIStroke")
+            Tween(oldPopup, 0.16, {
+                Size = UDim2.fromOffset(currentSize.X.Offset, math.min(52, currentSize.Y.Offset)),
+                BackgroundTransparency = 1,
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            if scale then
+                Tween(scale, 0.16, {Scale = 0.96}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            end
+            if stroke then
+                Tween(stroke, 0.13, {Transparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            end
+            task.delay(0.18, function()
+                pcall(function()
+                    if oldOverlay and oldOverlay.Parent then oldOverlay:Destroy()
+                    elseif oldPopup.Parent then oldPopup:Destroy() end
+                end)
+            end)
         end
         local function setValue(value, silent)
             if multi then
@@ -3919,7 +3954,7 @@ local function CreateTab(name, icon)
                     local row = New("TextButton", {
                         Name = "SiriusChoiceOption", BackgroundColor3 = chosen and Theme.Accent or Theme.Element,
                         BackgroundTransparency = chosen and 0.12 or 0.08, BorderSizePixel = 0,
-                        Size = UDim2.new(1, -6, 0, 30), LayoutOrder = order,
+                        Size = UDim2.new(1, -6, 0, 34), LayoutOrder = order,
                         Font = Enum.Font.GothamMedium, Text = (chosen and "✓  " or "    ") .. option.label,
                         TextColor3 = Theme.Text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
                         TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 904,
@@ -3939,7 +3974,7 @@ local function CreateTab(name, icon)
                             renderOptions(values, searchBox, scroll, layout)
                         else
                             setValue(option.value, false)
-                            closePopup()
+                            closePopup(false)
                         end
                     end)
                 end
@@ -3947,7 +3982,7 @@ local function CreateTab(name, icon)
             if order == 0 then
                 local empty = New("TextLabel", {
                     Name = "SiriusChoiceEmpty",
-                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 30),
+                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 34),
                     Font = Enum.Font.Gotham, Text = "Ничего не найдено",
                     TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 904,
                 }, scroll)
@@ -3955,10 +3990,12 @@ local function CreateTab(name, icon)
             scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(layout.AbsoluteContentSize.Y + 4, 0))
         end
         local function openPopup()
-            closePopup()
+            closePopup(true)
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
-            local width = math.min(260, math.max(190, viewport.X - 24))
-            local height = math.min(250, math.max(116, #values * 30 + 56))
+            local width = math.min(360, math.max(210, viewport.X - 20))
+            local contentHeight = #values * 37 + 64
+            local viewportHeight = math.max(148, viewport.Y - 24)
+            local height = math.min(380, viewportHeight, math.max(148, contentHeight))
             local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
             local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
             if y + height > viewport.Y - 8 then
@@ -3968,17 +4005,19 @@ local function CreateTab(name, icon)
                 Name = "SiriusChoiceOverlay", BackgroundTransparency = 1, BorderSizePixel = 0,
                 Text = "", AutoButtonColor = false, Size = UDim2.new(1, 0, 1, 0), ZIndex = 900,
             }, ScreenGui)
-            overlay.MouseButton1Click:Connect(closePopup)
+            overlay.MouseButton1Click:Connect(function() closePopup(false) end)
             popup = New("Frame", {
                 Name = "SiriusChoicePopup", Position = UDim2.fromOffset(x, y),
-                Size = UDim2.fromOffset(width, height), BackgroundColor3 = Theme.Background,
+                Size = UDim2.fromOffset(width, 42), BackgroundColor3 = Theme.Background,
+                BackgroundTransparency = 1,
                 BorderSizePixel = 0, ZIndex = 901, ClipsDescendants = true,
             }, overlay)
             Round(popup, 10)
-            New("UIStroke", {Color = Theme.Accent, Thickness = 1, Transparency = 0.38}, popup)
+            local popupScale = New("UIScale", {Scale = 0.96}, popup)
+            local popupStroke = New("UIStroke", {Color = Theme.Accent, Thickness = 1, Transparency = 1}, popup)
             local searchBox = New("TextBox", {
-                BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 30),
+                BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.08, BorderSizePixel = 0,
+                Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 32),
                 Font = Enum.Font.Gotham, Text = "", PlaceholderText = "Поиск...",
                 TextColor3 = Theme.Text, PlaceholderColor3 = Theme.SubText,
                 TextSize = 10, ClearTextOnFocus = false, ZIndex = 903,
@@ -3986,7 +4025,7 @@ local function CreateTab(name, icon)
             Round(searchBox, 6)
             local scroll = New("ScrollingFrame", {
                 BackgroundTransparency = 1, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(5, 43), Size = UDim2.new(1, -10, 1, -48),
+                Position = UDim2.fromOffset(5, 46), Size = UDim2.new(1, -10, 1, -51),
                 ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
                 CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
                 ZIndex = 902,
@@ -4000,6 +4039,12 @@ local function CreateTab(name, icon)
                 renderOptions(values, searchBox, scroll, layout)
             end)
             renderOptions(values, searchBox, scroll, layout)
+            Tween(popup, 0.24, {
+                Size = UDim2.fromOffset(width, height),
+                BackgroundTransparency = 0,
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween(popupScale, 0.24, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            Tween(popupStroke, 0.24, {Transparency = 0.38}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
             searchBox:CaptureFocus()
         end
 
@@ -4013,7 +4058,7 @@ local function CreateTab(name, icon)
         end
         function obj:DestroyPopup() closePopup() end
         setValue(selected, true)
-        OnUnload(closePopup)
+        OnUnload(function() closePopup(true) end)
         register(frame, text)
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
@@ -11473,6 +11518,7 @@ end)()
 
         UI_TABS.ESP:Section("ESP")
         UI_TABS.ESP:Label("Настройка отображения игроков. Дистанция показывается в studs.")
+        UI_TABS.ESP:Section("Дистанция ESP", true)
         UI_TABS.ESP:Toggle(VisualText("Без ограничения дистанции", "Unlimited ESP distance"), espUnlimitedDistance, function(on)
             espUnlimitedDistance = on
             Config.ESPUnlimitedDistance = on
@@ -11490,6 +11536,7 @@ end)()
             end
         )
         espDistanceRange.OnRelease = SaveConfig
+        UI_TABS.ESP:Section("Трейсеры", true)
         UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
         end)
@@ -11526,6 +11573,7 @@ end)()
             end,
             true
         )
+        UI_TABS.ESP:Section("Рамки и скелет", true)
         UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
@@ -11564,6 +11612,7 @@ end)()
         UI_TABS.ESP:Toggle("Имена игроков", false, function(on)
             VFX.Names = on
         end)
+        UI_TABS.ESP:Section("Здоровье и дистанция", true)
         VFX.HealthText = Config.ESPHealthText ~= false
         UI_TABS.ESP:Toggle("Полосы здоровья", false, function(on)
             VFX.HealthBars = on
@@ -11708,6 +11757,7 @@ end)()
             ESPApplyChamsVisuals(player)
         end
 
+        UI_TABS.ESP:Section("Настройки чамсов", true)
         UI_TABS.ESP:Toggle(VisualText("Чамсы", "Chams"), false, function(on)
             VFX.Chams = on
             for _, player in ipairs(Players:GetPlayers()) do
@@ -12637,7 +12687,7 @@ end)()
             SaveConfig()
         end, true)
 
-        UI_TABS.ESP:Section("Цвета ESP")
+        UI_TABS.ESP:Section("Цвета ESP", true)
         local colorSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         UI_TABS.ESP:Label("Сначала выбери элемент, затем цвет из палитры. Для проверки подозрительной подсветки включи режим примера выше.")
         local colorTargets = {
@@ -12768,7 +12818,7 @@ end)()
         end, true)
 
         UI_TABS.ESP:Label("Цвет команды может переопределять обычные цвета. Подозрительные игроки выделяются цветом рамки, линии, ника и других включённых элементов.")
-        UI_TABS.ESP:Section("Размеры ESP")
+        UI_TABS.ESP:Section("Размеры ESP", true)
         local lineThicknessSlider = UI_TABS.ESP:Slider("Толщина трейсеров", 1, 5, ESPLineThickness, function(v)
             ESPLineThickness = v
             applyProjectedPreviewLayout(false)
