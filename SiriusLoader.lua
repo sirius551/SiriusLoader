@@ -10384,6 +10384,68 @@ local function VFXDrawing(kind)
     return nil
 end
 
+-- Drawing API has no native rounded-rectangle primitive. A filled square and
+-- two filled circles form a pill close to the rounded labels used in preview.
+local function VFXCreatePill()
+    return {
+        middle = VFXDrawing("Square"),
+        left = VFXDrawing("Circle"),
+        right = VFXDrawing("Circle"),
+    }
+end
+
+local function VFXSetPillPart(object, position, size, radius, visible)
+    if not object then return end
+    pcall(function() object.Position = position end)
+    if size then pcall(function() object.Size = size end) end
+    if radius then pcall(function() object.Radius = radius end) end
+    pcall(function() object.Color = Color3.fromRGB(10, 12, 18) end)
+    pcall(function() object.Transparency = 0.82 end)
+    pcall(function() object.Filled = true end)
+    pcall(function() object.Visible = visible end)
+end
+
+local function VFXSetPill(pill, centerX, top, width, height, visible)
+    if type(pill) ~= "table" then return end
+    local radius = math.max(1, height * 0.5)
+    local middleWidth = math.max(1, width - height)
+    VFXSetPillPart(
+        pill.middle,
+        Vector2.new(centerX - middleWidth * 0.5, top),
+        Vector2.new(middleWidth, height),
+        nil,
+        visible
+    )
+    VFXSetPillPart(
+        pill.left,
+        Vector2.new(centerX - width * 0.5 + radius, top + radius),
+        nil,
+        radius,
+        visible
+    )
+    VFXSetPillPart(
+        pill.right,
+        Vector2.new(centerX + width * 0.5 - radius, top + radius),
+        nil,
+        radius,
+        visible
+    )
+end
+
+local function VFXMeasureLabel(drawing, text, textSize, minWidth, minHeight)
+    text = tostring(text or "")
+    local measuredWidth = #text * textSize * 0.58
+    local measuredHeight = textSize + 2
+    local boundsOk, bounds = pcall(function() return drawing.TextBounds end)
+    if boundsOk and typeof(bounds) == "Vector2" then
+        measuredWidth = math.max(measuredWidth, bounds.X)
+        measuredHeight = math.max(measuredHeight, bounds.Y)
+    end
+    local width = math.max(minWidth, measuredWidth + 18)
+    local height = math.max(minHeight, measuredHeight + 6)
+    return width, height, measuredHeight
+end
+
 local function VFXRemoveDrawings()
     for _, obj in ipairs(VFXDrawings) do pcall(function() obj:Remove() end) end
     table.clear(VFXDrawings)
@@ -10460,12 +10522,11 @@ local function VFXCreatePlayerDrawings()
     local entry = {
         tracer = VFXDrawing("Line"),
         boxLines = {},
-        head = VFXDrawing("Circle"), name = VFXDrawing("Text"),
+        head = VFXDrawing("Circle"),
         skeletonLines = {},
         healthBack = VFXDrawing("Line"),
         healthSegments = {},
         healthText = VFXDrawing("Text"),
-        distance = VFXDrawing("Text"),
     }
     for index = 1, 12 do
         entry.boxLines[index] = VFXDrawing("Line")
@@ -10473,10 +10534,17 @@ local function VFXCreatePlayerDrawings()
     for index = 1, #VFXSkeletonR15Bones do
         entry.skeletonLines[index] = VFXDrawing("Line")
     end
-    -- A segmented vertical gradient: green at full health, red near zero.
-    for index = 1, 16 do
+    -- More short lines make the in-game gradient look much closer to preview's
+    -- continuous UIGradient while retaining support for executors with Drawing.
+    for index = 1, 32 do
         entry.healthSegments[index] = VFXDrawing("Line")
     end
+
+    -- Create label plates after the box/skeleton so they render above those lines.
+    entry.nameBack = VFXCreatePill()
+    entry.name = VFXDrawing("Text")
+    entry.distanceBack = VFXCreatePill()
+    entry.distance = VFXDrawing("Text")
     return entry
 end
 
@@ -10750,18 +10818,32 @@ local function VFXUpdatePlayerOverlay()
                         if line then line.Visible = false end
                     end
                     if e.name then
-                        e.name.Position = Vector2.new(centerX, topY - 15) + layoutOffset("name")
-                        e.name.Text = player.DisplayName
+                        local nameText = tostring(player.DisplayName or player.Name)
+                        local nameSize = ESPNameTextSize or 13
+                        e.name.Text = nameText
                         e.name.Center = true
-                        e.name.Size, e.name.Color = ESPNameTextSize or 13, nameColor
-                        e.name.Outline, e.name.Visible = true, VFX.Names
+                        e.name.Size, e.name.Color = nameSize, nameColor
+                        e.name.Outline = true
+                        local nameWidth, nameHeight, nameTextHeight = VFXMeasureLabel(
+                            e.name, nameText, nameSize, 112, nameSize + 10
+                        )
+                        local nameOffset = layoutOffset("name")
+                        local nameCenterX = centerX + nameOffset.X
+                        local nameTop = math.max(2, topY - nameHeight - 5 + nameOffset.Y)
+                        VFXSetPill(e.nameBack, nameCenterX, nameTop, nameWidth, nameHeight, VFX.Names)
+                        e.name.Position = Vector2.new(
+                            nameCenterX,
+                            nameTop + math.max(0, (nameHeight - nameTextHeight) * 0.5)
+                        )
+                        e.name.Visible = VFX.Names
                     end
                     local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
                     local healthOffset = layoutOffset("health")
-                    local healthX = boxBaseX - 6 + healthOffset.X
-                    local healthTop = boxBaseY + healthOffset.Y
-                    local healthBottom = healthTop + h
                     local healthThickness = ESPHealthThickness or 3
+                    local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
+                    local healthTop = boxBaseY + 22 + healthOffset.Y
+                    local healthHeight = math.max(65, h - 42)
+                    local healthBottom = healthTop + healthHeight
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
                         e.healthBack.To = Vector2.new(healthX, healthTop)
@@ -10771,17 +10853,21 @@ local function VFXUpdatePlayerOverlay()
                     end
                     if e.healthSegments then
                         local segmentCount = #e.healthSegments
-                        local filledTop = healthTop + h * (1 - ratio)
+                        local filledTop = healthTop + healthHeight * (1 - ratio)
+                        local visibleHeight = math.max(1, healthBottom - filledTop)
                         for index, segment in ipairs(e.healthSegments) do
                             if segment then
-                                local segmentTop = healthTop + (index - 1) * h / segmentCount
-                                local segmentBottom = healthTop + index * h / segmentCount
+                                local segmentTop = healthTop + (index - 1) * healthHeight / segmentCount
+                                local segmentBottom = healthTop + index * healthHeight / segmentCount
                                 local visibleTop = math.max(segmentTop, filledTop)
                                 local active = ratio > 0 and segmentBottom > filledTop
                                 if active then
                                     segment.From = Vector2.new(healthX, segmentBottom)
                                     segment.To = Vector2.new(healthX, visibleTop)
-                                    local t = 1 - ((index - 0.5) / segmentCount)
+                                    -- Restart the gradient at the top of the filled
+                                    -- portion, matching the preview's green-to-red fill.
+                                    local segmentCenter = (visibleTop + segmentBottom) * 0.5
+                                    local t = 1 - math.clamp((segmentCenter - filledTop) / visibleHeight, 0, 1)
                                     segment.Color = Color3.new(1 - t, 0.08 + t * 0.88, 0.12)
                                     segment.Thickness = healthThickness
                                     segment.Visible = VFX.HealthBars
@@ -10802,12 +10888,32 @@ local function VFXUpdatePlayerOverlay()
                     end
                     local dist = math.floor(distance)
                     if e.distance then
-                        e.distance.Position = Vector2.new(centerX, bottomY + 2) + layoutOffset("distance")
-                        e.distance.Text, e.distance.Center = tostring(dist) .. " studs", true
-                        e.distance.Size = ESPDistanceTextSize or 12
+                        local distanceText = tostring(dist) .. " studs"
+                        local distanceSize = ESPDistanceTextSize or 12
+                        e.distance.Text, e.distance.Center = distanceText, true
+                        e.distance.Size = distanceSize
                         e.distance.Color = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                             or colors.Distance or Color3.new(1, 1, 1)
-                        e.distance.Outline, e.distance.Visible = true, VFX.Distances
+                        e.distance.Outline = true
+                        local distanceWidth, distanceHeight, distanceTextHeight = VFXMeasureLabel(
+                            e.distance, distanceText, distanceSize, 92, 21
+                        )
+                        local distanceOffset = layoutOffset("distance")
+                        local distanceCenterX = centerX + distanceOffset.X
+                        local distanceTop = math.clamp(
+                            math.min(bottomY + 6, viewport.Y - distanceHeight - 2) + distanceOffset.Y,
+                            0,
+                            math.max(0, viewport.Y - distanceHeight)
+                        )
+                        VFXSetPill(
+                            e.distanceBack, distanceCenterX, distanceTop,
+                            distanceWidth, distanceHeight, VFX.Distances
+                        )
+                        e.distance.Position = Vector2.new(
+                            distanceCenterX,
+                            distanceTop + math.max(0, (distanceHeight - distanceTextHeight) * 0.5)
+                        )
+                        e.distance.Visible = VFX.Distances
                     end
                 else
                     VFXHideEntry(e)
