@@ -11669,8 +11669,21 @@ end)()
         local previewHeadStroke = New("UIStroke", {
             Color = ESPColors.Head, Thickness = ESPHeadOutlineThickness, Transparency = 0,
         }, previewHead)
+        -- This preview is built in a separate IIFE, so it needs its own
+        -- rig maps instead of referencing the visuals module's local tables.
+        local previewSkeletonR15Bones = {
+            {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+            {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+            {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+            {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+            {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+        }
+        local previewSkeletonR6Bones = {
+            {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+            {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+        }
         local previewSkeletonLines = {}
-        for index = 1, #VFXSkeletonR15Bones do
+        for index = 1, #previewSkeletonR15Bones do
             previewSkeletonLines[index] = New("Frame", {
                 Name = "BaconSkeletonLine" .. index,
                 BackgroundColor3 = ESPColors.Box,
@@ -11850,7 +11863,7 @@ end)()
             end
 
             local previewBones = baconModel:FindFirstChild("UpperTorso", true)
-                and VFXSkeletonR15Bones or VFXSkeletonR6Bones
+                and previewSkeletonR15Bones or previewSkeletonR6Bones
             for index, pair in ipairs(previewBones) do
                 local line = previewSkeletonLines[index]
                 local fromPart = baconModel:FindFirstChild(pair[1], true)
