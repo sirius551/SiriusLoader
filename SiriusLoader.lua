@@ -132,6 +132,7 @@ local Config = {
     MenuAnimation = "book",
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
+    MenuBlurDefaultsVersion = 1,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
@@ -166,6 +167,12 @@ pcall(function()
             if tonumber(data.HiddenTabsVersion) ~= 1 then
                 data.HiddenTabs = {}
                 data.HiddenTabsVersion = 1
+            end
+            -- Ensure the shipped default blur is enabled for configs created by older builds.
+            if tonumber(data.MenuBlurDefaultsVersion) ~= 1 then
+                data.MenuBlurEnabled = true
+                data.MenuBlurSize = 16
+                data.MenuBlurDefaultsVersion = 1
             end
             for k, v in pairs(data) do Config[k] = v end
         end
@@ -3086,20 +3093,32 @@ local function CreateTab(name, icon)
             BackgroundTransparency = 0.10,
             BorderSizePixel = 0, AutoButtonColor = false,
             Size = UDim2.new(1, 0, 0, buttonHeight),
-            Font = Enum.Font.GothamMedium, Text = text,
+            Font = Enum.Font.GothamMedium, Text = "",
             TextColor3 = Theme.Text, TextSize = isMobile and 13 or 12,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
             TextXAlignment = Enum.TextXAlignment.Center,
             LayoutOrder = nextOrder(),
         }, currentSectionContainer)
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, nobind and 12 or 60),
-            PaddingTop = UDim.new(0, 3),
-            PaddingBottom = UDim.new(0, 3),
+        local leftTextInset = 12
+        local rightTextInset = nobind and 12 or 64
+        local buttonTextLabel = New("TextLabel", {
+            Name = "SiriusButtonText",
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, leftTextInset, 0, 3),
+            Size = UDim2.new(1, -(leftTextInset + rightTextInset), 1, -6),
+            Font = Enum.Font.GothamMedium,
+            Text = text,
+            TextColor3 = Theme.Text,
+            TextSize = isMobile and 13 or 12,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.None,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            Active = false,
+            Selectable = false,
         }, b)
-        b:SetAttribute("SiriusTextLeftReserve", 12)
-        b:SetAttribute("SiriusTextRightReserve", nobind and 12 or 60)
+        b:SetAttribute("SiriusTextLeftReserve", leftTextInset)
+        b:SetAttribute("SiriusTextRightReserve", rightTextInset)
         local measuredButtonWidth = -1
         local function refreshButtonHeight(force)
             if not b or not b.Parent then return end
@@ -3133,28 +3152,39 @@ local function CreateTab(name, icon)
 
         local hovered = false
         local clicking = false  -- флаг: анимация клика ещё идёт
+        local buttonColorTween, buttonStrokeTween, buttonScaleTween
+        local function cancelTween(current)
+            if current then pcall(function() current:Cancel() end) end
+        end
 
-        -- Единственная функция которая решает какой цвет у кнопки прямо сейчас.
-        -- Вызывается из всех состояний чтобы не было гонки.
+        -- Cancel the previous transition before starting another one. Rapid mouse
+        -- enter/leave events used to leave competing tweens on the same properties.
         local function refreshColor(instant)
             if not b or not b.Parent then return end
             local target = clicking and (dashboardMode and Theme.Accent or Theme.Background:Lerp(Theme.Accent, 0.34))
                 or hovered and Theme.ElementHover
                 or Theme.Element
             local targetTransparency = clicking and 0.02 or hovered and 0.035 or 0.10
+            cancelTween(buttonColorTween)
+            cancelTween(buttonStrokeTween)
+            cancelTween(buttonScaleTween)
+            buttonColorTween, buttonStrokeTween, buttonScaleTween = nil, nil, nil
             if instant then
                 b.BackgroundColor3 = target
                 b.BackgroundTransparency = targetTransparency
+                buttonStroke.Color = clicking and Theme.Accent or hovered and Theme.Accent:Lerp(Theme.ElementHover, 0.5) or Theme.ElementHover
+                buttonStroke.Transparency = clicking and 0.22 or hovered and 0.28 or (dashboardMode and 0.91 or 0.62)
+                buttonScale.Scale = clicking and 0.985 or hovered and 1.018 or 1
             else
-                Tween(b, 0.18, {
+                buttonColorTween = Tween(b, 0.18, {
                     BackgroundColor3 = target,
                     BackgroundTransparency = targetTransparency,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-                Tween(buttonStroke, 0.18, {
+                buttonStrokeTween = Tween(buttonStroke, 0.18, {
                     Color = clicking and Theme.Accent or hovered and Theme.Accent:Lerp(Theme.ElementHover, 0.5) or Theme.ElementHover,
                     Transparency = clicking and 0.22 or hovered and 0.28 or (dashboardMode and 0.91 or 0.62),
                 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                Tween(buttonScale, 0.16, {
+                buttonScaleTween = Tween(buttonScale, 0.16, {
                     Scale = clicking and 0.985 or hovered and 1.018 or 1,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             end
@@ -13207,7 +13237,6 @@ OnUnload(function()
     blockGamePassPrompts = false
 end)
 
-UI_TABS.Misc:Section("Локальные настройки")
 UI_TABS.Misc:Section("Защита от простоя")
 local miscAfkConn = nil
 UI_TABS.Misc:Toggle("Anti-AFK (не отключать за бездействие)", false, function(on)
