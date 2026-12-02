@@ -3152,6 +3152,7 @@ local function CreateTab(name, icon)
             Size = UDim2.new(1, 0, 0, buttonHeight),
             Font = Enum.Font.GothamMedium, Text = text,
             TextTransparency = 1, -- visual text is rendered by the bounded child label below
+            TextStrokeTransparency = 1, -- hide the stroke of the transparent backing text
             TextColor3 = Theme.Text, TextSize = isMobile and 13 or 12,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
             TextXAlignment = Enum.TextXAlignment.Center,
@@ -3167,6 +3168,7 @@ local function CreateTab(name, icon)
             Font = Enum.Font.GothamMedium,
             Text = b.Text,
             TextColor3 = Theme.Text,
+            TextStrokeTransparency = 1,
             TextSize = isMobile and 13 or 12,
             TextWrapped = true,
             TextTruncate = Enum.TextTruncate.None,
@@ -11218,6 +11220,7 @@ end)()
             VFX.BoxStyle = boxStyles[currentIndex % #boxStyles + 1].id
             Config.ESPBoxStyle = VFX.BoxStyle
             refreshBoxStyleButton()
+            if refreshPreview then refreshPreview() end
             SaveConfig()
         end, true)
         UI_TABS.ESP:Toggle("Точка над головой", false, function(on)
@@ -11547,7 +11550,28 @@ end)()
             BackgroundTransparency = 1,
             Size = UDim2.fromOffset(84, 178),
         })
-        local previewBoxStroke = New("UIStroke", {Color = ESPColors.Box, Thickness = 2, Transparency = 0.08}, previewBox)
+        local previewBoxStroke = New("UIStroke", {Color = ESPColors.Box, Thickness = ESPBoxThickness, Transparency = 1}, previewBox)
+        local previewCornerLines = {}
+        local preview3DLines = {}
+        local function makePreviewBoxLine(name)
+            return New("Frame", {
+                Name = name,
+                BackgroundColor3 = ESPColors.Box,
+                BorderSizePixel = 0,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(0, 0),
+                Size = UDim2.fromOffset(1, 1),
+                Visible = false,
+                Active = false,
+                ZIndex = 5,
+            }, previewBox)
+        end
+        for index = 1, 8 do
+            previewCornerLines[index] = makePreviewBoxLine("PreviewCornerLine" .. index)
+        end
+        for index = 1, 12 do
+            preview3DLines[index] = makePreviewBoxLine("Preview3DLine" .. index)
+        end
 
         local previewHead = makePreviewElement("head", "Frame", {
             BackgroundColor3 = ESPColors.Head,
@@ -11634,12 +11658,16 @@ end)()
             local boxCF, boxSize = baconModel:GetBoundingBox()
             local minX, minY = math.huge, math.huge
             local maxX, maxY = -math.huge, -math.huge
+            local projectedPreviewCorners = {}
+            local cornerIndex = 0
             for _, sx in ipairs({-1, 1}) do
                 for _, sy in ipairs({-1, 1}) do
                     for _, sz in ipairs({-1, 1}) do
+                        cornerIndex += 1
                         local corner = (boxCF * CFrame.new(boxSize.X * 0.5 * sx, boxSize.Y * 0.5 * sy, boxSize.Z * 0.5 * sz)).Position
                         local point = projectPreviewPoint(corner, viewportSize)
                         if point then
+                            projectedPreviewCorners[cornerIndex] = point
                             minX = math.min(minX, point.X)
                             minY = math.min(minY, point.Y)
                             maxX = math.max(maxX, point.X)
@@ -11652,11 +11680,12 @@ end)()
             -- Do not pin a partially visible/behind-camera model to an edge.
             if maxX < 0 or minX > viewportSize.X or maxY < 0 or minY > viewportSize.Y then return end
 
-            local pad = 8
+            local pad = 12
             local left = math.clamp(minX - pad, 0, viewportSize.X - 40)
             local top = math.clamp(minY - pad, 0, viewportSize.Y - 80)
             local right = math.clamp(maxX + pad, left + 36, viewportSize.X)
-            local bottom = math.clamp(maxY + pad, top + 80, viewportSize.Y - 22)
+            local bottomReserve = math.max(44, ESPDistanceTextSize + 24)
+            local bottom = math.clamp(maxY + pad, top + 80, viewportSize.Y - bottomReserve)
             local boxWidth = math.max(36, right - left)
             local boxHeight = math.max(80, bottom - top)
             previewBox.Size = UDim2.fromOffset(boxWidth, boxHeight)
@@ -11721,6 +11750,49 @@ end)()
             if not (dragState and dragState.key == "tracer") then
                 previewTracer.Position = UDim2.fromOffset(tracerX, tracerY)
             end
+
+            local lineThickness = math.max(1, ESPBoxThickness)
+            local cornerWidth = math.max(7, boxWidth * 0.24)
+            local cornerHeight = math.max(7, boxHeight * 0.16)
+            local cornerRects = {
+                {0, 0, cornerWidth, lineThickness},
+                {0, 0, lineThickness, cornerHeight},
+                {boxWidth - cornerWidth, 0, cornerWidth, lineThickness},
+                {boxWidth - lineThickness, 0, lineThickness, cornerHeight},
+                {boxWidth - cornerWidth, boxHeight - lineThickness, cornerWidth, lineThickness},
+                {boxWidth - lineThickness, boxHeight - cornerHeight, lineThickness, cornerHeight},
+                {0, boxHeight - lineThickness, cornerWidth, lineThickness},
+                {0, boxHeight - cornerHeight, lineThickness, cornerHeight},
+            }
+            for index, rect in ipairs(cornerRects) do
+                local line = previewCornerLines[index]
+                line.Position = UDim2.fromOffset(rect[1] + rect[3] * 0.5, rect[2] + rect[4] * 0.5)
+                line.Size = UDim2.fromOffset(math.max(1, rect[3]), math.max(1, rect[4]))
+            end
+
+            local preview3DEdges = {
+                {1, 5}, {2, 6}, {3, 7}, {4, 8},
+                {1, 3}, {2, 4}, {5, 7}, {6, 8},
+                {1, 2}, {3, 4}, {5, 6}, {7, 8},
+            }
+            for index, edge in ipairs(preview3DEdges) do
+                local line = preview3DLines[index]
+                local fromPoint, toPoint = projectedPreviewCorners[edge[1]], projectedPreviewCorners[edge[2]]
+                if fromPoint and toPoint then
+                    local dx, dy = toPoint.X - fromPoint.X, toPoint.Y - fromPoint.Y
+                    local length = math.sqrt(dx * dx + dy * dy)
+                    line.Position = UDim2.fromOffset(
+                        (fromPoint.X + toPoint.X) * 0.5 - left,
+                        (fromPoint.Y + toPoint.Y) * 0.5 - top
+                    )
+                    line.Size = UDim2.fromOffset(lineThickness, math.max(1, length))
+                    line.Rotation = math.deg(math.atan2(-dx, dy))
+                    line.Visible = VFX.BoxStyle == "Box3D"
+                else
+                    line.Visible = false
+                end
+            end
+
             for _, element in pairs(previewElements) do
                 if element and element.Parent then element.Visible = true end
             end
@@ -11834,7 +11906,7 @@ end)()
             local modelCF, modelSize = baconModel:GetBoundingBox()
             local target = modelCF.Position + Vector3.new(0, modelSize.Y * 0.025, 0)
             local fov = math.rad(previewCamera.FieldOfView)
-            local distance = (modelSize.Y * 0.5) / math.max(math.tan(fov * 0.5), 0.1) * 1.28
+            local distance = (modelSize.Y * 0.5) / math.max(math.tan(fov * 0.5), 0.1) * 1.45
             previewCamera.CFrame = CFrame.new(target + Vector3.new(0, 0, distance), target)
             previewCamera.Focus = CFrame.new(target)
             task.wait(0.12)
@@ -11851,6 +11923,17 @@ end)()
                 Distance = ESPColors.Suspect, Tracer = ESPColors.Suspect, Name = ESPColors.Suspect,
             } or ESPColors
             previewBoxStroke.Color = previewColors.Box
+            previewBoxStroke.Thickness = ESPBoxThickness
+            previewBoxStroke.Transparency = VFX.BoxStyle == "Box2D" and 0.08 or 1
+            for _, line in ipairs(previewCornerLines) do
+                line.BackgroundColor3 = previewColors.Box
+                line.Visible = VFX.BoxStyle == "Corners"
+            end
+            for _, line in ipairs(preview3DLines) do
+                line.BackgroundColor3 = previewColors.Box
+                -- Geometry visibility is assigned by the projection pass.
+                if VFX.BoxStyle ~= "Box3D" then line.Visible = false end
+            end
             previewHead.BackgroundColor3 = previewColors.Head
             previewHealth.BackgroundColor3 = Color3.new(1, 1, 1)
             previewHealthText.Text = "82/100"
