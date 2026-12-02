@@ -12208,7 +12208,6 @@ end)()
             previewDistance.TextColor3 = previewColors.Distance
             previewTracer.BackgroundColor3 = previewColors.Tracer
             previewName.TextColor3 = previewColors.Name
-            local previewFill = ESPChamsFillEnabled and ESPChamsStyle ~= "Outline" and ESPChamsStyle ~= "Glow"
             local previewOutline = ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat"
             local previewGlow = ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
             local previewOutlineColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsOutline
