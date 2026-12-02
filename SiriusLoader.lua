@@ -130,9 +130,10 @@ local Config = {
     MenuHeight = isMobile and 360 or 520,
     InterfaceStyle = "dashboard",
     MenuAnimation = "book",
+    MenuAnimationMode = "smooth",
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
-    MenuBlurDefaultsVersion = 1,
+    MenuBlurDefaultsVersion = 2,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
@@ -168,13 +169,16 @@ pcall(function()
                 data.HiddenTabs = {}
                 data.HiddenTabsVersion = 2
             end
-            -- Ensure the shipped default blur is enabled for configs created by older builds.
-            if tonumber(data.MenuBlurDefaultsVersion) ~= 1 then
+            -- One-time migration: configs created before the blur default was reliable
+            -- may contain a stale false value. Persist the new default exactly once.
+            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 2
+            if migrateBlurDefaults then
                 data.MenuBlurEnabled = true
                 data.MenuBlurSize = 16
-                data.MenuBlurDefaultsVersion = 1
+                data.MenuBlurDefaultsVersion = 2
             end
             for k, v in pairs(data) do Config[k] = v end
+            if migrateBlurDefaults then Config.__SiriusPersistMigration = true end
         end
     end
 end)
@@ -251,6 +255,7 @@ if tonumber(Config.InterfaceStyleVersion) ~= 4 then
     Config.InterfaceStyleVersion = 4
 end
 Config.InterfaceStyle = Config.InterfaceStyle == "classic" and "classic" or "dashboard"
+Config.MenuAnimationMode = (Config.MenuAnimationMode == "snappy" or Config.MenuAnimationMode == "minimal") and Config.MenuAnimationMode or "smooth"
 Config.MenuBlurEnabled = Config.MenuBlurEnabled ~= false
 Config.MenuBlurSize = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56)
 Config.JumpBehindMaxDistance = math.clamp(tonumber(Config.JumpBehindMaxDistance) or 10000, 50, 10000)
@@ -630,6 +635,10 @@ local function SaveConfig()
     pcall(function()
         if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end
     end)
+end
+if Config.__SiriusPersistMigration then
+    Config.__SiriusPersistMigration = nil
+    SaveConfig()
 end
 
 local Theme = {
@@ -4464,7 +4473,7 @@ local function SetMenuBlur(active)
             Size = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56),
         }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     else
-        local duration = isMobile and 0.24 or 0.30
+        local duration = (isMobile and 0.24 or 0.30) * profileSpeed
         menuBlurTween = Tween(menuBlurEffect, duration, {Size = 0}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         if menuBlurTween then
             menuBlurTween.Completed:Connect(function()
@@ -4509,7 +4518,11 @@ local function SetVisible(v)
     end
     menuAnimationToken += 1
     local token = menuAnimationToken
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     local mode = Config.MenuAnimation or "book"
+    if profileName == "minimal" and mode ~= "none" then mode = "fade" end
     local restingPosition = MainFrame.Position
     local targetHeight = minimized and 38 or frameHeight
     SetMenuBlur(v)
@@ -4564,7 +4577,7 @@ local function SetVisible(v)
             Round(revealSeam, 2)
         end
 
-        local duration = isMobile and 0.38 or 0.46
+        local duration = (isMobile and 0.38 or 0.46) * profileSpeed
         task.delay(duration * 0.20, function()
             if token == menuAnimationToken and uiVisible and MainFrame.Parent and not minimized then
                 Body.Visible = true
@@ -4575,11 +4588,11 @@ local function SetVisible(v)
             Position = restingPosition,
             Rotation = 0,
             BackgroundTransparency = Config.Transparency,
-        }, mode == "book" and Enum.EasingStyle.Back or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        }, mode == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
         Tween(MainScale, duration, {Scale = Config.Scale},
-            mode == "book" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            profileEase, Enum.EasingDirection.Out)
         if not minimized then
-            Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
         end
         if revealSeam then
             Tween(revealSeam, duration * 0.72, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -4631,9 +4644,9 @@ local function SetVisible(v)
             Position = targetPosition,
             Rotation = targetRotation,
             BackgroundTransparency = 1,
-        }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        }, profileEase, Enum.EasingDirection.In)
         Tween(MainScale, duration, {Scale = math.max(targetScale, 0.05)},
-            Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            profileEase, Enum.EasingDirection.In)
         task.delay(duration + 0.02, function()
             if token == menuAnimationToken and not uiVisible then
                 MainFrame.Visible = false
@@ -4653,15 +4666,18 @@ MinBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
     minimizeToken += 1
     local token = minimizeToken
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     MinBtn.Text = minimized and "+" or "–"
     if minimized then
         Body.Visible = false
-        Tween(Body, 0.22, {Position = UDim2.new(0, 0, 0, 54)}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-        Tween(MainFrame, 0.30, {
+        Tween(Body, 0.22 * profileSpeed, {Position = UDim2.new(0, 0, 0, 54)}, profileEase, Enum.EasingDirection.In)
+        Tween(MainFrame, 0.30 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, 42),
-            Rotation = Config.MenuAnimation == "book" and 1.5 or 0,
-        }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-        task.delay(0.31, function()
+            Rotation = Config.MenuAnimation == "book" and profileName == "smooth" and 1.5 or 0,
+        }, profileEase, Enum.EasingDirection.In)
+        task.delay(0.31 * profileSpeed, function()
             if minimized and token == minimizeToken then
                 Body.Visible = false
                 MainFrame.Rotation = 0
@@ -4672,12 +4688,12 @@ MinBtn.MouseButton1Click:Connect(function()
         Body.Position = UDim2.new(0, 0, 0, bodyTop)
         MainFrame.Size = UDim2.new(0, frameWidth, 0, 42)
         MainScale.Scale = math.max(Config.Scale * 0.94, 0.05)
-        Tween(MainFrame, 0.36, {
+        Tween(MainFrame, 0.36 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, frameHeight),
             Rotation = 0,
-        }, Config.MenuAnimation == "book" and Enum.EasingStyle.Back or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        Tween(MainScale, 0.36, {Scale = Config.Scale}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        task.delay(0.38, function()
+        }, Config.MenuAnimation == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
+        Tween(MainScale, 0.36 * profileSpeed, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+        task.delay(0.38 * profileSpeed, function()
             if token == minimizeToken and not minimized and uiVisible and MainFrame.Parent then
                 Body.Visible = true
             end
@@ -18937,6 +18953,20 @@ local menuAnimationNames = {
     fade = "Плавное появление",
     none = "Без анимации",
 }
+UI_TABS.Settings:Section("Режим анимаций")
+local animationProfileControl = UI_TABS.Settings:SegmentedControl("Профиль анимаций", {
+    {id = "smooth", label = VisualText("Плавный · Smooth", "Smooth")},
+    {id = "snappy", label = VisualText("Чёткий · Snappy", "Snappy")},
+    {id = "minimal", label = VisualText("Минимальный · Minimal", "Minimal")},
+}, Config.MenuAnimationMode, function(value)
+    Config.MenuAnimationMode = value
+    SaveConfig()
+    Notify("Режим анимаций", value == "smooth" and "Плавный" or (value == "snappy" and "Чёткий" or "Минимальный"), 2, true)
+end)
+UI_TABS.Settings:Label(VisualText(
+    "Smooth — плавные переходы. Snappy — быстрые и отзывчивые. Minimal — короткое появление без эффектов раскрытия.",
+    "Smooth — fluid transitions. Snappy — fast and responsive. Minimal — short fade with reduced motion."
+))
 local menuAnimationOrder = {"book", "zoom", "slide", "fade", "none"}
 local menuAnimationControl
 local function updateMenuAnimationButton()
@@ -19449,7 +19479,10 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Dashboard · нужен перезапуск" end
     Config.MenuAnimation = "book"
     updateMenuAnimationButton()
+    Config.MenuAnimationMode = "smooth"
+    if animationProfileControl then animationProfileControl:Set("smooth", true) end
     Config.MenuBlurEnabled, Config.MenuBlurSize = true, 16
+    Config.MenuBlurDefaultsVersion = 2
     Config.AutoUpdateInterval = 120
     Config.BindHUDEnabled = false
     StopBindHUD()
@@ -20577,6 +20610,9 @@ local function PlayInitialMenuEntrance()
     local originalAccentTransparency = AccentLine.BackgroundTransparency
     local titleText = TitleLabel.Text
     local titleSize = TitleLabel.TextSize
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
 
     uiVisible = true
     local entranceToken = menuAnimationToken
@@ -20586,6 +20622,38 @@ local function PlayInitialMenuEntrance()
     end
     SetMenuBlur(true)
     MainFrame.Visible = true
+
+    if profileName == "minimal" then
+        MainFrame.Position = restingPosition
+        MainFrame.Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight)
+        MainFrame.Rotation = 0
+        MainFrame.BackgroundTransparency = 1
+        MainScale.Scale = Config.Scale
+        Body.Visible = not minimized
+        Body.Position = UDim2.new(0, 0, 0, bodyTop + 4)
+        TopBar.BackgroundTransparency = 1
+        AccentLine.BackgroundTransparency = 1
+        TitleLabel.TextTransparency = 1
+        Tween(MainFrame, 0.18, {BackgroundTransparency = Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(TopBar, 0.18, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(AccentLine, 0.18, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(TitleLabel, 0.18, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        if not minimized then
+            Tween(Body, 0.18, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        end
+        task.wait(0.20)
+        if entranceStillActive() then
+            TitleLabel.TextTransparency = 0
+            MainFrame.BackgroundTransparency = Config.Transparency
+            TopBar.BackgroundTransparency = originalTopTransparency
+            AccentLine.BackgroundTransparency = originalAccentTransparency
+            MainScale.Scale = Config.Scale
+            if not minimized then Body.Visible = true end
+            ClampFrameToScreen(MainFrame)
+        end
+        return
+    end
+
     MainFrame.Position = UDim2.new(
         restingPosition.X.Scale, restingPosition.X.Offset,
         restingPosition.Y.Scale, restingPosition.Y.Offset
@@ -20634,7 +20702,7 @@ local function PlayInitialMenuEntrance()
         ZIndex = 20,
     }, TopBar)
 
-    local moveDuration = isMobile and 0.62 or 0.72
+    local moveDuration = (isMobile and 0.62 or 0.72) * profileSpeed
     task.delay(moveDuration * 0.18, function()
         if entranceStillActive() and not minimized and Body.Parent then
             Body.Visible = true
@@ -20643,23 +20711,23 @@ local function PlayInitialMenuEntrance()
     Tween(MainFrame, moveDuration, {
         Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight),
         BackgroundTransparency = Config.Transparency,
-    }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(MainScale, moveDuration, {Scale = Config.Scale}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(introTitle, 0.48, {
+    }, profileEase, Enum.EasingDirection.Out)
+    Tween(MainScale, moveDuration, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+    Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, profileEase, Enum.EasingDirection.Out)
+    Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, profileEase, Enum.EasingDirection.Out)
+    Tween(introTitle, 0.48 * profileSpeed, {
         Position = TitleLabel.Position,
         TextTransparency = 0,
-    }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    }, profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
     if not minimized then
-        Tween(Body, 0.42, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        Tween(Body, 0.42 * profileSpeed, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
     end
-    Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, profileEase, Enum.EasingDirection.Out)
     task.delay(moveDuration * 0.68, function()
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
     end)
 
-    task.wait(0.42)
+    task.wait(0.42 * profileSpeed)
     if not entranceStillActive() or not introTitle.Parent then
         if introTitle.Parent then introTitle:Destroy() end
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
@@ -20672,12 +20740,12 @@ local function PlayInitialMenuEntrance()
     -- Короткая метка SL расширяется на месте до полного названия.
     introTitle.Text = titleText
     introTitle.TextSize = isMobile and 18 or 18
-    Tween(introTitle, 0.42, {
+    Tween(introTitle, 0.42 * profileSpeed, {
         Size = TitleLabel.Size,
         TextSize = titleSize,
-    }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    }, profileEase, Enum.EasingDirection.Out)
 
-    task.wait(0.30)
+    task.wait(0.30 * profileSpeed)
     if not entranceStillActive() then
         if introTitle.Parent then introTitle:Destroy() end
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
@@ -20687,9 +20755,9 @@ local function PlayInitialMenuEntrance()
         return
     end
     if introTitle.Parent and TitleLabel.Parent then
-        Tween(introTitle, 0.20, {TextTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        Tween(TitleLabel, 0.22, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        task.wait(0.24)
+        Tween(introTitle, 0.20 * profileSpeed, {TextTransparency = 1}, profileEase, Enum.EasingDirection.Out)
+        Tween(TitleLabel, 0.22 * profileSpeed, {TextTransparency = 0}, profileEase, Enum.EasingDirection.Out)
+        task.wait(0.24 * profileSpeed)
         if introTitle.Parent then introTitle:Destroy() end
     end
 
