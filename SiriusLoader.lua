@@ -3120,6 +3120,7 @@ local function CreateTab(name, icon)
             Active = false,
             Selectable = false,
         }, b)
+        BindBg(buttonTextLabel, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
         b:GetPropertyChangedSignal("Text"):Connect(function()
             if buttonTextLabel and buttonTextLabel.Parent then
                 buttonTextLabel.Text = b.Text
@@ -3183,20 +3184,22 @@ local function CreateTab(name, icon)
             if instant then
                 b.BackgroundColor3 = target
                 b.BackgroundTransparency = targetTransparency
-                buttonStroke.Color = clicking and Theme.Accent or hovered and Theme.Accent:Lerp(Theme.ElementHover, 0.5) or Theme.ElementHover
-                buttonStroke.Transparency = clicking and 0.22 or hovered and 0.28 or (dashboardMode and 0.91 or 0.62)
-                buttonScale.Scale = clicking and 0.985 or hovered and 1.018 or 1
+                -- Keep button text visually stable on hover; only the surface changes.
+                buttonTextLabel.TextColor3 = Theme.Text
+                buttonStroke.Color = clicking and Theme.Accent or Theme.ElementHover
+                buttonStroke.Transparency = clicking and 0.22 or hovered and 0.48 or (dashboardMode and 0.91 or 0.62)
+                buttonScale.Scale = clicking and 0.985 or 1
             else
                 buttonColorTween = Tween(b, 0.18, {
                     BackgroundColor3 = target,
                     BackgroundTransparency = targetTransparency,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
                 buttonStrokeTween = Tween(buttonStroke, 0.18, {
-                    Color = clicking and Theme.Accent or hovered and Theme.Accent:Lerp(Theme.ElementHover, 0.5) or Theme.ElementHover,
-                    Transparency = clicking and 0.22 or hovered and 0.28 or (dashboardMode and 0.91 or 0.62),
+                    Color = clicking and Theme.Accent or Theme.ElementHover,
+                    Transparency = clicking and 0.22 or hovered and 0.48 or (dashboardMode and 0.91 or 0.62),
                 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
                 buttonScaleTween = Tween(buttonScale, 0.16, {
-                    Scale = clicking and 0.985 or hovered and 1.018 or 1,
+                    Scale = clicking and 0.985 or 1,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             end
         end
