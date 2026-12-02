@@ -12163,10 +12163,6 @@ end)()
             baconBasePivot = baconModel:GetPivot()
             baconRotation = 0
             baconPitch = 0
-            previewChams.Adornee = baconModel
-            previewGlowInner.Adornee = baconModel
-            previewGlowOuter.Adornee = baconModel
-
             local modelCF, modelSize = baconModel:GetBoundingBox()
             local target = modelCF.Position + Vector3.new(0, modelSize.Y * 0.025, 0)
             local fov = math.rad(previewCamera.FieldOfView)
