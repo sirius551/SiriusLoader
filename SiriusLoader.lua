@@ -10879,7 +10879,7 @@ local function VFXUpdatePlayerOverlay()
                     end
                     if e.healthText then
                         e.healthText.Text = string.format("%d/%d", math.floor(hum.Health + 0.5), math.floor(hum.MaxHealth + 0.5))
-                        e.healthText.Position = Vector2.new(healthX - healthThickness - 10, healthTop + h * 0.5)
+                        e.healthText.Position = Vector2.new(healthX - healthThickness - 10, healthTop + healthHeight * 0.5)
                         e.healthText.Size = ESPHealthTextSize or 10
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
                         e.healthText.Center = true
