@@ -137,6 +137,7 @@ local Config = {
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
+    ESPHeadOutlineThickness = 1.5,
     ESPChamsFillEnabled = true,
     ESPChamsOutlineEnabled = true,
     ESPChamsGlowEnabled = true,
@@ -5197,7 +5198,7 @@ local ESPMinDistance, ESPMaxDistance = 0, math.huge
 local RunBasicTutorial
 local FPSSetMaster
 local ESPLineThickness, ESPBoxThickness = 1.5, 1.5
-local ESPHealthThickness, ESPHeadDotRadius = 3, 4
+local ESPHealthThickness, ESPHeadOutlineThickness = 3, 1.5
 local ESPNameTextSize, ESPDistanceTextSize, ESPHealthTextSize = 13, 12, 10
 local ESPChamsFillTransparency, ESPChamsOutlineTransparency = 0.18, 0.02
 local ESPChamsStyle = "Glow + Fill"
@@ -10604,7 +10605,7 @@ local function VFXUpdatePlayerOverlay()
                         e.head.Position = headCenter2D
                         e.head.Radius, e.head.Color = headRadius, headColor
                         e.head.NumSides = 32
-                        e.head.Thickness = math.max(1, ESPBoxThickness or 1.5)
+                        e.head.Thickness = ESPHeadOutlineThickness
                         e.head.Filled, e.head.Visible = false, VFX.Skeleton
                     end
                     local skeletonBones = char:FindFirstChild("UpperTorso")
@@ -11039,7 +11040,7 @@ end)()
         ESPLineThickness = math.clamp(tonumber(Config.ESPLineThickness) or ESPLineThickness, 0.5, 8)
         ESPBoxThickness = math.clamp(tonumber(Config.ESPBoxThickness) or ESPBoxThickness, 0.5, 8)
         ESPHealthThickness = math.clamp(tonumber(Config.ESPHealthThickness) or ESPHealthThickness, 2, 10)
-        ESPHeadDotRadius = math.clamp(tonumber(Config.ESPHeadDotRadius) or ESPHeadDotRadius, 2, 14)
+        ESPHeadOutlineThickness = math.clamp(tonumber(Config.ESPHeadOutlineThickness) or ESPHeadOutlineThickness, 1, 5)
         ESPNameTextSize = math.clamp(tonumber(Config.ESPNameTextSize) or ESPNameTextSize, 10, 22)
         ESPDistanceTextSize = math.clamp(tonumber(Config.ESPDistanceTextSize) or ESPDistanceTextSize, 9, 20)
         ESPHealthTextSize = math.clamp(tonumber(Config.ESPHealthTextSize) or ESPHealthTextSize, 9, 18)
@@ -11666,7 +11667,7 @@ end)()
         })
         Round(previewHead, 7)
         local previewHeadStroke = New("UIStroke", {
-            Color = ESPColors.Head, Thickness = math.max(1, ESPBoxThickness), Transparency = 0,
+            Color = ESPColors.Head, Thickness = ESPHeadOutlineThickness, Transparency = 0,
         }, previewHead)
         local previewSkeletonLines = {}
         for index = 1, #VFXSkeletonR15Bones do
@@ -11800,7 +11801,6 @@ end)()
             previewHealthBack.Size = UDim2.fromOffset(ESPHealthThickness, math.max(65, boxHeight - 42))
             previewHealth.Size = UDim2.new(1, 0, 0.82, 0)
             previewHealthText.TextSize = ESPHealthTextSize
-            previewHead.Size = UDim2.fromOffset(ESPHeadDotRadius * 2, ESPHeadDotRadius * 2)
             previewBoxStroke.Thickness = ESPBoxThickness
             previewName.TextSize = ESPNameTextSize
             previewDistance.TextSize = ESPDistanceTextSize
@@ -12083,7 +12083,7 @@ end)()
             end
             previewHead.BackgroundColor3 = previewColors.Head
             previewHeadStroke.Color = previewColors.Head
-            previewHeadStroke.Thickness = math.max(1, ESPBoxThickness)
+            previewHeadStroke.Thickness = ESPHeadOutlineThickness
             for _, line in ipairs(previewSkeletonLines) do
                 line.BackgroundColor3 = previewColors.Box
             end
@@ -12350,12 +12350,12 @@ end)()
             applyProjectedPreviewLayout(false)
         end, 0)
         healthThicknessSlider.OnRelease = SaveConfig
-        local headRadiusSlider = UI_TABS.ESP:Slider("Размер точки над головой", 2, 14, ESPHeadDotRadius, function(v)
-            ESPHeadDotRadius = v
-            Config.ESPHeadDotRadius = v
-            applyProjectedPreviewLayout(false)
+        local headOutlineSlider = UI_TABS.ESP:Slider("Толщина обводки головы", 1, 5, ESPHeadOutlineThickness, function(v)
+            ESPHeadOutlineThickness = v
+            Config.ESPHeadOutlineThickness = v
+            if refreshPreview then refreshPreview() end
         end, 0)
-        headRadiusSlider.OnRelease = SaveConfig
+        headOutlineSlider.OnRelease = SaveConfig
         local nameSizeSlider = UI_TABS.ESP:Slider("Размер ника", 10, 22, ESPNameTextSize, function(v)
             ESPNameTextSize = v
             Config.ESPNameTextSize = v
