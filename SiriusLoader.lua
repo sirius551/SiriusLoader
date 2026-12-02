@@ -11646,6 +11646,9 @@ end)()
         local previewSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         local baconModel
         local baconBasePivot
+        local previewIdleTrack, previewIdleAnimation
+        local previewPoseConnection
+        local previewPoseAccumulator = 0
         local baconRotation = 0
         local baconPitch = 0
         local function rotateBacon(direction)
@@ -12187,12 +12190,17 @@ end)()
             description.DepthScale = 1
             description.HeadScale = 1
 
+            local localCharacter = LocalPlayer.Character
+            local localHumanoid = localCharacter and localCharacter:FindFirstChildOfClass("Humanoid")
+            local preferredRigType = localHumanoid and localHumanoid.RigType or Enum.HumanoidRigType.R15
+            local fallbackRigType = preferredRigType == Enum.HumanoidRigType.R15
+                and Enum.HumanoidRigType.R6 or Enum.HumanoidRigType.R15
             local ok, loadedModel = pcall(function()
-                return Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R15)
+                return Players:CreateHumanoidModelFromDescriptionAsync(description, preferredRigType)
             end)
-            if (not ok or not loadedModel) then
+            if not ok or not loadedModel then
                 ok, loadedModel = pcall(function()
-                    return Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R6)
+                    return Players:CreateHumanoidModelFromDescriptionAsync(description, fallbackRigType)
                 end)
             end
             pcall(function() description:Destroy() end)
@@ -12241,7 +12249,9 @@ end)()
             end
             for _, object in ipairs(loadedModel:GetDescendants()) do
                 if object:IsA("BasePart") then
-                    object.Anchored = true
+                    -- Anchor only the root. Anchoring every limb freezes the Bacon
+                    -- in its bind pose and makes the preview skeleton unlike live ESP.
+                    object.Anchored = object.Name == "HumanoidRootPart"
                     object.CanCollide = false
                     object.CanTouch = false
                     object.CanQuery = false
@@ -12263,6 +12273,58 @@ end)()
             baconBasePivot = baconModel:GetPivot()
             baconRotation = 0
             baconPitch = 0
+
+            -- Match the live character's idle pose when its Animate script exposes
+            -- an idle asset. Fall back to Roblox's standard idle for this rig.
+            local previewHumanoid = baconModel:FindFirstChildOfClass("Humanoid")
+            local previewAnimator = previewHumanoid and previewHumanoid:FindFirstChildOfClass("Animator")
+            if previewHumanoid and not previewAnimator then
+                previewAnimator = Instance.new("Animator")
+                previewAnimator.Parent = previewHumanoid
+            end
+            local liveAnimate = localCharacter and localCharacter:FindFirstChild("Animate")
+            local liveIdleFolder = liveAnimate and liveAnimate:FindFirstChild("idle")
+            local liveIdleId
+            if liveIdleFolder then
+                local idleAssets = {}
+                for _, object in ipairs(liveIdleFolder:GetDescendants()) do
+                    if object:IsA("Animation") and object.AnimationId ~= "" then
+                        table.insert(idleAssets, object)
+                    end
+                end
+                table.sort(idleAssets, function(a, b) return a.Name < b.Name end)
+                if idleAssets[1] then liveIdleId = idleAssets[1].AnimationId end
+            end
+            local fallbackIdleId = previewHumanoid and previewHumanoid.RigType == Enum.HumanoidRigType.R6
+                and "rbxassetid://180435571" or "rbxassetid://507766666"
+            local idleIds = {}
+            if liveIdleId then table.insert(idleIds, liveIdleId) end
+            if not liveIdleId or liveIdleId ~= fallbackIdleId then table.insert(idleIds, fallbackIdleId) end
+            if previewAnimator then
+                for _, animationId in ipairs(idleIds) do
+                    local animation = Instance.new("Animation")
+                    animation.Name = "SiriusESPPreviewIdle"
+                    animation.AnimationId = animationId
+                    animation.Parent = baconModel
+                    local trackOk, track = pcall(function()
+                        return previewAnimator:LoadAnimation(animation)
+                    end)
+                    if trackOk and track then
+                        track.Priority = Enum.AnimationPriority.Idle
+                        track.Looped = true
+                        local playOk = pcall(function() track:Play(0.18, 1, 1) end)
+                        if playOk then
+                            previewIdleAnimation = animation
+                            previewIdleTrack = track
+                            break
+                        end
+                        pcall(function() track:Destroy() end)
+                    end
+                    animation:Destroy()
+                end
+            end
+            -- Let the first idle pose reach Motor6D transforms before framing the avatar.
+            task.wait(0.12)
             local modelCF, modelSize = baconModel:GetBoundingBox()
             local target = modelCF.Position + Vector3.new(0, modelSize.Y * 0.025, 0)
             local fov = math.rad(previewCamera.FieldOfView)
@@ -12273,6 +12335,31 @@ end)()
             if preview and preview.Parent then
                 applyProjectedPreviewLayout(false)
                 refreshPreview()
+            end
+        end)
+
+        previewPoseConnection = RunService.RenderStepped:Connect(function(dt)
+            if not previewIdleTrack or not previewIdleTrack.IsPlaying then return end
+            previewPoseAccumulator += math.min(dt or 0, 0.1)
+            if previewPoseAccumulator < (1 / 30) then return end
+            previewPoseAccumulator %= (1 / 30)
+            if preview and preview.Parent and applyProjectedPreviewLayout then
+                -- Keep box, head marker, name and skeleton on the same animated pose.
+                applyProjectedPreviewLayout(false)
+            end
+        end)
+        OnUnload(function()
+            if previewPoseConnection then
+                pcall(function() previewPoseConnection:Disconnect() end)
+                previewPoseConnection = nil
+            end
+            if previewIdleTrack then
+                pcall(function() previewIdleTrack:Stop(0.1) previewIdleTrack:Destroy() end)
+                previewIdleTrack = nil
+            end
+            if previewIdleAnimation then
+                pcall(function() previewIdleAnimation:Destroy() end)
+                previewIdleAnimation = nil
             end
         end)
 
