@@ -4620,7 +4620,7 @@ local function SetVisible(v)
             return
         end
 
-        local duration = isMobile and 0.24 or 0.30
+        local duration = (isMobile and 0.24 or 0.30) * profileSpeed
         local targetPosition = restingPosition
         local targetRotation = 0
         local targetScale = Config.Scale * 0.94
