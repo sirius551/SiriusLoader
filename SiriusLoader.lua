@@ -2786,7 +2786,7 @@ local function CreateTab(name, icon)
         })
     end
 
-    function tab:Section(text, defaultCollapsed)
+    function tab:Section(text)
         currentSectionName = tostring(text or "")
         if dashboardMode then
             local parent = page
@@ -3027,7 +3027,7 @@ local function CreateTab(name, icon)
                 HorizontalAlignment = Enum.HorizontalAlignment.Center,
             }, content)
 
-            local collapseState = {Collapsed = defaultCollapsed == true, Generation = 0, Tween = nil}
+            local collapseState = {Collapsed = false, Generation = 0, Tween = nil}
             local function setCollapsed(wantCollapsed, animate)
                 collapseState.Collapsed = wantCollapsed == true
                 collapseState.Generation += 1
@@ -3097,10 +3097,6 @@ local function CreateTab(name, icon)
             header.MouseButton1Click:Connect(function()
                 setCollapsed(not collapseState.Collapsed, true)
             end)
-            if collapseState.Collapsed then
-                setCollapsed(true, false)
-            end
-
             currentSectionContainer = content
             currentSectionCard = card
             register(card, text, true, content, collapseState)
@@ -11518,7 +11514,6 @@ end)()
 
         UI_TABS.ESP:Section("ESP")
         UI_TABS.ESP:Label("Настройка отображения игроков. Дистанция показывается в studs.")
-        UI_TABS.ESP:Section("Дистанция ESP")
         UI_TABS.ESP:Toggle(VisualText("Без ограничения дистанции", "Unlimited ESP distance"), espUnlimitedDistance, function(on)
             espUnlimitedDistance = on
             Config.ESPUnlimitedDistance = on
@@ -11536,7 +11531,6 @@ end)()
             end
         )
         espDistanceRange.OnRelease = SaveConfig
-        UI_TABS.ESP:Section("Трейсеры")
         UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
         end)
@@ -11573,7 +11567,6 @@ end)()
             end,
             true
         )
-        UI_TABS.ESP:Section("Рамки и скелет")
         UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
@@ -11612,7 +11605,6 @@ end)()
         UI_TABS.ESP:Toggle("Имена игроков", false, function(on)
             VFX.Names = on
         end)
-        UI_TABS.ESP:Section("Здоровье и дистанция")
         VFX.HealthText = Config.ESPHealthText ~= false
         UI_TABS.ESP:Toggle("Полосы здоровья", false, function(on)
             VFX.HealthBars = on
@@ -11757,7 +11749,6 @@ end)()
             ESPApplyChamsVisuals(player)
         end
 
-        UI_TABS.ESP:Section("Настройки чамсов")
         UI_TABS.ESP:Toggle(VisualText("Чамсы", "Chams"), false, function(on)
             VFX.Chams = on
             for _, player in ipairs(Players:GetPlayers()) do
