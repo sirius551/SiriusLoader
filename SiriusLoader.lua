@@ -2266,7 +2266,10 @@ local function BeginBindCapture(onKey, onTimeout)
         if keyName == "Unknown" or keyName == "LeftControl" or keyName == "RightControl"
             or keyName == "LeftShift" or keyName == "RightShift"
             or keyName == "LeftAlt" or keyName == "RightAlt" then return end
-        local capturedKey = (keyName == "Escape" or keyName == "Backspace") and nil or keyName
+        local capturedKey
+        if keyName ~= "Escape" and keyName ~= "Backspace" then
+            capturedKey = keyName
+        end
         StopBindCapture()
         local ok, err = pcall(onKey, capturedKey, keyName)
         if not ok then
@@ -2283,6 +2286,7 @@ local function BeginBindCapture(onKey, onTimeout)
 end
 
 local function AttachBind(parent, id, action, pos, toggleObject, displayName)
+    if isMobile then return nil end
     Actions[id] = action
     BindToggleObjects[id] = toggleObject
     local saved = Config.Binds[id]
@@ -4320,6 +4324,7 @@ local function CreateTab(name, icon)
 
     -- Универсальный биндабл-виджет: Press / Hold / Toggle / Always + Ctrl/Shift/Alt.
     function tab:Keybind(text, defaultKey, defaultMode, callback)
+        if isMobile then return nil end
         local keyName = tostring(defaultKey or "")
         local modes = {"Press", "Hold", "Toggle", "Always"}
         local mode = table.find(modes, tostring(defaultMode)) and tostring(defaultMode) or "Press"
@@ -8796,6 +8801,7 @@ UI_TABS.Movement:Label(VisualText(
 ))
 
 -- Бинд для спринта (только клавиатура; на мобиле — кнопка выше)
+if not isMobile then
 do
     local bindRow = UI_TABS.Movement:Label("Бинд спринта: —")
     local sprintBindCaptureConn = nil
@@ -8835,6 +8841,7 @@ do
     OnUnload(function()
         if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
     end)
+end
 end
 
 -- ==================== CLIMB SPEED ====================
@@ -10261,7 +10268,7 @@ end)()
 -- Локализация подписей для этого блока (предыдущая функция находится в отдельной области do...end)
 -- Все эффекты ниже клиентские. Для Drawing-оверлеев нужен executor с Drawing API.
 local VFX = {
-    Tracers = false, Boxes = false, BoxStyle = "Corners", HeadDots = false, Names = false,
+    Tracers = false, Boxes = false, BoxStyle = "Corners", Skeleton = false, Names = false,
     HealthBars = false, Distances = false, TeamColors = false,
     Chams = false, LocalAura = false, OrbitRing = false,
     JumpCircle = false, LandingRipple = false, FootstepRings = false,
@@ -10273,6 +10280,18 @@ local VFX = {
     PulseCrosshair = false, CameraFocus = false,
 }
 SharedVFX = VFX
+local VFXSkeletonR15Bones = {
+    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+local VFXSkeletonR6Bones = {
+    {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
 local VFXDrawings = {}
 local VFXHighlights = {}
 local VFXParts = {}
@@ -10369,6 +10388,7 @@ local function VFXCreatePlayerDrawings()
         tracer = VFXDrawing("Line"),
         boxLines = {},
         head = VFXDrawing("Circle"), name = VFXDrawing("Text"),
+        skeletonLines = {},
         healthBack = VFXDrawing("Line"),
         healthSegments = {},
         healthText = VFXDrawing("Text"),
@@ -10376,6 +10396,9 @@ local function VFXCreatePlayerDrawings()
     }
     for index = 1, 12 do
         entry.boxLines[index] = VFXDrawing("Line")
+    end
+    for index = 1, #VFXSkeletonR15Bones do
+        entry.skeletonLines[index] = VFXDrawing("Line")
     end
     -- A segmented vertical gradient: green at full health, red near zero.
     for index = 1, 16 do
@@ -10411,7 +10434,7 @@ local function VFXRemoveEntry(e)
 end
 
 local function VFXUpdatePlayerOverlay()
-    if not (VFX.Tracers or VFX.Boxes or VFX.HeadDots or VFX.Names or VFX.HealthBars or VFX.Distances) then
+    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
     end
@@ -10568,9 +10591,47 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                     if e.head then
-                        e.head.Position = Vector2.new(headPos.X, headPos.Y) + layoutOffset("head")
-                        e.head.Radius, e.head.Color = ESPHeadDotRadius or 4, headColor
-                        e.head.Filled, e.head.Visible = true, VFX.HeadDots
+                        local headRight = cam:WorldToViewportPoint(head.Position + cam.CFrame.RightVector * (head.Size.X * 0.5))
+                        local headUp = cam:WorldToViewportPoint(head.Position + cam.CFrame.UpVector * (head.Size.Y * 0.5))
+                        local headCenter2D = Vector2.new(headPos.X, headPos.Y) + layoutOffset("head")
+                        local headRadius = 4
+                        if headRight.Z > 0 and headUp.Z > 0 then
+                            headRadius = math.max(3,
+                                (Vector2.new(headRight.X, headRight.Y) - Vector2.new(headPos.X, headPos.Y)).Magnitude,
+                                (Vector2.new(headUp.X, headUp.Y) - Vector2.new(headPos.X, headPos.Y)).Magnitude
+                            ) + 1
+                        end
+                        e.head.Position = headCenter2D
+                        e.head.Radius, e.head.Color = headRadius, headColor
+                        e.head.NumSides = 32
+                        e.head.Thickness = math.max(1, ESPBoxThickness or 1.5)
+                        e.head.Filled, e.head.Visible = false, VFX.Skeleton
+                    end
+                    local skeletonBones = char:FindFirstChild("UpperTorso")
+                        and VFXSkeletonR15Bones or VFXSkeletonR6Bones
+                    for index, pair in ipairs(skeletonBones) do
+                        local line = e.skeletonLines and e.skeletonLines[index]
+                        local fromPart = char:FindFirstChild(pair[1])
+                        local toPart = char:FindFirstChild(pair[2])
+                        if line and fromPart and toPart and fromPart:IsA("BasePart") and toPart:IsA("BasePart") then
+                            local fromPoint = cam:WorldToViewportPoint(fromPart.Position)
+                            local toPoint = cam:WorldToViewportPoint(toPart.Position)
+                            if fromPoint.Z > 0 and toPoint.Z > 0 then
+                                line.From = Vector2.new(fromPoint.X, fromPoint.Y)
+                                line.To = Vector2.new(toPoint.X, toPoint.Y)
+                                line.Color = boxColor
+                                line.Thickness = math.max(1, ESPBoxThickness or 1.5)
+                                line.Visible = VFX.Skeleton
+                            else
+                                line.Visible = false
+                            end
+                        elseif line then
+                            line.Visible = false
+                        end
+                    end
+                    for index = #skeletonBones + 1, #(e.skeletonLines or {}) do
+                        local line = e.skeletonLines[index]
+                        if line then line.Visible = false end
                     end
                     if e.name then
                         e.name.Position = Vector2.new(centerX, topY - 15) + layoutOffset("name")
@@ -11225,8 +11286,8 @@ end)()
             if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
             SaveConfig()
         end, true)
-        UI_TABS.ESP:Toggle("Точка над головой", false, function(on)
-            VFX.HeadDots = on
+        UI_TABS.ESP:Toggle(VisualText("Скелет и обводка головы", "Skeleton and head outline"), false, function(on)
+            VFX.Skeleton = on
         end)
         UI_TABS.ESP:Toggle("Имена игроков", false, function(on)
             VFX.Names = on
@@ -11415,6 +11476,24 @@ end)()
 
         -- The right-hand preview uses a real Roblox Bacon avatar in a ViewportFrame.
         UI_TABS.ESP:Section("Пример · Bacon")
+        local baconModel
+        local baconBasePivot
+        local baconRotation = 0
+        local function rotateBacon(direction)
+            if not baconModel or not baconModel.Parent or not baconBasePivot then
+                Notify("Bacon", VisualText("Модель ещё загружается", "Avatar is still loading"), 2)
+                return
+            end
+            baconRotation = (baconRotation + direction * 45) % 360
+            baconModel:PivotTo(baconBasePivot * CFrame.Angles(0, math.rad(baconRotation), 0))
+            if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
+        end
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon влево ↶", "Rotate Bacon left ↶"), function()
+            rotateBacon(-1)
+        end, true)
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon вправо ↷", "Rotate Bacon right ↷"), function()
+            rotateBacon(1)
+        end, true)
         local previewSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
         local previewParent = (previewSection and previewSection.Content) or UI_TABS.ESP.Page
         local preview = New("ViewportFrame", {
@@ -11437,8 +11516,8 @@ end)()
 
         local previewWorld = Instance.new("WorldModel")
         previewWorld.Parent = preview
-        local baconModel = Instance.new("Model")
-        baconModel.Name = "BaconPreviewLoading"
+        baconModel = Instance.new("Model")
+        baconModel.Name = "BaconLoading"
         baconModel.Parent = previewWorld
 
         local previewCamera = Instance.new("Camera")
@@ -11529,6 +11608,10 @@ end)()
                         startInput = input.Position,
                         startPosition = element.Position,
                         touch = input.UserInputType == Enum.UserInputType.Touch and input or nil,
+                        startModelPivot = key == "box" and baconModel and baconModel:GetPivot() or nil,
+                        startBasePivot = key == "box" and baconBasePivot or nil,
+                        startModelDepth = key == "box" and baconModel
+                            and -previewCamera.CFrame:PointToObjectSpace(baconModel:GetPivot().Position).Z or nil,
                     }
                 end
             end)
@@ -11540,7 +11623,7 @@ end)()
             BackgroundTransparency = 0.18,
             Size = UDim2.fromOffset(112, 22),
             Font = Enum.Font.GothamBold,
-            Text = "BaconPlayer",
+            Text = "Bacon",
             TextColor3 = ESPColors.Name,
             TextSize = 11,
             TextStrokeTransparency = 0.65,
@@ -11577,10 +11660,28 @@ end)()
 
         local previewHead = makePreviewElement("head", "Frame", {
             BackgroundColor3 = ESPColors.Head,
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            Size = UDim2.fromOffset(10, 10),
+            Size = UDim2.fromOffset(12, 12),
         })
         Round(previewHead, 7)
+        local previewHeadStroke = New("UIStroke", {
+            Color = ESPColors.Head, Thickness = math.max(1, ESPBoxThickness), Transparency = 0,
+        }, previewHead)
+        local previewSkeletonLines = {}
+        for index = 1, #VFXSkeletonR15Bones do
+            previewSkeletonLines[index] = New("Frame", {
+                Name = "BaconSkeletonLine" .. index,
+                BackgroundColor3 = ESPColors.Box,
+                BorderSizePixel = 0,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(0, 0),
+                Size = UDim2.fromOffset(2, 2),
+                Visible = false,
+                Active = false,
+                ZIndex = 7,
+            }, preview)
+        end
 
         local previewHealthBack = makePreviewElement("health", "Frame", {
             BackgroundColor3 = Color3.fromRGB(25, 29, 37),
@@ -11715,11 +11816,20 @@ end)()
             end
             local headPart = baconModel:FindFirstChild("Head", true)
             local headPoint = headPart and projectedPosition(headPart.Position) or Vector2.new((left + right) * 0.5, top + 18)
+            local headRadius = 5
+            if headPart and headPart:IsA("BasePart") then
+                local headRight = projectPreviewPoint(headPart.Position + previewCamera.CFrame.RightVector * (headPart.Size.X * 0.5), viewportSize)
+                local headUp = projectPreviewPoint(headPart.Position + previewCamera.CFrame.UpVector * (headPart.Size.Y * 0.5), viewportSize)
+                if headRight and headUp then
+                    headRadius = math.max(4, (headRight - headPoint).Magnitude, (headUp - headPoint).Magnitude) + 1
+                end
+            end
+            previewHead.Size = UDim2.fromOffset(headRadius * 2, headRadius * 2)
             local centerX = (left + right) * 0.5
             local positions = {
                 name = Vector2.new(centerX - previewName.AbsoluteSize.X * 0.5, math.max(2, top - previewName.AbsoluteSize.Y - 5)),
                 box = Vector2.new(left, top),
-                head = Vector2.new(headPoint.X - ESPHeadDotRadius, headPoint.Y - ESPHeadDotRadius),
+                head = Vector2.new(headPoint.X - headRadius, headPoint.Y - headRadius),
                 health = Vector2.new(math.max(0, left - ESPHealthThickness - 9), top + 22),
                 distance = Vector2.new(centerX - previewDistance.AbsoluteSize.X * 0.5, math.min(viewportSize.Y - 43, bottom + 6)),
             }
@@ -11728,19 +11838,47 @@ end)()
                 defaultLayout[key] = {x = math.floor(point.X), y = math.floor(point.Y)}
                 projectedBaseLayout[key] = {x = point.X, y = point.Y}
                 local element = previewElements[key]
-                if element and element.Parent and not (dragState and dragState.key == key) then
-                    local offset = previewLayoutOffset(key, boxWidth, boxHeight)
+                if element and element.Parent and not (dragState and dragState.key == key and key ~= "box") then
+                    local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
+                    local elementOffset = key == "box" and Vector2.zero or previewLayoutOffset(key, boxWidth, boxHeight)
                     local maxX = math.max(0, viewportSize.X - element.AbsoluteSize.X)
                     local maxY = math.max(0, viewportSize.Y - element.AbsoluteSize.Y)
-                    local x = math.clamp(point.X + offset.X, 0, maxX)
-                    local y = math.clamp(point.Y + offset.Y, 0, maxY)
+                    local x = math.clamp(point.X + groupOffset.X + elementOffset.X, 0, maxX)
+                    local y = math.clamp(point.Y + groupOffset.Y + elementOffset.Y, 0, maxY)
                     element.Position = UDim2.fromOffset(x, y)
                 end
             end
 
+            local previewBones = baconModel:FindFirstChild("UpperTorso", true)
+                and VFXSkeletonR15Bones or VFXSkeletonR6Bones
+            for index, pair in ipairs(previewBones) do
+                local line = previewSkeletonLines[index]
+                local fromPart = baconModel:FindFirstChild(pair[1], true)
+                local toPart = baconModel:FindFirstChild(pair[2], true)
+                if line and fromPart and toPart and fromPart:IsA("BasePart") and toPart:IsA("BasePart") then
+                    local fromPoint = projectPreviewPoint(fromPart.Position, viewportSize)
+                    local toPoint = projectPreviewPoint(toPart.Position, viewportSize)
+                    if fromPoint and toPoint then
+                        local dx, dy = toPoint.X - fromPoint.X, toPoint.Y - fromPoint.Y
+                        line.Position = UDim2.fromOffset((fromPoint.X + toPoint.X) * 0.5, (fromPoint.Y + toPoint.Y) * 0.5)
+                        line.Size = UDim2.fromOffset(2, math.max(2, math.sqrt(dx * dx + dy * dy)))
+                        line.Rotation = math.deg(math.atan2(-dx, dy))
+                        line.Visible = true
+                    else
+                        line.Visible = false
+                    end
+                elseif line then
+                    line.Visible = false
+                end
+            end
+            for index = #previewBones + 1, #previewSkeletonLines do
+                previewSkeletonLines[index].Visible = false
+            end
+
             -- Tracer is translated as one connected line; both endpoints use pixel-space
             -- coordinates from the same preview projection as the box and other widgets.
-            local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight)
+            local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
+            local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight) + groupOffset
             local startX, startY = viewportSize.X * 0.5 + tracerOffset.X, viewportSize.Y - 29 + tracerOffset.Y
             local endX, endY = centerX + tracerOffset.X, math.min(bottom + 3, viewportSize.Y - 26) + tracerOffset.Y
             local dx, dy = endX - startX, endY - startY
@@ -11848,7 +11986,7 @@ end)()
                 return
             end
 
-            loadedModel.Name = "BaconPreview"
+            loadedModel.Name = "Bacon"
             loadedModel:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
             -- Rebuild classic hair/hat weld offsets from the matching Head/Handle attachments.
             -- This is idempotent and avoids stale accessory weld offsets in ViewportFrame rigs.
@@ -11906,6 +12044,8 @@ end)()
             baconModel:Destroy()
             baconModel = loadedModel
             baconModel.Parent = previewWorld
+            baconBasePivot = baconModel:GetPivot()
+            baconRotation = 0
             previewChams.Adornee = baconModel
             previewGlowInner.Adornee = baconModel
             previewGlowOuter.Adornee = baconModel
@@ -11942,6 +12082,11 @@ end)()
                 if VFX.BoxStyle ~= "Box3D" then line.Visible = false end
             end
             previewHead.BackgroundColor3 = previewColors.Head
+            previewHeadStroke.Color = previewColors.Head
+            previewHeadStroke.Thickness = math.max(1, ESPBoxThickness)
+            for _, line in ipairs(previewSkeletonLines) do
+                line.BackgroundColor3 = previewColors.Box
+            end
             previewHealth.BackgroundColor3 = Color3.new(1, 1, 1)
             previewHealthText.Text = "82/100"
             previewHealthText.TextColor3 = Color3.fromRGB(245, 247, 252)
@@ -12002,6 +12147,21 @@ end)()
             if not isMouse and not isTouch then return end
 
             local delta = input.Position - dragState.startInput
+            if dragState.key == "box" and dragState.startModelPivot and dragState.startModelDepth
+                and dragState.startModelDepth > 0.05 and baconModel and baconModel.Parent then
+                local viewportSize = preview.AbsoluteSize
+                local focalLength = (viewportSize.Y * 0.5)
+                    / math.max(math.tan(math.rad(previewCamera.FieldOfView) * 0.5), 0.001)
+                local worldPerPixel = dragState.startModelDepth / math.max(focalLength, 0.001)
+                local worldOffset = previewCamera.CFrame.RightVector * (delta.X * worldPerPixel)
+                    - previewCamera.CFrame.UpVector * (delta.Y * worldPerPixel)
+                baconModel:PivotTo(dragState.startModelPivot + worldOffset)
+                if dragState.startBasePivot then
+                    baconBasePivot = dragState.startBasePivot + worldOffset
+                end
+                applyProjectedPreviewLayout(false)
+                return
+            end
             local maxX = math.max(0, preview.AbsoluteSize.X - dragState.object.AbsoluteSize.X)
             local maxY = math.max(0, preview.AbsoluteSize.Y - dragState.object.AbsoluteSize.Y - 20)
             local x = math.clamp(dragState.startPosition.X.Offset + delta.X, 0, maxX)
@@ -12024,6 +12184,7 @@ end)()
                 or (dragState.touch and input == dragState.touch) then
                 persistPreviewLayout()
                 dragState = nil
+                applyProjectedPreviewLayout(false)
             end
         end))
 
@@ -19257,6 +19418,8 @@ keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay()
     end)
     if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
 end, true)
+local StopBindHUD = function() end
+if not isMobile then
 UI_TABS.Settings:Section("Расширенные бинды")
 UI_TABS.Settings:Label("Press — действие при нажатии. Hold — включено, пока держишь клавишу. Toggle — переключение. Always — постоянно включено.")
 local bindChoices = {}
@@ -19307,7 +19470,7 @@ end, true)
 UI_TABS.Settings:Section("HUD активных биндов")
 local bindHudGui, bindHudConn
 local bindHudDragConnections = {}
-local function StopBindHUD()
+StopBindHUD = function()
     if bindHudConn then
         pcall(function() bindHudConn:Disconnect() end)
         bindHudConn = nil
@@ -19463,6 +19626,8 @@ UI_TABS.Settings:Toggle("Показывать HUD биндов", Config.BindHUDE
     SaveConfig()
 end)
 OnUnload(StopBindHUD)
+
+end
 
 do
     local detectedSourcePath = type(ExecutorEnv.SiriusLoaderSourcePath) == "string" and ExecutorEnv.SiriusLoaderSourcePath or Config.SourceFilePath or ""
@@ -19690,8 +19855,10 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
 end, true)
 UI_TABS.Settings:Button("Выгрузить хаб (Unload)", UnloadHub, true)
 
-UI_TABS.Settings:Label("Бинды: нажми [—] рядом с функцией и клавишу.")
-UI_TABS.Settings:Label("Esc или Backspace — убрать бинд.")
+if not isMobile then
+    UI_TABS.Settings:Label("Бинды: нажми [—] рядом с функцией и клавишу.")
+    UI_TABS.Settings:Label("Esc или Backspace — убрать бинд.")
+end
 
 UI_TABS.Settings:Section("Язык / Language")
 UI_TABS.Settings:Button("Русский интерфейс", function()
