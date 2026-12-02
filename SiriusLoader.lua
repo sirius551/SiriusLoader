@@ -3361,6 +3361,8 @@ local function CreateTab(name, icon)
             scriptLabel.Position = UDim2.new(0, 14, 0, 3)
             scriptLabel.Size = UDim2.new(1, -112, 1, -6)
         end
+        b:SetAttribute("SiriusTextLeftReserve", 14)
+        b:SetAttribute("SiriusTextRightReserve", 98)
         local refreshScriptButton = ButtonHeightRefreshers[b]
         if refreshScriptButton then refreshScriptButton(true) end
         local controls = New("Frame", {
