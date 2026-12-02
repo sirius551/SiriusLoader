@@ -791,6 +791,12 @@ Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
     Camera = workspace.CurrentCamera
 end))
 
+local BgObjects = {}  -- {instance, property, darkValue, lightValue}
+local BgBindings = setmetatable({}, {__mode = "k"})
+local isLightTheme = false
+local THEMES
+local BindBg
+
 local function New(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props or {}) do
@@ -811,6 +817,37 @@ local function New(class, props, parent)
             end)
         end
     end
+
+    -- Automatically bind neutral theme colours. Without this, some controls
+    -- kept their dark constructor colours until a hover callback repainted them.
+    if THEMES and type(BindBg) == "function" and type(props) == "table" then
+        local background = props.BackgroundColor3
+        if background ~= nil then
+            for _, field in ipairs({"Background", "Top", "Sidebar", "Element", "ElementHover"}) do
+                local darkValue, lightValue = THEMES.dark[field], THEMES.light[field]
+                if background == darkValue or background == lightValue or background == Theme[field] then
+                    BindBg(o, "BackgroundColor3", darkValue, lightValue)
+                    break
+                end
+            end
+        end
+        for property, fields in pairs({
+            TextColor3 = {"Text", "SubText"},
+            PlaceholderColor3 = {"Text", "SubText"},
+        }) do
+            local value = props[property]
+            if value ~= nil then
+                for _, field in ipairs(fields) do
+                    local darkValue, lightValue = THEMES.dark[field], THEMES.light[field]
+                    if value == darkValue or value == lightValue or value == Theme[field] then
+                        BindBg(o, property, darkValue, lightValue)
+                        break
+                    end
+                end
+            end
+        end
+    end
+
     if parent then o.Parent = parent end
     return o
 end
@@ -881,11 +918,8 @@ local function ClickOnce()
     end)
 end
 
--- Трекер фоновых объектов для полной смены темы
-local BgObjects = {}  -- {inst, prop, darkVal, lightVal}
-local isLightTheme = false
-
-local THEMES = {
+-- Палитры используются New() для автоматической привязки нейтральных цветов.
+THEMES = {
     dark = {
         Background   = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(18, 21, 29),
         Top          = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(25, 29, 39),
@@ -906,9 +940,21 @@ local THEMES = {
     },
 }
 
-local function BindBg(inst, prop, darkVal, lightVal)
-    local entry = {inst, prop, darkVal, lightVal}
-    table.insert(BgObjects, entry)
+BindBg = function(inst, prop, darkVal, lightVal)
+    if not inst or not prop then return end
+    local byProperty = BgBindings[inst]
+    if not byProperty then
+        byProperty = {}
+        BgBindings[inst] = byProperty
+    end
+    local entry = byProperty[prop]
+    if entry then
+        entry[3], entry[4] = darkVal, lightVal
+    else
+        entry = {inst, prop, darkVal, lightVal}
+        byProperty[prop] = entry
+        table.insert(BgObjects, entry)
+    end
     inst[prop] = isLightTheme and lightVal or darkVal
 end
 
