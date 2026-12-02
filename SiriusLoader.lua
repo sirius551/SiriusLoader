@@ -10884,7 +10884,7 @@ local function VFXUpdatePlayerOverlay()
                         e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
                         e.healthText.Position = Vector2.new(
                             healthX,
-                            healthTop - healthTextSize * 0.5 - 3
+                            healthTop - healthTextSize - 3
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
@@ -11615,13 +11615,28 @@ end)()
             -- regular outline. It is allocated only once per player and enabled
             -- only for Glow / Glow + Fill styles.
             local glow = layer.glow
-            if glow then
+            if useGlow then
+                if not glow or not glow.Parent then
+                    glow = Instance.new("Highlight")
+                    glow.Name = "SiriusLoader_ESPChamsGlow"
+                    glow.Enabled = false
+                    glow.Adornee = player.Character
+                    glow.FillTransparency = 1
+                    glow.OutlineColor = activeColor
+                    glow.OutlineTransparency = 1
+                    glow.DepthMode = ESPChamsDepthMode()
+                    glow.Parent = workspace
+                    layer.glow = glow
+                end
                 glow.Adornee = player.Character
                 glow.FillTransparency = 1
                 glow.OutlineColor = activeColor
                 glow.OutlineTransparency = math.clamp(0.76 - glowStrength * 0.48, 0.18, 0.76)
                 glow.DepthMode = ESPChamsDepthMode()
-                glow.Enabled = useGlow
+                glow.Enabled = true
+            elseif glow then
+                pcall(function() glow:Destroy() end)
+                layer.glow = nil
             end
         end
 
@@ -11658,19 +11673,22 @@ end)()
 
             local layer = ESPChams[player]
             if not layer or not layer.base or not layer.base.Parent
-                or layer.base.Adornee ~= character or layer.base.Parent ~= workspace
-                or not layer.glow or not layer.glow.Parent then
+                or layer.base.Adornee ~= character or layer.base.Parent ~= workspace then
                 ESPRemoveChams(player)
                 -- Clear orphaned layers left by older executions before rebuilding
                 -- the pair managed by this ESP instance.
-                for _, object in ipairs(workspace:GetChildren()) do
-                    if object:IsA("Highlight")
-                        and (object.Name == "SiriusLoader_ESPChams"
-                            or object.Name == "SiriusLoader_ESPChamsGlow"
-                            or object.Name == "SiriusLoader_ESPChamsGlowInner"
-                            or object.Name == "SiriusLoader_ESPChamsGlowOuter")
-                        and object.Adornee == character then
-                        pcall(function() object:Destroy() end)
+                local legacyHighlightNames = {
+                    SiriusLoader_ESPChams = true,
+                    SiriusLoader_ESPChamsGlow = true,
+                    SiriusLoader_ESPChamsGlowInner = true,
+                    SiriusLoader_ESPChamsGlowOuter = true,
+                }
+                for _, container in ipairs({workspace, character}) do
+                    for _, object in ipairs(container:GetChildren()) do
+                        if object:IsA("Highlight") and legacyHighlightNames[object.Name]
+                            and object.Adornee == character then
+                            pcall(function() object:Destroy() end)
+                        end
                     end
                 end
                 local baseHighlight = Instance.new("Highlight")
@@ -11684,17 +11702,7 @@ end)()
                 baseHighlight.DepthMode = ESPChamsDepthMode()
                 baseHighlight.Parent = workspace
 
-                local glowHighlight = Instance.new("Highlight")
-                glowHighlight.Name = "SiriusLoader_ESPChamsGlow"
-                glowHighlight.Enabled = false
-                glowHighlight.Adornee = character
-                glowHighlight.FillTransparency = 1
-                glowHighlight.OutlineColor = ESPColors.ChamsFill
-                glowHighlight.OutlineTransparency = 1
-                glowHighlight.DepthMode = ESPChamsDepthMode()
-                glowHighlight.Parent = workspace
-
-                layer = {base = baseHighlight, glow = glowHighlight}
+                layer = {base = baseHighlight}
                 ESPChams[player] = layer
             end
             ESPApplyChamsVisuals(player)
@@ -11776,8 +11784,8 @@ end)()
         end, 2)
         chamsGlowSlider.OnRelease = SaveConfig
         UI_TABS.ESP:Label(VisualText(
-            "Заливка становится заметнее при меньшей прозрачности. Для чамсов используется один Highlight на игрока, чтобы не упираться в лимит отрисовки Roblox.",
-            "Lower fill transparency makes chams more visible. One Highlight per player avoids Roblox rendering limits."
+            "Заливка становится заметнее при меньшей прозрачности. Дополнительный слой Glow создаётся только для стилей со свечением.",
+            "Lower fill transparency makes chams more visible. The extra Glow layer is only allocated for glow styles."
         ))
 
         -- The right-hand preview uses a real Roblox Bacon avatar in a ViewportFrame.
