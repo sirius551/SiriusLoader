@@ -215,6 +215,8 @@ local function ParseBindName(value)
     return keyName, modifiers
 end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
+-- All categories are visible by default. Do not let stale auto-saved flags hide the sidebar.
+Config.HiddenTabs = {}
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
@@ -3090,10 +3092,11 @@ local function CreateTab(name, icon)
         local buttonHeight = math.max(baseButtonHeight, 16 + buttonLines * (isMobile and 17 or 16))
         local b = New("TextButton", {
             BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
-            BackgroundTransparency = 0.10,
+            BackgroundTransparency = dashboardMode and 0 or 0.10,
             BorderSizePixel = 0, AutoButtonColor = false,
             Size = UDim2.new(1, 0, 0, buttonHeight),
-            Font = Enum.Font.GothamMedium, Text = "",
+            Font = Enum.Font.GothamMedium, Text = text,
+            TextTransparency = 1, -- visual text is rendered by the bounded child label below
             TextColor3 = Theme.Text, TextSize = isMobile and 13 or 12,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
             TextXAlignment = Enum.TextXAlignment.Center,
@@ -3107,7 +3110,7 @@ local function CreateTab(name, icon)
             Position = UDim2.new(0, leftTextInset, 0, 3),
             Size = UDim2.new(1, -(leftTextInset + rightTextInset), 1, -6),
             Font = Enum.Font.GothamMedium,
-            Text = text,
+            Text = b.Text,
             TextColor3 = Theme.Text,
             TextSize = isMobile and 13 or 12,
             TextWrapped = true,
@@ -3117,6 +3120,11 @@ local function CreateTab(name, icon)
             Active = false,
             Selectable = false,
         }, b)
+        b:GetPropertyChangedSignal("Text"):Connect(function()
+            if buttonTextLabel and buttonTextLabel.Parent then
+                buttonTextLabel.Text = b.Text
+            end
+        end)
         b:SetAttribute("SiriusTextLeftReserve", leftTextInset)
         b:SetAttribute("SiriusTextRightReserve", rightTextInset)
         local measuredButtonWidth = -1
@@ -3161,10 +3169,13 @@ local function CreateTab(name, icon)
         -- enter/leave events used to leave competing tweens on the same properties.
         local function refreshColor(instant)
             if not b or not b.Parent then return end
+            local idleButtonColor = dashboardMode and Theme.ElementHover or Theme.Element
+            local hoverButtonColor = dashboardMode and Theme.ElementHover:Lerp(Theme.Accent, 0.12) or Theme.ElementHover
             local target = clicking and (dashboardMode and Theme.Accent or Theme.Background:Lerp(Theme.Accent, 0.34))
-                or hovered and Theme.ElementHover
-                or Theme.Element
-            local targetTransparency = clicking and 0.02 or hovered and 0.035 or 0.10
+                or hovered and hoverButtonColor
+                or idleButtonColor
+            local targetTransparency = clicking and 0.02 or hovered and (dashboardMode and 0 or 0.035)
+                or (dashboardMode and 0 or 0.10)
             cancelTween(buttonColorTween)
             cancelTween(buttonStrokeTween)
             cancelTween(buttonScaleTween)
@@ -3457,16 +3468,20 @@ local function CreateTab(name, icon)
         function obj:Get() return state end
 
         local tHovered = false
+        local toggleColorTween, toggleStrokeTween
         local function refreshToggleColor()
             if not f or not f.Parent then return end
-            Tween(f, 0.18, {
-                BackgroundColor3 = tHovered and Theme.ElementHover or Theme.Element,
-                -- Dashboard cards must retain a visible surface; transparency 1 erased them.
-                BackgroundTransparency = tHovered and 0.035 or 0.10,
+            if toggleColorTween then pcall(function() toggleColorTween:Cancel() end) end
+            if toggleStrokeTween then pcall(function() toggleStrokeTween:Cancel() end) end
+            local idleToggleColor = dashboardMode and Theme.ElementHover or Theme.Element
+            local hoverToggleColor = dashboardMode and Theme.ElementHover:Lerp(Theme.Accent, 0.12) or Theme.ElementHover
+            toggleColorTween = Tween(f, 0.18, {
+                BackgroundColor3 = tHovered and hoverToggleColor or idleToggleColor,
+                BackgroundTransparency = dashboardMode and 0 or (tHovered and 0.035 or 0.10),
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            Tween(toggleStroke, 0.18, {
+            toggleStrokeTween = Tween(toggleStroke, 0.18, {
                 Color = tHovered and Theme.Accent or Theme.ElementHover,
-                Transparency = tHovered and 0.30 or 0.62,
+                Transparency = tHovered and 0.30 or (dashboardMode and 0.78 or 0.62),
             }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
         f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
