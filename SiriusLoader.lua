@@ -20623,6 +20623,21 @@ local function PlayInitialMenuEntrance()
     SetMenuBlur(true)
     MainFrame.Visible = true
 
+    if Config.MenuAnimation == "none" then
+        MainFrame.Position = restingPosition
+        MainFrame.Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight)
+        MainFrame.Rotation = 0
+        MainFrame.BackgroundTransparency = Config.Transparency
+        MainScale.Scale = Config.Scale
+        TopBar.BackgroundTransparency = originalTopTransparency
+        AccentLine.BackgroundTransparency = originalAccentTransparency
+        TitleLabel.TextTransparency = 0
+        Body.Visible = not minimized
+        Body.Position = UDim2.new(0, 0, 0, bodyTop)
+        ClampFrameToScreen(MainFrame)
+        return
+    end
+
     if profileName == "minimal" then
         MainFrame.Position = restingPosition
         MainFrame.Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight)
