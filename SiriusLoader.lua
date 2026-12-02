@@ -16126,6 +16126,10 @@ end, 1)
 end)()
 -- ==================== UTILITY MODULE ====================
 ;(function()
+UI_TABS.Utility:Section("Внешние инструменты")
+UI_TABS.Utility:Script("Infinite Yield", "https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
+UI_TABS.Utility:Script("Dex++ Explorer", "https://github.com/AZYsGithub/DexPlusPlus/releases/latest/download/out.lua")
+
 UI_TABS.Utility:Section("Командная консоль Sirius")
 UI_TABS.Utility:Label("Нативные команды без loadstring и удалённого кода: help, speed, jump, gravity, fov, tp, pos, sit, stand, reset.")
 local siriusCommandText = ""
