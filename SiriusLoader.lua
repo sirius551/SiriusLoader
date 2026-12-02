@@ -3349,7 +3349,7 @@ local function CreateTab(name, icon)
         Round(f, 10)
         New("UIStroke", {
             Color = dashboardMode and Theme.Accent or Theme.ElementHover,
-            Transparency = dashboardMode and 0.93 or 0.58,
+            Transparency = dashboardMode and 0.78 or 0.58,
             Thickness = 1,
         }, f)
         New("TextLabel", {
@@ -3404,7 +3404,8 @@ local function CreateTab(name, icon)
         local toggleBaseHeight = isMobile and 48 or (dashboardMode and 40 or 42)
         local toggleHeight = math.max(toggleBaseHeight, 14 + toggleLines * 16)
         local f = New("TextButton", {
-            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.12,
+            BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
+            BackgroundTransparency = dashboardMode and 0 or 0.12,
             BorderSizePixel = 0, AutoButtonColor = false, Text = "",
             Size = UDim2.new(1, 0, 0, toggleHeight), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
