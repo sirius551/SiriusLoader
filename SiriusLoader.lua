@@ -4473,7 +4473,7 @@ local function SetMenuBlur(active)
             Size = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56),
         }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     else
-        local duration = (isMobile and 0.24 or 0.30) * profileSpeed
+        local duration = isMobile and 0.24 or 0.30
         menuBlurTween = Tween(menuBlurEffect, duration, {Size = 0}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         if menuBlurTween then
             menuBlurTween.Completed:Connect(function()
