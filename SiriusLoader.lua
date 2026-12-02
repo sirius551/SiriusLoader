@@ -3349,12 +3349,18 @@ local function CreateTab(name, icon)
         b.TextYAlignment = Enum.TextYAlignment.Center
         b.TextTruncate = Enum.TextTruncate.None
         b.TextWrapped = true
-        local scriptPadding = b:FindFirstChildOfClass("UIPadding")
-        if not scriptPadding then scriptPadding = New("UIPadding", {}, b) end
-        scriptPadding.PaddingLeft = UDim.new(0, 14)
-        scriptPadding.PaddingRight = UDim.new(0, 98)
-        b:SetAttribute("SiriusTextLeftReserve", 14)
-        b:SetAttribute("SiriusTextRightReserve", 98)
+        -- The visible text is a child label; configure that label instead of
+        -- only changing the hidden TextButton's own (transparent) text.
+        b.TextTransparency = 1
+        b.TextStrokeTransparency = 1
+        local scriptLabel = b:FindFirstChild("SiriusButtonText")
+        if scriptLabel and scriptLabel:IsA("TextLabel") then
+            scriptLabel.TextXAlignment = Enum.TextXAlignment.Left
+            scriptLabel.TextYAlignment = Enum.TextYAlignment.Center
+            scriptLabel.TextStrokeTransparency = 1
+            scriptLabel.Position = UDim2.new(0, 14, 0, 3)
+            scriptLabel.Size = UDim2.new(1, -112, 1, -6)
+        end
         local refreshScriptButton = ButtonHeightRefreshers[b]
         if refreshScriptButton then refreshScriptButton(true) end
         local controls = New("Frame", {
@@ -3363,7 +3369,8 @@ local function CreateTab(name, icon)
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, -10, 0.5, 0),
             Size = UDim2.fromOffset(72, 24),
-            ZIndex = 5,
+            ClipsDescendants = false,
+            ZIndex = 10,
         }, b)
         local bindChip = b:FindFirstChild("SiriusBindChip")
         if bindChip and bindChip:IsA("TextButton") then
@@ -3371,13 +3378,15 @@ local function CreateTab(name, icon)
             bindChip.AnchorPoint = Vector2.new(0, 0.5)
             bindChip.Size = UDim2.fromOffset(40, 20)
             bindChip.Position = UDim2.new(0, 28, 0.5, 0)
+            bindChip.ZIndex = 12
         end
         local pin = New("TextButton", {
             Name = "SiriusScriptPin",
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
             AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
             Size = UDim2.new(0, 20, 0, 20), Text = PinnedWidgets[id] and "★" or "☆",
-            TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
+            TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 12,
+            TextStrokeTransparency = 1,
         }, controls)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
