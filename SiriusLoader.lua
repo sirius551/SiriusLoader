@@ -10435,6 +10435,13 @@ local function VFXRemoveEntry(e)
 end
 
 local function VFXUpdatePlayerOverlay()
+    -- Executor Drawing overlays render above CoreGui/ScreenGui, so DisplayOrder
+    -- cannot make the menu cover them. Hide player overlays while the full menu
+    -- is open; they automatically return after the close animation finishes.
+    if MainFrame and MainFrame.Visible and not minimized then
+        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+        return
+    end
     if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
@@ -11539,13 +11546,14 @@ end)()
         local baconModel
         local baconBasePivot
         local baconRotation = 0
+        local baconPitch = 0
         local function rotateBacon(direction)
             if not baconModel or not baconModel.Parent or not baconBasePivot then
                 Notify("Bacon", VisualText("Модель ещё загружается", "Avatar is still loading"), 2)
                 return
             end
             baconRotation = (baconRotation + direction * 45) % 360
-            baconModel:PivotTo(baconBasePivot * CFrame.Angles(0, math.rad(baconRotation), 0))
+            baconModel:PivotTo(baconBasePivot * CFrame.Angles(math.rad(baconPitch), math.rad(baconRotation), 0))
             if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
         end
         UI_TABS.ESP:Button(VisualText("Повернуть Bacon влево ↶", "Rotate Bacon left ↶"), function()
@@ -11667,10 +11675,9 @@ end)()
                         startInput = input.Position,
                         startPosition = element.Position,
                         touch = input.UserInputType == Enum.UserInputType.Touch and input or nil,
-                        startModelPivot = key == "box" and baconModel and baconModel:GetPivot() or nil,
-                        startBasePivot = key == "box" and baconBasePivot or nil,
-                        startModelDepth = key == "box" and baconModel
-                            and -previewCamera.CFrame:PointToObjectSpace(baconModel:GetPivot().Position).Z or nil,
+                        mode = key == "box" and "rotate" or "layout",
+                        startRotation = key == "box" and baconRotation or nil,
+                        startPitch = key == "box" and baconPitch or nil,
                     }
                 end
             end)
@@ -12134,6 +12141,7 @@ end)()
             baconModel.Parent = previewWorld
             baconBasePivot = baconModel:GetPivot()
             baconRotation = 0
+            baconPitch = 0
             previewChams.Adornee = baconModel
             previewGlowInner.Adornee = baconModel
             previewGlowOuter.Adornee = baconModel
@@ -12210,6 +12218,7 @@ end)()
         end)
 
         local function persistPreviewLayout()
+            if dragState and dragState.mode == "rotate" then return end
             if dragState and dragState.key then
                 local key = dragState.key
                 local current = previewElements[key] and previewElements[key].Position
@@ -12236,18 +12245,15 @@ end)()
             if not isMouse and not isTouch then return end
 
             local delta = input.Position - dragState.startInput
-            if dragState.key == "box" and dragState.startModelPivot and dragState.startModelDepth
-                and dragState.startModelDepth > 0.05 and baconModel and baconModel.Parent then
-                local viewportSize = preview.AbsoluteSize
-                local focalLength = (viewportSize.Y * 0.5)
-                    / math.max(math.tan(math.rad(previewCamera.FieldOfView) * 0.5), 0.001)
-                local worldPerPixel = dragState.startModelDepth / math.max(focalLength, 0.001)
-                local worldOffset = previewCamera.CFrame.RightVector * (delta.X * worldPerPixel)
-                    - previewCamera.CFrame.UpVector * (delta.Y * worldPerPixel)
-                baconModel:PivotTo(dragState.startModelPivot + worldOffset)
-                if dragState.startBasePivot then
-                    baconBasePivot = dragState.startBasePivot + worldOffset
-                end
+            if dragState.key == "box" and dragState.mode == "rotate"
+                and dragState.startRotation ~= nil and dragState.startPitch ~= nil
+                and baconBasePivot and baconModel and baconModel.Parent then
+                -- Dragging the Bacon/box rotates the avatar around its fixed pivot.
+                -- It never translates the model through the preview viewport.
+                baconRotation = (dragState.startRotation + delta.X * 0.65) % 360
+                baconPitch = math.clamp(dragState.startPitch + delta.Y * 0.35, -55, 55)
+                baconModel:PivotTo(baconBasePivot
+                    * CFrame.Angles(math.rad(baconPitch), math.rad(baconRotation), 0))
                 applyProjectedPreviewLayout(false)
                 return
             end
