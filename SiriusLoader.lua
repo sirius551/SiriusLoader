@@ -6396,11 +6396,7 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-UI_TABS.Fling:Section("Скрипты")
-UI_TABS.Fling:Script("Fling GUI", "https://raw.githubusercontent.com/K1LAS1K/Ultimate-Fling-GUI/main/flingscript.lua")
-UI_TABS.Fling:Script("Invisible Fling", "https://raw.githubusercontent.com/Gvobannyyyyy/88.5-invisible-fling-script/refs/heads/main/88.5%25%20accuracy%20invisible%20fling")
-UI_TABS.Fling:Script("DropKick", "https://raw.githubusercontent.com/platinww/CrustyMain/refs/heads/main/universal/DropKick.lua")
-UI_TABS.Fling:Script("Anti Fling", "https://scriptblox.com/raw/Universal-Script-Anti-fling-73205")
+UI_TABS.Fling:Label("Внешние Fling GUI удалены. Встроенные инструменты Sirius: Touch Fling, Fling All и FlingTrap (защита от чужого флинга).")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
     -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
@@ -10219,18 +10215,136 @@ OnUnload(StopWarpLoop)
 
 end -- End second Movement scope; release local registers
 
-UI_TABS.Movement:Section("Скрипты")
-UI_TABS.Movement:Script("Fly GUI V3/V4", "https://scriptblox.com/raw/Universal-Script-FLY-GUI-V3-V4-(MOBILE)-230975")
-UI_TABS.Movement:Script("Player TP GUI", "https://pastefy.app/ypGIY08v/raw")
-UI_TABS.Movement:Script("Click To TP", "https://obj.wearedevs.net/2/scripts/Click%20Teleport.lua")
-UI_TABS.Movement:Script("WallHop", "https://scriptblox.com/raw/Universal-Script-WALL-HOP-231737")
+UI_TABS.Movement:Section("Нативные аналоги внешних скриптов")
+UI_TABS.Movement:Label("Fly, телепорт к игроку и Click TP уже реализованы внутри SiriusLoader.")
+local wallHopConnection
+local function setWallHopEnabled(enabled)
+    if wallHopConnection then
+        pcall(function() wallHopConnection:Disconnect() end)
+        wallHopConnection = nil
+    end
+    if not enabled then return end
+
+    wallHopConnection = UIS.JumpRequest:Connect(function()
+        local humanoid, root = GetHum(), GetRoot()
+        if not (humanoid and root) or humanoid.FloorMaterial ~= Enum.Material.Air then return end
+
+        local moveDirection = humanoid.MoveDirection
+        if moveDirection.Magnitude < 0.1 then moveDirection = root.CFrame.LookVector end
+        moveDirection = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+        if moveDirection.Magnitude < 0.1 then return end
+
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {LocalPlayer.Character}
+
+        local directions = {
+            moveDirection.Unit,
+            root.CFrame.RightVector,
+            -root.CFrame.RightVector,
+        }
+        local nearestHit
+        local nearestDistance = 3.5
+        for _, direction in ipairs(directions) do
+            local horizontal = Vector3.new(direction.X, 0, direction.Z)
+            if horizontal.Magnitude > 0.1 then
+                local result = workspace:Raycast(root.Position, horizontal.Unit * 3.5, params)
+                if result and result.Distance < nearestDistance then
+                    nearestHit = result
+                    nearestDistance = result.Distance
+                end
+            end
+        end
+
+        if nearestHit then
+            local normal = nearestHit.Normal
+            local velocity = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(
+                normal.X * 42,
+                math.max(velocity.Y, 48),
+                normal.Z * 42
+            )
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+end
+UI_TABS.Movement:Toggle("WallHop · встроенный", false, setWallHopEnabled)
+OnUnload(function()
+    if wallHopConnection then
+        pcall(function() wallHopConnection:Disconnect() end)
+        wallHopConnection = nil
+    end
+end)
 
 end)()
 -- ==================== VISUALS MODULE ====================
 ;(function()
-UI_TABS.Visuals:Section("Скрипты")
-UI_TABS.Visuals:Script("Celestial Visuals", "https://raw.githubusercontent.com/marianaxx2c-glitch/ceewww/refs/heads/main/xxx")
-UI_TABS.Visuals:Script("PShaders", "https://raw.githubusercontent.com/randomstring0/pshade-ultimate/refs/heads/main/src/cd.lua")
+UI_TABS.Visuals:Section("Встроенные визуальные пресеты")
+local siriusVisualPresets = {}
+
+local function clearSiriusVisualPreset(key)
+    local effects = siriusVisualPresets[key]
+    if effects then
+        for _, effect in ipairs(effects) do
+            pcall(function() effect:Destroy() end)
+        end
+    end
+    siriusVisualPresets[key] = nil
+end
+
+local function setSiriusVisualPreset(key, enabled, definitions)
+    clearSiriusVisualPreset(key)
+    if not enabled then return end
+
+    local created = {}
+    for _, definition in ipairs(definitions) do
+        local ok, effect = pcall(Instance.new, definition.Class)
+        if ok and effect then
+            effect.Name = "SiriusNative_" .. key .. "_" .. definition.Class
+            local propertiesOk = pcall(function()
+                for property, value in pairs(definition.Properties) do
+                    effect[property] = value
+                end
+                effect.Parent = Lighting
+            end)
+            if propertiesOk then
+                table.insert(created, effect)
+            else
+                pcall(function() effect:Destroy() end)
+            end
+        end
+    end
+    siriusVisualPresets[key] = created
+end
+
+UI_TABS.Visuals:Toggle("Celestial · Sirius", false, function(enabled)
+    setSiriusVisualPreset("Celestial", enabled, {
+        {Class = "ColorCorrectionEffect", Properties = {
+            Saturation = 0.18, Contrast = 0.12, Brightness = 0.025,
+            TintColor = Color3.fromRGB(190, 210, 255),
+        }},
+        {Class = "BloomEffect", Properties = {Intensity = 0.28, Size = 24, Threshold = 0.78}},
+        {Class = "SunRaysEffect", Properties = {Intensity = 0.08, Spread = 0.7}},
+    })
+end)
+
+UI_TABS.Visuals:Toggle("Soft Shader · Sirius", false, function(enabled)
+    setSiriusVisualPreset("SoftShader", enabled, {
+        {Class = "ColorCorrectionEffect", Properties = {
+            Saturation = -0.06, Contrast = 0.16, Brightness = 0.015,
+            TintColor = Color3.fromRGB(235, 240, 255),
+        }},
+        {Class = "BloomEffect", Properties = {Intensity = 0.12, Size = 18, Threshold = 0.9}},
+        {Class = "DepthOfFieldEffect", Properties = {
+            FarIntensity = 0.08, FocusDistance = 30, InFocusRadius = 25, NearIntensity = 0.04,
+        }},
+    })
+end)
+
+OnUnload(function()
+    clearSiriusVisualPreset("Celestial")
+    clearSiriusVisualPreset("SoftShader")
+end)
 
 UI_TABS.Visuals:Section("Освещение")
 local fbSaved
@@ -13505,19 +13619,104 @@ end)
 end)()
 -- ==================== FUN MODULE ====================
 ;(function()
-UI_TABS.Fun:Section("Скрипты")
-UI_TABS.Fun:Script("Homelander", "https://raw.githubusercontent.com/giobolqv1/homelander-by-GioBolqv1-/refs/heads/main/homelander.lua")
-UI_TABS.Fun:Script("Invincible", "https://raw.githubusercontent.com/giobolqv1/invincible-characters-animations-by-GioBolqv1-/refs/heads/main/universal.lua")
-UI_TABS.Fun:Script("Roblox Egor", "https://scriptblox.com/raw/Universal-Script-FE-Egor-script-can-customize-48846")
-UI_TABS.Fun:Button("C00lGUI (by vtd)", function()
-    local ok, err = pcall(RunUrl, "C00lGUI", "https://scriptblox.com/raw/Universal-Script-C00lgui-by-vtd-beta-231042")
-    if not ok then
-        warn("[ScriptHub] C00lGUI: " .. tostring(err))
-        Notify("C00lGUI недоступен", "Внешний скрипт не загрузился. Открыл встроенные функции (Fly, гравитация, TP).", 5, true)
-        SelectTab("Movement")
-    end
-end)
+UI_TABS.Fun:Section("Собственные локальные эффекты Sirius")
+local heroAuraEnabled = false
+local heroAuraCharacterConnection
 
+local function clearHeroAura(character)
+    local target = character or LocalPlayer.Character
+    if not target then return end
+    for _, object in ipairs(target:GetDescendants()) do
+        if object.Name == "SiriusHeroAuraHighlight"
+            or object.Name == "SiriusHeroAuraTrail"
+            or object.Name == "SiriusHeroAuraTop"
+            or object.Name == "SiriusHeroAuraBottom"
+            or object.Name == "SiriusHeroAuraLight" then
+            pcall(function() object:Destroy() end)
+        end
+    end
+end
+
+local function applyHeroAura(character)
+    if not heroAuraEnabled or not character then return end
+    clearHeroAura(character)
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "SiriusHeroAuraHighlight"
+    highlight.FillColor = Color3.fromRGB(80, 155, 255)
+    highlight.OutlineColor = Color3.fromRGB(190, 225, 255)
+    highlight.FillTransparency = 0.72
+    highlight.OutlineTransparency = 0.08
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = character
+
+    local top = Instance.new("Attachment")
+    top.Name = "SiriusHeroAuraTop"
+    top.Position = Vector3.new(0, 1.2, 0)
+    top.Parent = root
+
+    local bottom = Instance.new("Attachment")
+    bottom.Name = "SiriusHeroAuraBottom"
+    bottom.Position = Vector3.new(0, -1.2, 0)
+    bottom.Parent = root
+
+    local trail = Instance.new("Trail")
+    trail.Name = "SiriusHeroAuraTrail"
+    trail.Attachment0 = top
+    trail.Attachment1 = bottom
+    trail.Color = ColorSequence.new(
+        Color3.fromRGB(85, 165, 255),
+        Color3.fromRGB(190, 225, 255)
+    )
+    trail.Transparency = NumberSequence.new(0.12, 1)
+    trail.Lifetime = 0.45
+    trail.LightEmission = 0.85
+    trail.MinLength = 0.08
+    trail.Parent = root
+
+    local light = Instance.new("PointLight")
+    light.Name = "SiriusHeroAuraLight"
+    light.Color = Color3.fromRGB(105, 175, 255)
+    light.Brightness = 0.7
+    light.Range = 10
+    light.Parent = root
+end
+
+local function setHeroAuraEnabled(enabled)
+    heroAuraEnabled = enabled == true
+    if heroAuraCharacterConnection then
+        pcall(function() heroAuraCharacterConnection:Disconnect() end)
+        heroAuraCharacterConnection = nil
+    end
+
+    if not heroAuraEnabled then
+        clearHeroAura()
+        Notify("Hero Aura", "Локальный эффект выключен", 2)
+        return
+    end
+
+    applyHeroAura(LocalPlayer.Character)
+    heroAuraCharacterConnection = LocalPlayer.CharacterAdded:Connect(function(character)
+        task.defer(function()
+            if heroAuraEnabled then applyHeroAura(character) end
+        end)
+    end)
+    Notify("Hero Aura", "Локальный визуальный эффект включён", 2)
+end
+
+UI_TABS.Fun:Toggle("Hero Aura · локально", false, setHeroAuraEnabled)
+UI_TABS.Fun:Button("Открыть инструменты движения", function() SelectTab("Movement") end, true)
+UI_TABS.Fun:Button("Открыть эмоции и анимации", function() SelectTab("Player") end, true)
+OnUnload(function()
+    heroAuraEnabled = false
+    if heroAuraCharacterConnection then
+        pcall(function() heroAuraCharacterConnection:Disconnect() end)
+        heroAuraCharacterConnection = nil
+    end
+    clearHeroAura()
+end)
 
 -- Локальные развлекательные эффекты (не влияют на других игроков)
 UI_TABS.Fun:Section("Локальные эффекты")
@@ -15927,15 +16126,336 @@ end, 1)
 end)()
 -- ==================== UTILITY MODULE ====================
 ;(function()
-UI_TABS.Utility:Section("Скрипты")
-UI_TABS.Utility:Script("Infinite Yield", "https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
-UI_TABS.Utility:Script("Dex++ Explorer", "https://github.com/AZYsGithub/DexPlusPlus/releases/latest/download/out.lua")
-UI_TABS.Utility:Script("Spectate GUI", "https://raw.githubusercontent.com/puchpi/spectator/refs/heads/main/puchpiSpectator.lua")
-UI_TABS.Utility:Script("Anti-AFK (внешний)", "https://obj.wearedevs.net/69322/scripts/Simple%20Anti-AFK%20Script.lua")
-UI_TABS.Utility:Script("Invisible", "https://scriptblox.com/raw/Universal-Script-FE-INVISIBLE-20021")
-UI_TABS.Utility:Script("Music GUI", "https://pastebin.com/raw/Aje4JLJa")
+UI_TABS.Utility:Section("Командная консоль Sirius")
+UI_TABS.Utility:Label("Нативные команды без loadstring и удалённого кода: help, speed, jump, gravity, fov, tp, pos, sit, stand, reset.")
+local siriusCommandText = ""
+local siriusCommandDefaultGravity = workspace.Gravity
+UI_TABS.Utility:Input("Команда", "help / speed 32 / fov 90", function(value)
+    siriusCommandText = tostring(value or "")
+end)
+UI_TABS.Utility:Button("Выполнить команду", function()
+    local arguments = {}
+    for token in string.gmatch(siriusCommandText, "%S+") do
+        table.insert(arguments, token)
+    end
+    local command = string.lower(arguments[1] or "")
+    local humanoid, root = GetHum(), GetRoot()
+    local function readNumber(index, minimum, maximum, label)
+        local number = tonumber(arguments[index])
+        if not number or number < minimum or number > maximum then
+            Notify("Sirius Console", label .. ": допустимо " .. tostring(minimum) .. "–" .. tostring(maximum), 3, true)
+            return nil
+        end
+        return number
+    end
 
-UI_TABS.Utility:Section("Свой скрипт")
+    if command == "help" then
+        Notify("Sirius Console", "speed 16–200 · jump 0–300 · gravity 0–400 · fov 30–120 · tp x y z · pos · sit · stand · reset", 6)
+    elseif command == "speed" then
+        local value = readNumber(2, 16, 200, "WalkSpeed")
+        if value and humanoid then humanoid.WalkSpeed = value end
+    elseif command == "jump" then
+        local value = readNumber(2, 0, 300, "Jump")
+        if value and humanoid then
+            if humanoid.UseJumpPower then humanoid.JumpPower = value else humanoid.JumpHeight = value end
+        end
+    elseif command == "gravity" then
+        local value = readNumber(2, 0, 400, "Gravity")
+        if value then workspace.Gravity = value end
+    elseif command == "fov" then
+        local value = readNumber(2, 30, 120, "FOV")
+        local camera = workspace.CurrentCamera
+        if value and camera then camera.FieldOfView = value end
+    elseif command == "tp" then
+        local x, y, z = tonumber(arguments[2]), tonumber(arguments[3]), tonumber(arguments[4])
+        if root and x and y and z and math.abs(x) <= 100000 and math.abs(y) <= 100000 and math.abs(z) <= 100000 then
+            root.CFrame = CFrame.new(x, y, z)
+        else
+            Notify("Sirius Console", "Формат: tp X Y Z", 3, true)
+        end
+    elseif command == "pos" then
+        if root then
+            local position = root.Position
+            Notify("Координаты", string.format("%.1f, %.1f, %.1f", position.X, position.Y, position.Z), 4)
+        else
+            Notify("Sirius Console", "Персонаж не найден", 3, true)
+        end
+    elseif command == "sit" then
+        if humanoid then humanoid.Sit = true end
+    elseif command == "stand" then
+        if humanoid then humanoid.Sit = false end
+    elseif command == "reset" then
+        if humanoid then
+            humanoid.WalkSpeed = 16
+            if humanoid.UseJumpPower then humanoid.JumpPower = 50 else humanoid.JumpHeight = 7.2 end
+        end
+        workspace.Gravity = siriusCommandDefaultGravity
+        if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = 70 end
+        Notify("Sirius Console", "Базовые параметры восстановлены", 2)
+    elseif command ~= "" then
+        Notify("Sirius Console", "Неизвестная команда. Введи help.", 3, true)
+    end
+end, true)
+
+UI_TABS.Utility:Section("Sirius Explorer · только просмотр")
+UI_TABS.Utility:Label("Встроенный обозреватель объектов: просмотр и поиск по иерархии, без изменения объектов.")
+local siriusExplorerOverlay
+
+local function closeSiriusExplorer()
+    if siriusExplorerOverlay then
+        pcall(function() siriusExplorerOverlay:Destroy() end)
+        siriusExplorerOverlay = nil
+    end
+end
+
+local function openSiriusExplorer()
+    closeSiriusExplorer()
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+    local panelWidth = math.min(560, math.max(270, viewport.X - 18))
+    local panelHeight = math.min(470, math.max(300, viewport.Y - 22))
+    siriusExplorerOverlay = New("Frame", {
+        Name = "SiriusExplorerOverlay",
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.38,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 950,
+    }, ScreenGui)
+
+    local card = New("Frame", {
+        Name = "SiriusExplorer",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(panelWidth, panelHeight),
+        BackgroundColor3 = Theme.Background,
+        BorderSizePixel = 0,
+        ZIndex = 951,
+    }, siriusExplorerOverlay)
+    Round(card, 12)
+
+    New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(12, 7),
+        Size = UDim2.new(1, -92, 0, 28),
+        Font = Enum.Font.GothamBold,
+        Text = "SIRIUS EXPLORER",
+        TextColor3 = Theme.Text,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 952,
+    }, card)
+
+    local closeButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -38, 0, 7),
+        Size = UDim2.fromOffset(28, 25),
+        Text = "×",
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        ZIndex = 953,
+    }, card)
+    Round(closeButton, 7)
+    closeButton.MouseButton1Click:Connect(closeSiriusExplorer)
+
+    local rootBar = New("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(10, 39),
+        Size = UDim2.new(1, -20, 0, 25),
+        ZIndex = 952,
+    }, card)
+    local rootLayout = New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 4),
+    }, rootBar)
+
+    local pathStack = {workspace}
+    local currentObject = workspace
+    local pathLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(12, 68),
+        Size = UDim2.new(1, -24, 0, 18),
+        Font = Enum.Font.Code,
+        Text = "Workspace",
+        TextColor3 = Theme.SubText,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 952,
+    }, card)
+
+    local searchBox = New("TextBox", {
+        BackgroundColor3 = Theme.Top,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(10, 89),
+        Size = UDim2.new(1, -20, 0, 27),
+        Font = Enum.Font.Gotham,
+        Text = "",
+        PlaceholderText = "Поиск среди текущих дочерних объектов...",
+        TextColor3 = Theme.Text,
+        PlaceholderColor3 = Theme.SubText,
+        TextSize = 9,
+        ClearTextOnFocus = false,
+        ZIndex = 952,
+    }, card)
+    Round(searchBox, 6)
+
+    local objectList = New("ScrollingFrame", {
+        BackgroundColor3 = Theme.Top,
+        BackgroundTransparency = 0.12,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(10, 122),
+        Size = UDim2.new(1, -20, 1, -164),
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollBarThickness = 4,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 952,
+    }, card)
+    Round(objectList, 7)
+    local objectLayout = New("UIListLayout", {
+        SortOrder = Enum.SortOrder.Name,
+        Padding = UDim.new(0, 3),
+    }, objectList)
+
+    local infoLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 12, 1, -35),
+        Size = UDim2.new(1, -24, 0, 25),
+        Font = Enum.Font.Code,
+        Text = "Выбери объект для просмотра или открой его дочерние элементы.",
+        TextColor3 = Theme.SubText,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 953,
+    }, card)
+
+    local function refreshExplorer()
+        if not card.Parent then return end
+        for _, child in ipairs(objectList:GetChildren()) do
+            if child:IsA("GuiButton") then child:Destroy() end
+        end
+
+        local success, children = pcall(function() return currentObject:GetChildren() end)
+        if not success or type(children) ~= "table" then children = {} end
+        table.sort(children, function(a, b) return a.Name:lower() < b.Name:lower() end)
+
+        local query = string.lower(searchBox.Text or "")
+        local shown = 0
+        for _, child in ipairs(children) do
+            local name = tostring(child.Name)
+            if query == "" or string.find(string.lower(name), query, 1, true)
+                or string.find(string.lower(child.ClassName), query, 1, true) then
+                shown += 1
+                if shown > 140 then break end
+                local childCount = 0
+                pcall(function() childCount = #child:GetChildren() end)
+                local row = New("TextButton", {
+                    BackgroundColor3 = Theme.Element,
+                    BackgroundTransparency = 0.08,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, -8, 0, 25),
+                    Font = Enum.Font.Gotham,
+                    Text = (childCount > 0 and "› " or "  ") .. name .. "   ·   " .. child.ClassName .. "   [" .. tostring(childCount) .. "]",
+                    TextColor3 = Theme.Text,
+                    TextSize = 9,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    ZIndex = 953,
+                }, objectList)
+                Round(row, 5)
+                row.MouseButton1Click:Connect(function()
+                    if childCount > 0 then
+                        table.insert(pathStack, child)
+                        currentObject = child
+                        refreshExplorer()
+                    else
+                        local fullName = child.Name
+                        pcall(function() fullName = child:GetFullName() end)
+                        infoLabel.Text = fullName .. "  ·  " .. child.ClassName
+                    end
+                end)
+            end
+        end
+        local fullPath = "Instance"
+        pcall(function() fullPath = currentObject:GetFullName() end)
+        pathLabel.Text = fullPath
+        if shown == 0 then
+            infoLabel.Text = "Объекты не найдены."
+        else
+            infoLabel.Text = tostring(shown) .. " объектов · максимум 140 строк отображения"
+        end
+    end
+
+    local backButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -104, 0, 7),
+        Size = UDim2.fromOffset(58, 25),
+        Text = "Назад",
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 9,
+        ZIndex = 953,
+    }, card)
+    Round(backButton, 7)
+    backButton.MouseButton1Click:Connect(function()
+        if #pathStack > 1 then
+            table.remove(pathStack)
+            currentObject = pathStack[#pathStack]
+            refreshExplorer()
+        end
+    end)
+
+    local rootEntries = {
+        {Name = "Workspace", Object = workspace},
+        {Name = "Players", Object = Players},
+        {Name = "Lighting", Object = Lighting},
+        {Name = "Replicated", Object = game:GetService("ReplicatedStorage")},
+    }
+    for index, entry in ipairs(rootEntries) do
+        local rootButton = New("TextButton", {
+            BackgroundColor3 = Theme.Element,
+            BorderSizePixel = 0,
+            Size = UDim2.new(0.25, -4, 1, 0),
+            LayoutOrder = index,
+            Text = entry.Name,
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 8,
+            ZIndex = 953,
+        }, rootBar)
+        Round(rootButton, 5)
+        rootButton.MouseButton1Click:Connect(function()
+            currentObject = entry.Object
+            pathStack = {entry.Object}
+            searchBox.Text = ""
+            refreshExplorer()
+        end)
+    end
+
+    searchBox.FocusLost:Connect(refreshExplorer)
+    objectLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        objectList.CanvasSize = UDim2.new(0, 0, 0, objectLayout.AbsoluteContentSize.Y + 8)
+    end)
+    refreshExplorer()
+end
+
+UI_TABS.Utility:Button("Открыть Sirius Explorer", openSiriusExplorer, true)
+OnUnload(closeSiriusExplorer)
+
+UI_TABS.Utility:Section("Встроенные аналоги других инструментов")
+UI_TABS.Utility:Label("Spectate находится ниже на этой вкладке. Anti-AFK — во вкладке Misc, локальная невидимость — Player, музыка — Extras.")
+UI_TABS.Utility:Button("Открыть инструменты движения", function() SelectTab("Movement") end, true)
+UI_TABS.Utility:Button("Открыть настройки персонажа", function() SelectTab("Player") end, true)
+UI_TABS.Utility:Button("Открыть музыку", function() SelectTab("Extras") end, true)
+UI_TABS.Utility:Button("Открыть защиту от простоя", function() SelectTab("Misc") end, true)
+
+UI_TABS.Utility:Section("Собственные скрипты (опционально)")
 local customUrl = ""
 UI_TABS.Utility:Input("Ссылка (raw)", "https://...", function(t) customUrl = t end)
 UI_TABS.Utility:Button("Запустить по ссылке", function()
