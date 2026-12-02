@@ -13931,7 +13931,7 @@ end)
 
 end)()
 -- ==================== PLAYER: 15 ДОПОЛНИТЕЛЬНЫХ ФУНКЦИЙ ====================
-do
+;(function()
 UI_TABS.Player:Section("Диагностика персонажа")
 UI_TABS.Player:Button("Скопировать текущие координаты", function()
     local root = GetRoot()
@@ -14210,7 +14210,7 @@ UI_TABS.Player:Button("Сбросить локальные визуальные 
 end)
 
 
-end
+end)()
 -- ==================== PLAYER MODULE: ДОПОЛНИТЕЛЬНЫЕ ФУНКЦИИ ====================
 ;(function()
 
