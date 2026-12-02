@@ -7,7 +7,11 @@ local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local CoreGui = game:GetService("CoreGui")
-local ExecutorEnv: any = ((type(getgenv) == "function" and getgenv()) or _G) :: any
+local ExecutorEnv: any = _G
+if type(getgenv) == "function" then
+    local envOk, envResult = pcall(getgenv)
+    if envOk and type(envResult) == "table" then ExecutorEnv = envResult end
+end
 
 -- Сохраняем путь именно к локальному исходнику, если executor передал имя чанка.
 -- Если запуск выполнен через loadstring(readfile(...)) без имени чанка,
@@ -51,12 +55,12 @@ local Camera = workspace.CurrentCamera
 
 -- ==================== ЗАЩИТА ОТ ДУБЛЯ ====================
 -- 1) Если есть зарегистрированная функция выгрузки (с этого или предыдущего запуска) — вызываем её.
-if getgenv then
-    if getgenv().HubUnload then pcall(getgenv().HubUnload) end
+if type(ExecutorEnv) == "table" then
+    if ExecutorEnv.HubUnload then pcall(ExecutorEnv.HubUnload) end
 end
 -- 2) Подчищаем любые "осиротевшие" интерфейсы по имени — на случай, если прошлый
 --    запуск упал ДО регистрации HubUnload (старая версия скрипта, краш на старте и т.п.)
---    и обычный pcall(getgenv().HubUnload) выше их не поймал.
+--    и обычный pcall(ExecutorEnv.HubUnload) выше их не поймал.
 do
     -- Каждый root проверяем и чистим сразу по месту (без промежуточного массива
     -- с возможными "дырами" из nil, которые обрывают ipairs раньше времени).
@@ -904,8 +908,8 @@ if not parented or not ScreenGui.Parent then ScreenGui.Parent = PlayerGui end
 -- полноценный UnloadHub будет определён), этот "заглушечный" обработчик всё
 -- равно позволит следующему запуску найти и удалить осиротевший интерфейс
 -- вместо того чтобы плодить вторые экраны загрузки/окна поверх старых.
-if getgenv then
-    getgenv().HubUnload = function()
+if type(ExecutorEnv) == "table" then
+    ExecutorEnv.HubUnload = function()
         pcall(function() ScreenGui:Destroy() end)
     end
 end
@@ -1872,7 +1876,7 @@ local function CreateChildScript(name)
 end
 
 local function wrapEnv(fn, child)
-    local base = (getgenv and getgenv()) or getfenv(0)
+    local base = (ExecutorEnv) or getfenv(0)
     local env
     local baseTask = (base and base.task) or task
     local baseCoroutine = (base and base.coroutine) or coroutine
@@ -3143,13 +3147,28 @@ local function CreateTab(name, icon)
         end)
 
         local function run()
+            if type(callback) ~= "function" then
+                local message = "Button '" .. tostring(text) .. "' has no callback (nil)"
+                warn("[SiriusLoader Callback Guard] " .. message)
+                Notify("Ошибка обработчика", message, 5, true)
+                return false
+            end
             task.spawn(function()
-                local ok, err = pcall(callback)
+                local function traceback(problem)
+                    local message = tostring(problem)
+                    if type(debug) == "table" and type(debug.traceback) == "function" then
+                        local traceOk, trace = pcall(debug.traceback, message, 2)
+                        if traceOk then return tostring(trace) end
+                    end
+                    return message
+                end
+                local ok, err = xpcall(callback, traceback)
                 if not ok then
-                    warn("[ScriptHub Error]: " .. text .. " -> " .. tostring(err))
-                    Notify("Ошибка", text .. ": " .. tostring(err):sub(1, 120), 5, true)
+                    warn("[SiriusLoader Button] " .. tostring(text) .. " -> " .. tostring(err))
+                    Notify("Ошибка", tostring(text) .. ": " .. tostring(err):sub(1, 120), 5, true)
                 end
             end)
+            return true
         end
 
         b.MouseButton1Click:Connect(function()
@@ -4910,13 +4929,13 @@ local function UnloadHub()
     end
     UILists.Conns, UILists.Cleanups = {}, {}
     pcall(function() ScreenGui:Destroy() end)
-    if getgenv then getgenv().HubUnload = nil end
+    if type(ExecutorEnv) == "table" then ExecutorEnv.HubUnload = nil end
     print("[SiriusLoader]: интерфейс и зарегистрированные скрипты выгружены!")
 end
 
 -- Автоматический перезапуск вызывает этот hook без модального окна.
 -- Кнопка в интерфейсе использует RequestUnload ниже.
-if getgenv then getgenv().HubUnload = UnloadHub end
+if type(ExecutorEnv) == "table" then ExecutorEnv.HubUnload = UnloadHub end
 
 local function RequestUnload()
     if Unloading or UnloadConfirmOpen or not ScreenGui.Parent then return end
@@ -5467,7 +5486,7 @@ local UI_TABS = {
     UI_TABS.Target:Button("Флингнуть цель", function()
         local p = resolveTarget()
         if not p then error("Сначала выбери игрока", 0) end
-        local flingFunction = getgenv().SiriusSkidFlingOne
+        local flingFunction = ExecutorEnv.SiriusSkidFlingOne
         if type(flingFunction) == "function" then
             pcall(flingFunction, p)
         else
@@ -6657,7 +6676,7 @@ UI_TABS.Fling:Button("Fling All", function()
         local THead = TCharacter:FindFirstChild("Head")
         if not (TRootPart or THead) then return end
 
-        if RootPart.Velocity.Magnitude < 50 then getgenv().OldPos = RootPart.CFrame end
+        if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
 
         local function FPos(BasePart, Pos, Ang)
             RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
@@ -6690,7 +6709,7 @@ UI_TABS.Fling:Button("Fling All", function()
         -- Возврат на место (раньше персонаж оставался в точке финиша)
         pcall(function()
             RootPart.Velocity, RootPart.RotVelocity = Vector3.zero, Vector3.zero
-            if getgenv().OldPos then RootPart.CFrame = getgenv().OldPos end
+            if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
         end)
         workspace.FallenPartsDestroyHeight = oldDestroyHeight
     end
@@ -6713,7 +6732,7 @@ local function SkidFlingOne(TargetPlayer)
     local THead = TCharacter:FindFirstChild("Head")
     if not (TRootPart or THead) then return end
 
-    if RootPart.Velocity.Magnitude < 50 then getgenv().OldPos = RootPart.CFrame end
+    if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
 
     local function FPos(BasePart, Pos, Ang)
         RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
@@ -6752,7 +6771,7 @@ local function SkidFlingOne(TargetPlayer)
     pcall(function()
         RootPart.Velocity = Vector3.zero
         RootPart.RotVelocity = Vector3.zero
-        if getgenv().OldPos then RootPart.CFrame = getgenv().OldPos end
+        if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
     end)
     workspace.FallenPartsDestroyHeight = oldDestroyHeight
 end
@@ -6797,7 +6816,7 @@ UI_TABS.Fling:Toggle("Loop Fling All", false, function(on)
         if hrp then
             hrp.Velocity = Vector3.zero
             hrp.RotVelocity = Vector3.zero
-            if getgenv().OldPos then hrp.CFrame = getgenv().OldPos end
+            if ExecutorEnv.OldPos then hrp.CFrame = ExecutorEnv.OldPos end
         end
         loopFlingCfg.thread = nil
     end)
@@ -6844,13 +6863,20 @@ OnUnload(StopAimbot)
 UI_TABS.Combat:Toggle("Aimbot (удерживать Q / ПКМ)", false, function(on)
     StopAimbot()
     if not on then return end
-    if Drawing then
-        aimbot.Circle = Drawing.new("Circle")
-        aimbot.Circle.Radius = aimbot.FOV
-        aimbot.Circle.Color = Color3.fromRGB(255, 255, 0)
-        aimbot.Circle.Thickness = 1
-        aimbot.Circle.Transparency = 0.6
-        aimbot.Circle.Visible = true
+    if type(Drawing) == "table" and type(Drawing.new) == "function" then
+        local drawingOk, circle = pcall(Drawing.new, "Circle")
+        if drawingOk and circle then
+            aimbot.Circle = circle
+            pcall(function()
+                circle.Radius = aimbot.FOV
+                circle.Color = Color3.fromRGB(255, 255, 0)
+                circle.Thickness = 1
+                circle.Transparency = 0.6
+                circle.Visible = true
+            end)
+        else
+            warn("[SiriusLoader Drawing] FOV circle unavailable: " .. tostring(circle))
+        end
     end
     local function getClosest()
         local cam = workspace.CurrentCamera
@@ -9652,26 +9678,26 @@ UI_TABS.Movement:Section("Авто-движение")
 -- может перезаписать направление, заданное через Heartbeat.
 -- Store shared identifiers and cleanup callbacks outside the main chunk's
 -- local-register pool. This section is already close to Luau's 200-local limit.
-getgenv().SiriusMoveStepNames = getgenv().SiriusMoveStepNames or {
+ExecutorEnv.SiriusMoveStepNames = ExecutorEnv.SiriusMoveStepNames or {
     autoWalk = "SiriusLoader_AutoWalkStep",
     circleMove = "SiriusLoader_CircleMoveStep"
 }
 
-getgenv().SiriusStopAutoWalk = function()
+ExecutorEnv.SiriusStopAutoWalk = function()
     pcall(function()
-        RunService:UnbindFromRenderStep(getgenv().SiriusMoveStepNames.autoWalk)
+        RunService:UnbindFromRenderStep(ExecutorEnv.SiriusMoveStepNames.autoWalk)
     end)
 end
 
 UI_TABS.Movement:Toggle("Авто-бег (вперёд)", false, function(on)
-    getgenv().SiriusStopAutoWalk()
+    ExecutorEnv.SiriusStopAutoWalk()
     if not on then
         local h = GetHum()
         if h then h:Move(Vector3.zero, false) end
         return
     end
 
-    RunService:BindToRenderStep(getgenv().SiriusMoveStepNames.autoWalk, Enum.RenderPriority.Character.Value + 1, function()
+    RunService:BindToRenderStep(ExecutorEnv.SiriusMoveStepNames.autoWalk, Enum.RenderPriority.Character.Value + 1, function()
         local h = GetHum()
         local cam = workspace.CurrentCamera
         if not (h and cam) then return end
@@ -9687,30 +9713,30 @@ UI_TABS.Movement:Toggle("Авто-бег (вперёд)", false, function(on)
         end
     end)
 end)
-OnUnload(function() getgenv().SiriusStopAutoWalk() end)
+OnUnload(function() ExecutorEnv.SiriusStopAutoWalk() end)
 
 -- Храним параметры кругового движения в окружении executor,
 -- чтобы не занимать дополнительные локальные регистры основного chunk.
-getgenv().SiriusCircleMoveState = getgenv().SiriusCircleMoveState or { angle = 0, radius = 8, speed = 2 }
+ExecutorEnv.SiriusCircleMoveState = ExecutorEnv.SiriusCircleMoveState or { angle = 0, radius = 8, speed = 2 }
 local function StopCircleMove()
-    pcall(function() RunService:UnbindFromRenderStep(getgenv().SiriusMoveStepNames.circleMove) end)
+    pcall(function() RunService:UnbindFromRenderStep(ExecutorEnv.SiriusMoveStepNames.circleMove) end)
     local h = GetHum()
     if h then h:Move(Vector3.zero, false) end
 end
 
 UI_TABS.Movement:Toggle("Круговое движение", false, function(on)
     StopCircleMove()
-    getgenv().SiriusCircleMoveState.angle = 0
+    ExecutorEnv.SiriusCircleMoveState.angle = 0
     if not on then return end
 
     local center = GetRoot() and GetRoot().Position
     if not center then return end
 
-    RunService:BindToRenderStep(getgenv().SiriusMoveStepNames.circleMove, Enum.RenderPriority.Character.Value + 1, function(dt)
+    RunService:BindToRenderStep(ExecutorEnv.SiriusMoveStepNames.circleMove, Enum.RenderPriority.Character.Value + 1, function(dt)
         local h, root = GetHum(), GetRoot()
         if not (h and root and h.Health > 0) then return end
 
-        local state = getgenv().SiriusCircleMoveState
+        local state = ExecutorEnv.SiriusCircleMoveState
         local deltaTime = math.clamp(tonumber(dt) or 0, 0, 0.05)
         local radius = math.max(0.5, tonumber(state.radius) or 8)
         local angularSpeed = math.max(0, tonumber(state.speed) or 2)
@@ -9738,8 +9764,8 @@ UI_TABS.Movement:Toggle("Круговое движение", false, function(on)
         end
     end)
 end)
-UI_TABS.Movement:Slider("Радиус кругового движения", 2, 40, 8, function(v) getgenv().SiriusCircleMoveState.radius = v end)
-UI_TABS.Movement:Slider("Скорость кругового движения", 0.2, 8, 2, function(v) getgenv().SiriusCircleMoveState.speed = v end)
+UI_TABS.Movement:Slider("Радиус кругового движения", 2, 40, 8, function(v) ExecutorEnv.SiriusCircleMoveState.radius = v end)
+UI_TABS.Movement:Slider("Скорость кругового движения", 0.2, 8, 2, function(v) ExecutorEnv.SiriusCircleMoveState.speed = v end)
 OnUnload(StopCircleMove)
 end -- End auto-movement scope
 
@@ -18277,7 +18303,7 @@ end)()
 local hiddenTabToggles = {}
 UI_TABS.Settings:Section("Обновления")
 UI_TABS.Settings:Button("Проверить обновления GitHub", function()
-    local env = (getgenv and getgenv()) or _G
+    local env = (ExecutorEnv) or _G
     local checker = env and env.SiriusCheckUpdates
     if type(checker) == "function" then
         task.spawn(checker)
@@ -18296,7 +18322,7 @@ local updateIntervals = {
     {label = "30 минут", seconds = 1800},
     {label = "1 час", seconds = 3600},
 }
-local updateEnv = (getgenv and getgenv()) or _G
+local updateEnv = (ExecutorEnv) or _G
 local configuredInterval = math.clamp(tonumber(Config.AutoUpdateInterval) or 120, 0, 3600)
 local selectedIntervalIndex = 2
 for i, option in ipairs(updateIntervals) do
@@ -19332,7 +19358,7 @@ do
 end
 
 UI_TABS.Settings:Button("Перезагрузить SiriusLoader с GitHub", function()
-    local env = (getgenv and getgenv()) or _G
+    local env = (ExecutorEnv) or _G
     local reloadFunction = env.SiriusReload
     if type(reloadFunction) ~= "function" then
         Notify("Перезагрузка", "Функция перезагрузки ещё не зарегистрирована.", 4, true)
@@ -20340,7 +20366,7 @@ end)()
 
     -- Регистрируем проверку в том же окружении, из которого её вызывает кнопка.
     -- Не требуем getgenv: некоторые executors предоставляют только _G.
-    local checkerEnv = (getgenv and getgenv()) or _G
+    local checkerEnv = (ExecutorEnv) or _G
     checkerEnv.SiriusCheckUpdates = function()
         task.spawn(function()
             local ok, err = pcall(checkForUpdates, true)
@@ -20425,15 +20451,15 @@ end)()
     end
 
     -- Если getgenv существует, дополнительно публикуем туда явно.
-    if getgenv then
+    if type(ExecutorEnv) == "table" then
         pcall(function()
-            getgenv().SiriusCheckUpdates = checkerEnv.SiriusCheckUpdates
+            ExecutorEnv.SiriusCheckUpdates = checkerEnv.SiriusCheckUpdates
         end)
     end
     task.spawn(function()
         local elapsed = 0
         task.wait(3)
-        local env = (getgenv and getgenv()) or _G
+        local env = (ExecutorEnv) or _G
         local initialInterval = math.clamp(tonumber(env.SiriusUpdateInterval) or 120, 0, 3600)
         if initialInterval > 0 then checkForUpdates(false) end
         while ScreenGui.Parent do
