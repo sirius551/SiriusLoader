@@ -10295,17 +10295,25 @@ local VFXSkeletonR6Bones = {
 
 local VFXDrawings = {}
 local VFXHighlights = {}
+-- Some executors expose Drawing only in their shared environment, while others
+-- expose it as a normal global. Resolve both without assuming getgenv exists.
+local VFXDrawingApi
+pcall(function() VFXDrawingApi = Drawing end)
+if not VFXDrawingApi and type(ExecutorEnv) == "table" then
+    VFXDrawingApi = ExecutorEnv.Drawing
+end
 local VFXParts = {}
 local VFXConns = {}
 local VFXGui = {}
 local VFXEffects = {}
 local VFXLastStep = 0
+local VFXOverlayErrorReported = false
 local VFXCharacterConn
 
 local function VFXDrawing(kind)
-    if not Drawing then return nil end
-    local ok, obj = pcall(function() return Drawing.new(kind) end)
-    if ok then
+    if not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function" then return nil end
+    local ok, obj = pcall(function() return VFXDrawingApi.new(kind) end)
+    if ok and obj then
         table.insert(VFXDrawings, obj)
         return obj
     end
@@ -10446,7 +10454,10 @@ local function VFXUpdatePlayerOverlay()
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
     end
-    if not Drawing then return end
+    if not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function" then
+        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+        return
+    end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local viewport = cam.ViewportSize
@@ -10481,7 +10492,7 @@ local function VFXUpdatePlayerOverlay()
             if root and head and hum and hum.Health > 0 then
                 active[player] = true
                 local e = VFXHighlights[player]
-                if not e or not e.tracer then
+                if not e then
                     e = VFXCreatePlayerDrawings()
                     VFXHighlights[player] = e
                 end
@@ -10518,9 +10529,11 @@ local function VFXUpdatePlayerOverlay()
                     and maxX > 0 and minX < viewport.X and maxY > 0 and minY < viewport.Y
                 local left, topY, right, bottomY
                 if intersectsViewport then
-                    left = math.clamp(minX, 0, viewport.X)
+                    -- Keep the un-clipped horizontal bounds so the 2D box can be
+                    -- recentered around the character even when it touches a screen edge.
+                    left = minX
                     topY = math.clamp(minY, 0, viewport.Y)
-                    right = math.clamp(maxX, 0, viewport.X)
+                    right = maxX
                     bottomY = math.clamp(maxY, 0, viewport.Y)
                 end
                 -- Fallback for unusual rigs whose aggregate bounds cannot be projected.
@@ -10534,6 +10547,16 @@ local function VFXUpdatePlayerOverlay()
                         bottomY = math.max(fallbackTop.Y, fallbackBottom.Y)
                         intersectsViewport = right > 0 and left < viewport.X and bottomY > 0 and topY < viewport.Y
                     end
+                end
+                local rootScreenPoint = cam:WorldToViewportPoint(root.Position)
+                if left and right and rootScreenPoint.Z > 0 then
+                    if VFX.BoxStyle ~= "Box3D" then
+                        local projectedWidth = math.max(8, right - left)
+                        left = rootScreenPoint.X - projectedWidth * 0.5
+                        right = rootScreenPoint.X + projectedWidth * 0.5
+                    end
+                    intersectsViewport = right > 0 and left < viewport.X
+                        and bottomY > 0 and topY < viewport.Y
                 end
                 local headPos = cam:WorldToViewportPoint(head.Position)
                 local distance = localRoot and (localRoot.Position - root.Position).Magnitude or math.huge
@@ -10556,7 +10579,7 @@ local function VFXUpdatePlayerOverlay()
                         or teamColor or colors.Skeleton or Color3.new(1, 1, 1)
                     local h = math.max(8, bottomY - topY)
                     local w = math.max(8, right - left)
-                    local centerX = (left + right) * 0.5
+                    local centerX = rootScreenPoint.Z > 0 and rootScreenPoint.X or (left + right) * 0.5
                     local offsets = ESPLayoutOffsets or {}
                     local function layoutOffset(key)
                         local value = offsets[key]
@@ -10784,7 +10807,13 @@ end))
 table.insert(VFXConns, RunService.RenderStepped:Connect(function()
     if tick() - VFXLastStep < 0.025 then return end
     VFXLastStep = tick()
-    VFXUpdatePlayerOverlay()
+    local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay)
+    if overlayOk then
+        VFXOverlayErrorReported = false
+    elseif not VFXOverlayErrorReported then
+        warn("[SiriusLoader ESP] Overlay update failed: " .. tostring(overlayError))
+        VFXOverlayErrorReported = true
+    end
     local root = GetRoot()
     if root then
         local t = tick()
@@ -11870,6 +11899,13 @@ end)()
                 end
             end
             if minX == math.huge or maxX <= minX or maxY <= minY then return end
+            local previewRootPart = baconModel:FindFirstChild("HumanoidRootPart", true)
+            local previewRootPoint = previewRootPart and projectPreviewPoint(previewRootPart.Position, viewportSize)
+            if previewRootPoint and VFX.BoxStyle ~= "Box3D" then
+                local projectedWidth = math.max(36, maxX - minX)
+                minX = previewRootPoint.X - projectedWidth * 0.5
+                maxX = previewRootPoint.X + projectedWidth * 0.5
+            end
             -- Do not pin a partially visible/behind-camera model to an edge.
             if maxX < 0 or minX > viewportSize.X or maxY < 0 or minY > viewportSize.Y then return end
 
@@ -11924,7 +11960,7 @@ end)()
                 end
             end
             previewHead.Size = UDim2.fromOffset(headRadius * 2, headRadius * 2)
-            local centerX = (left + right) * 0.5
+            local centerX = previewRootPoint and previewRootPoint.X or (left + right) * 0.5
             local positions = {
                 name = Vector2.new(centerX - previewName.AbsoluteSize.X * 0.5, math.max(2, top - previewName.AbsoluteSize.Y - 5)),
                 box = Vector2.new(left, top),
