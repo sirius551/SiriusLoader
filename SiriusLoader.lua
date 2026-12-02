@@ -11253,7 +11253,8 @@ end)()
 
         local ESPChams = {}
         local ESPApplyChams
-        local previewChams, previewGlowInner, previewGlowOuter
+        local previewChamsOutlineFrame, previewChamsGlowFrame
+        local previewChamsOutlineStroke, previewChamsGlowStroke
         local refreshPreview
         local applyProjectedPreviewLayout
         local function refreshAllESPVisuals()
@@ -11382,7 +11383,7 @@ end)()
 
         local function ESPApplyChamsVisuals(player)
             local layer = ESPChams[player]
-            if not layer then return end
+            if not layer or not layer.base or not layer.base.Parent then return end
             local marked = ESPIsManualMarked(player)
             local suspicious = ESPIsSuspect(player)
             local activeColor = (marked or suspicious) and ESPColors.Suspect or ESPColors.ChamsFill
@@ -11392,17 +11393,23 @@ end)()
             local useFill = ESPChamsFillEnabled and style ~= "Outline" and style ~= "Glow"
             local useOutline = (ESPChamsOutlineEnabled and style ~= "Flat") or useGlow
             local glowStrength = math.clamp(ESPChamsGlowIntensity, 0, 1)
+            local highlight = layer.base
 
-            -- One Highlight per character avoids exhausting Roblox's client Highlight render budget.
-            -- Glow is represented by a brighter outline on that same Highlight instead of stacking 3 instances.
-            if layer.base then
-                layer.base.FillColor = activeColor
-                layer.base.OutlineColor = useGlow and activeColor or ESPColors.ChamsOutline
-                layer.base.FillTransparency = useFill and ESPChamsFillTransparency or 1
-                layer.base.OutlineTransparency = useOutline
-                    and (useGlow and (0.38 - glowStrength * 0.24) or ESPChamsOutlineTransparency) or 1
-                layer.base.DepthMode = ESPChamsDepthMode()
-                layer.base.Enabled = true
+            -- Keep the outline strongly visible when enabled. Roblox can fail to
+            -- initialize a scripted Highlight's outline if it is first parented enabled.
+            highlight.FillColor = activeColor
+            highlight.OutlineColor = useGlow and activeColor or ESPColors.ChamsOutline
+            highlight.FillTransparency = useFill and ESPChamsFillTransparency or 1
+            highlight.OutlineTransparency = useOutline
+                and (useGlow and (0.16 - glowStrength * 0.08) or math.clamp(ESPChamsOutlineTransparency, 0, 1)) or 1
+            highlight.DepthMode = ESPChamsDepthMode()
+
+            if layer.refreshOnEnable then
+                highlight.Enabled = false
+                highlight.Enabled = true
+                layer.refreshOnEnable = false
+            elseif not highlight.Enabled then
+                highlight.Enabled = true
             end
         end
 
@@ -11444,17 +11451,18 @@ end)()
                         pcall(function() child:Destroy() end)
                     end
                 end
-                layer = {
-                    base = New("Highlight", {
-                        Name = "SiriusLoader_ESPChams",
-                        Adornee = character,
-                        FillColor = ESPColors.ChamsFill,
-                        OutlineColor = ESPColors.ChamsOutline,
-                        FillTransparency = ESPChamsFillTransparency,
-                        OutlineTransparency = ESPChamsOutlineTransparency,
-                        DepthMode = ESPChamsDepthMode(),
-                    }, workspace),
-                }
+                local baseHighlight = Instance.new("Highlight")
+                baseHighlight.Name = "SiriusLoader_ESPChams"
+                baseHighlight.Enabled = false
+                baseHighlight.Adornee = character
+                baseHighlight.FillColor = ESPColors.ChamsFill
+                baseHighlight.OutlineColor = ESPColors.ChamsOutline
+                baseHighlight.FillTransparency = ESPChamsFillTransparency
+                baseHighlight.OutlineTransparency = ESPChamsOutlineTransparency
+                baseHighlight.DepthMode = ESPChamsDepthMode()
+                -- Parenting under the Adornee keeps the Highlight scoped to this character.
+                baseHighlight.Parent = character
+                layer = {base = baseHighlight, refreshOnEnable = true}
                 ESPChams[player] = layer
             end
             ESPApplyChamsVisuals(player)
@@ -11593,33 +11601,36 @@ end)()
         previewCamera.Parent = preview
         preview.CurrentCamera = previewCamera
 
-        previewChams = Instance.new("Highlight")
-        previewChams.Name = "SiriusESPPreviewChams"
-        previewChams.Adornee = baconModel
-        previewChams.FillColor = ESPColors.ChamsFill
-        previewChams.OutlineColor = ESPColors.ChamsOutline
-        previewChams.FillTransparency = ESPChamsFillTransparency
-        previewChams.OutlineTransparency = ESPChamsOutlineTransparency
-        previewChams.DepthMode = ESPChamsDepthMode()
-        previewChams.Parent = previewWorld
-
-        previewGlowInner = Instance.new("Highlight")
-        previewGlowInner.Name = "SiriusESPPreviewGlowInner"
-        previewGlowInner.Adornee = baconModel
-        previewGlowInner.FillTransparency = 1
-        previewGlowInner.OutlineColor = ESPColors.ChamsFill
-        previewGlowInner.OutlineTransparency = 0.5
-        previewGlowInner.DepthMode = ESPChamsDepthMode()
-        previewGlowInner.Parent = previewWorld
-
-        previewGlowOuter = Instance.new("Highlight")
-        previewGlowOuter.Name = "SiriusESPPreviewGlowOuter"
-        previewGlowOuter.Adornee = baconModel
-        previewGlowOuter.FillTransparency = 1
-        previewGlowOuter.OutlineColor = ESPColors.ChamsFill
-        previewGlowOuter.OutlineTransparency = 0.75
-        previewGlowOuter.DepthMode = ESPChamsDepthMode()
-        previewGlowOuter.Parent = previewWorld
+        -- Roblox Highlight effects do not render inside ViewportFrames.
+        -- Use projected UI strokes as an honest visual approximation for this preview.
+        previewChamsGlowFrame = New("Frame", {
+            Name = "SiriusESPPreviewChamsGlow",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = false,
+            ZIndex = 3,
+        }, preview)
+        previewChamsGlowStroke = New("UIStroke", {
+            Color = ESPColors.ChamsFill,
+            Thickness = 6,
+            Transparency = 0.78,
+            LineJoinMode = Enum.LineJoinMode.Round,
+        }, previewChamsGlowFrame)
+        previewChamsOutlineFrame = New("Frame", {
+            Name = "SiriusESPPreviewChamsOutline",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = false,
+            ZIndex = 4,
+        }, preview)
+        previewChamsOutlineStroke = New("UIStroke", {
+            Color = ESPColors.ChamsOutline,
+            Thickness = 2,
+            Transparency = 0,
+            LineJoinMode = Enum.LineJoinMode.Round,
+        }, previewChamsOutlineFrame)
 
         if tonumber(Config.ESPPreviewLayoutVersion) ~= 6 then
             -- Version 6 fixes ViewportFrame camera projection units (normalized values
@@ -11876,6 +11887,16 @@ end)()
             local boxWidth = math.max(36, right - left)
             local boxHeight = math.max(80, bottom - top)
             previewBox.Size = UDim2.fromOffset(boxWidth, boxHeight)
+            previewChamsGlowFrame.Position = UDim2.fromOffset(left - 3, top - 3)
+            previewChamsGlowFrame.Size = UDim2.fromOffset(boxWidth + 6, boxHeight + 6)
+            previewChamsOutlineFrame.Position = UDim2.fromOffset(left, top)
+            previewChamsOutlineFrame.Size = UDim2.fromOffset(boxWidth, boxHeight)
+            previewChamsGlowFrame.Visible = VFX.Chams and ESPChamsGlowEnabled
+                and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
+            previewChamsOutlineFrame.Visible = VFX.Chams and (
+                (ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat")
+                or (ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill"))
+            )
             previewHealthBack.Size = UDim2.fromOffset(ESPHealthThickness, math.max(65, boxHeight - 42))
             previewHealth.Size = UDim2.new(1, 0, 0.82, 0)
             previewHealthText.TextSize = ESPHealthTextSize
@@ -12191,25 +12212,18 @@ end)()
             previewDistance.TextColor3 = previewColors.Distance
             previewTracer.BackgroundColor3 = previewColors.Tracer
             previewName.TextColor3 = previewColors.Name
-            previewChams.FillColor = ESPColors.ChamsFill
-            previewChams.OutlineColor = ESPColors.ChamsOutline
-            previewChams.FillTransparency = ESPChamsFillEnabled and ESPChamsFillTransparency or 1
-            previewChams.OutlineTransparency = ESPChamsOutlineEnabled and ESPChamsOutlineTransparency or 1
             local previewFill = ESPChamsFillEnabled and ESPChamsStyle ~= "Outline" and ESPChamsStyle ~= "Glow"
             local previewOutline = ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat"
-            previewChams.FillTransparency = previewFill and ESPChamsFillTransparency or 1
-            previewChams.OutlineTransparency = previewOutline and ESPChamsOutlineTransparency or 1
-            previewChams.DepthMode = ESPChamsDepthMode()
-            previewChams.Enabled = VFX.Chams
             local previewGlow = ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
-            previewGlowInner.Enabled = VFX.Chams and previewGlow
-            previewGlowOuter.Enabled = VFX.Chams and previewGlow
-            previewGlowInner.OutlineColor = ESPColors.ChamsFill
-            previewGlowOuter.OutlineColor = ESPColors.ChamsFill
-            previewGlowInner.OutlineTransparency = 0.68 - ESPChamsGlowIntensity * 0.42
-            previewGlowOuter.OutlineTransparency = 0.88 - ESPChamsGlowIntensity * 0.28
-            previewGlowInner.DepthMode = ESPChamsDepthMode()
-            previewGlowOuter.DepthMode = ESPChamsDepthMode()
+            local previewOutlineColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsOutline
+            local previewGlowColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsFill
+            previewChamsOutlineStroke.Color = previewOutlineColor
+            previewChamsOutlineStroke.Thickness = previewOutline and 2 or 1
+            previewChamsOutlineStroke.Transparency = previewOutline and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
+            previewChamsGlowStroke.Color = previewGlowColor
+            previewChamsGlowStroke.Transparency = previewGlow and (0.88 - ESPChamsGlowIntensity * 0.30) or 1
+            previewChamsOutlineFrame.Visible = VFX.Chams and (previewOutline or previewGlow)
+            previewChamsGlowFrame.Visible = VFX.Chams and previewGlow
         end
 
         UI_TABS.ESP:Toggle("Показать цвет подозрительного игрока (только пример)", false, function(on)
