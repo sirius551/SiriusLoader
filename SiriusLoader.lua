@@ -10269,7 +10269,7 @@ end)()
 -- Локализация подписей для этого блока (предыдущая функция находится в отдельной области do...end)
 -- Все эффекты ниже клиентские. Для Drawing-оверлеев нужен executor с Drawing API.
 local VFX = {
-    Tracers = false, Boxes = false, BoxStyle = "Corners", Skeleton = false, Names = false,
+    Tracers = false, TracerOrigin = "Bottom", Boxes = false, BoxStyle = "Corners", Skeleton = false, Names = false,
     HealthBars = false, Distances = false, TeamColors = false,
     Chams = false, LocalAura = false, OrbitRing = false,
     JumpCircle = false, LandingRipple = false, FootstepRings = false,
@@ -10442,8 +10442,25 @@ local function VFXUpdatePlayerOverlay()
     if not Drawing then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+    local viewport = cam.ViewportSize
+    local center = Vector2.new(viewport.X / 2, viewport.Y)
     local localRoot = GetRoot()
+    local tracerOrigin = center
+    local tracerOriginMode = VFX.TracerOrigin or "Bottom"
+    if tracerOriginMode == "Center" then
+        tracerOrigin = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
+    elseif tracerOriginMode == "Character" and localRoot then
+        local localPoint = cam:WorldToViewportPoint(localRoot.Position)
+        if localPoint.Z > 0 then
+            tracerOrigin = Vector2.new(localPoint.X, localPoint.Y)
+        end
+    elseif tracerOriginMode == "Cursor" then
+        local cursorOk, cursorPosition = pcall(function()
+            local mouse = LocalPlayer:GetMouse()
+            return Vector2.new(mouse.X, mouse.Y)
+        end)
+        if cursorOk and cursorPosition then tracerOrigin = cursorPosition end
+    end
     local active = {}
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
@@ -10486,7 +10503,6 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                 end
-                local viewport = cam.ViewportSize
                 local hasProjectedBounds = minX < math.huge and maxX > minX and maxY > minY
                 local intersectsViewport = hasProjectedBounds
                     and maxX > 0 and minX < viewport.X and maxY > 0 and minY < viewport.Y
@@ -10525,7 +10541,9 @@ local function VFXUpdatePlayerOverlay()
                     local nameColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Name or Color3.new(1, 1, 1)
                     local headColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
-                        or teamColor or colors.Head or Color3.fromRGB(255, 220, 90)
+                        or teamColor or colors.Head or Color3.new(1, 1, 1)
+                    local skeletonColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
+                        or teamColor or colors.Skeleton or Color3.new(1, 1, 1)
                     local h = math.max(8, bottomY - topY)
                     local w = math.max(8, right - left)
                     local centerX = (left + right) * 0.5
@@ -10540,7 +10558,7 @@ local function VFXUpdatePlayerOverlay()
                     local x, y = boxBaseX + boxOffset.X, boxBaseY + boxOffset.Y
                     if e.tracer then
                         local tracerOffset = layoutOffset("tracer")
-                        e.tracer.From = center + tracerOffset
+                        e.tracer.From = tracerOrigin + tracerOffset
                         local rp = cam:WorldToViewportPoint(root.Position)
                         e.tracer.To = Vector2.new(rp.X, rp.Y) + tracerOffset
                         e.tracer.Color, e.tracer.Thickness = tracerColor, ESPLineThickness or 1.5
@@ -10620,7 +10638,7 @@ local function VFXUpdatePlayerOverlay()
                             if fromPoint.Z > 0 and toPoint.Z > 0 then
                                 line.From = Vector2.new(fromPoint.X, fromPoint.Y)
                                 line.To = Vector2.new(toPoint.X, toPoint.Y)
-                                line.Color = boxColor
+                                line.Color = skeletonColor
                                 line.Thickness = math.max(1, ESPBoxThickness or 1.5)
                                 line.Visible = VFX.Skeleton
                             else
@@ -11047,6 +11065,9 @@ end)()
         local validESPBoxStyles = {Corners = true, Box2D = true, Box3D = true}
         Config.ESPBoxStyle = validESPBoxStyles[Config.ESPBoxStyle] and Config.ESPBoxStyle or "Corners"
         VFX.BoxStyle = Config.ESPBoxStyle
+        local validTracerOrigins = {Character = true, Cursor = true, Bottom = true, Center = true}
+        Config.ESPTracerOrigin = validTracerOrigins[Config.ESPTracerOrigin] and Config.ESPTracerOrigin or "Bottom"
+        VFX.TracerOrigin = Config.ESPTracerOrigin
         Config.ESPLayoutOffsets = type(Config.ESPLayoutOffsets) == "table" and Config.ESPLayoutOffsets or {}
         ESPLayoutOffsets = Config.ESPLayoutOffsets
         for _, layoutKey in ipairs({"box", "name", "head", "health", "distance", "tracer"}) do
@@ -11071,7 +11092,8 @@ end)()
         ESPColors = {
             Tracer = Color3.fromRGB(255, 85, 105),
             Box = Color3.fromRGB(85, 190, 255),
-            Head = Color3.fromRGB(255, 220, 95),
+            Head = Color3.new(1, 1, 1),
+            Skeleton = Color3.new(1, 1, 1),
             Name = Color3.fromRGB(245, 245, 250),
             Health = Color3.fromRGB(100, 230, 135),
             Distance = Color3.fromRGB(230, 235, 245),
@@ -11091,10 +11113,10 @@ end)()
             {name = "Синий", color = Color3.fromRGB(75, 115, 255)},
             {name = "Фиолетовый", color = Color3.fromRGB(185, 115, 255)},
             {name = "Розовый", color = Color3.fromRGB(255, 105, 195)},
-            {name = "Белый", color = Color3.fromRGB(245, 245, 250)},
+            {name = "Белый", color = Color3.new(1, 1, 1)},
             {name = "Серый", color = Color3.fromRGB(145, 153, 170)},
         }
-        local paletteIndex = {Tracer = 1, Box = 2, Head = 5, Name = 6, Health = 3, Distance = 6, ChamsFill = 2, ChamsOutline = 6, Suspect = 1}
+        local paletteIndex = {Tracer = 1, Box = 2, Head = 11, Skeleton = 11, Name = 6, Health = 3, Distance = 6, ChamsFill = 2, ChamsOutline = 6, Suspect = 1}
         Config.ESPColors = type(Config.ESPColors) == "table" and Config.ESPColors or {}
         for key, fallbackColor in pairs(ESPColors) do
             local saved = Config.ESPColors[key]
@@ -11252,9 +11274,42 @@ end)()
             end
         )
         espDistanceRange.OnRelease = SaveConfig
-        UI_TABS.ESP:Toggle("Линии до игроков", false, function(on)
+        UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
         end)
+        local tracerOriginOptions = {
+            {id = "Character", ru = "От персонажа", en = "From character"},
+            {id = "Cursor", ru = "От курсора", en = "From cursor"},
+            {id = "Bottom", ru = "От низа экрана", en = "From screen bottom"},
+            {id = "Center", ru = "От центра экрана", en = "From screen center"},
+        }
+        local function tracerOriginText()
+            for _, option in ipairs(tracerOriginOptions) do
+                if option.id == VFX.TracerOrigin then
+                    return Config.Language == "en" and option.en or option.ru
+                end
+            end
+            return "От низа экрана"
+        end
+        local tracerOriginButton
+        local function refreshTracerOriginButton()
+            tracerOriginButton.Text = VisualText("Начало трейсеров: ", "Tracer origin: ") .. tracerOriginText()
+        end
+        tracerOriginButton = UI_TABS.ESP:Button(
+            VisualText("Начало трейсеров: ", "Tracer origin: ") .. tracerOriginText(),
+            function()
+                local currentIndex = 1
+                for index, option in ipairs(tracerOriginOptions) do
+                    if option.id == VFX.TracerOrigin then currentIndex = index break end
+                end
+                VFX.TracerOrigin = tracerOriginOptions[currentIndex % #tracerOriginOptions + 1].id
+                Config.ESPTracerOrigin = VFX.TracerOrigin
+                refreshTracerOriginButton()
+                if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
+                SaveConfig()
+            end,
+            true
+        )
         UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
@@ -11686,7 +11741,7 @@ end)()
         for index = 1, #previewSkeletonR15Bones do
             previewSkeletonLines[index] = New("Frame", {
                 Name = "BaconSkeletonLine" .. index,
-                BackgroundColor3 = ESPColors.Box,
+                BackgroundColor3 = ESPColors.Skeleton,
                 BorderSizePixel = 0,
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Position = UDim2.fromOffset(0, 0),
@@ -11892,8 +11947,26 @@ end)()
             -- coordinates from the same preview projection as the box and other widgets.
             local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
             local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight) + groupOffset
-            local startX, startY = viewportSize.X * 0.5 + tracerOffset.X, viewportSize.Y - 29 + tracerOffset.Y
-            local endX, endY = centerX + tracerOffset.X, math.min(bottom + 3, viewportSize.Y - 26) + tracerOffset.Y
+            -- The preview viewport contains only the target Bacon model, not the local
+            -- player's avatar. Character origin is therefore represented at its lower edge.
+            local tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y - 29)
+            local tracerOriginMode = VFX.TracerOrigin or "Bottom"
+            if tracerOriginMode == "Center" then
+                tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
+            elseif tracerOriginMode == "Cursor" then
+                local cursorOk, cursorPoint = pcall(function()
+                    local mouse = LocalPlayer:GetMouse()
+                    return Vector2.new(mouse.X, mouse.Y) - preview.AbsolutePosition
+                end)
+                if cursorOk and cursorPoint
+                    and cursorPoint.X >= 0 and cursorPoint.X <= viewportSize.X
+                    and cursorPoint.Y >= 0 and cursorPoint.Y <= viewportSize.Y then
+                    tracerStart = cursorPoint
+                end
+            end
+            local endPoint = Vector2.new(centerX, math.min(bottom + 3, viewportSize.Y - 26))
+            local startX, startY = tracerStart.X + tracerOffset.X, tracerStart.Y + tracerOffset.Y
+            local endX, endY = endPoint.X + tracerOffset.X, endPoint.Y + tracerOffset.Y
             local dx, dy = endX - startX, endY - startY
             local length = math.max(8, math.sqrt(dx * dx + dy * dy))
             previewTracer.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -11901,8 +11974,8 @@ end)()
             previewTracer.Rotation = math.deg(math.atan2(-dx, dy))
             local tracerX, tracerY = (startX + endX) * 0.5, (startY + endY) * 0.5
             projectedBaseLayout.tracer = {
-                x = (viewportSize.X * 0.5 + centerX) * 0.5,
-                y = ((viewportSize.Y - 29) + math.min(bottom + 3, viewportSize.Y - 26)) * 0.5,
+                x = (tracerStart.X + endPoint.X) * 0.5,
+                y = (tracerStart.Y + endPoint.Y) * 0.5,
             }
             defaultLayout.tracer = {x = math.floor(projectedBaseLayout.tracer.x), y = math.floor(projectedBaseLayout.tracer.y)}
             if not (dragState and dragState.key == "tracer") then
@@ -12079,8 +12152,9 @@ end)()
         local previewAsSuspect = false
         refreshPreview = function()
             local previewColors = previewAsSuspect and {
-                Box = ESPColors.Suspect, Head = ESPColors.Suspect, Health = ESPColors.Suspect,
-                Distance = ESPColors.Suspect, Tracer = ESPColors.Suspect, Name = ESPColors.Suspect,
+                Box = ESPColors.Suspect, Head = ESPColors.Suspect, Skeleton = ESPColors.Suspect,
+                Health = ESPColors.Suspect, Distance = ESPColors.Suspect,
+                Tracer = ESPColors.Suspect, Name = ESPColors.Suspect,
             } or ESPColors
             previewBoxStroke.Color = previewColors.Box
             previewBoxStroke.Thickness = ESPBoxThickness
@@ -12098,7 +12172,7 @@ end)()
             previewHeadStroke.Color = previewColors.Head
             previewHeadStroke.Thickness = ESPHeadOutlineThickness
             for _, line in ipairs(previewSkeletonLines) do
-                line.BackgroundColor3 = previewColors.Box
+                line.BackgroundColor3 = previewColors.Skeleton or Color3.new(1, 1, 1)
             end
             previewHealth.BackgroundColor3 = Color3.new(1, 1, 1)
             previewHealthText.Text = "82/100"
@@ -12216,7 +12290,8 @@ end)()
         local colorTargets = {
             {key = "Tracer", label = "Линии"},
             {key = "Box", label = "Коробки"},
-            {key = "Head", label = "Точки головы"},
+            {key = "Head", label = "Обводка головы"},
+            {key = "Skeleton", label = "Скелет"},
             {key = "Name", label = "Ники"},
             {key = "Health", label = "HP"},
             {key = "Distance", label = "Дистанция"},
@@ -12232,7 +12307,7 @@ end)()
         UI_TABS.ESP.Order += 1
         local targetGrid = New("Frame", {
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            Size = UDim2.new(1, 0, 0, 102), LayoutOrder = UI_TABS.ESP.Order,
+            Size = UDim2.new(1, 0, 0, 138), LayoutOrder = UI_TABS.ESP.Order,
         }, paletteContainer)
         New("UIGridLayout", {
             CellSize = UDim2.new(0.333, -7, 0, 30),
