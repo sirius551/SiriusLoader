@@ -87,10 +87,10 @@ local isMobile = UIS.TouchEnabled and (
 )
 local Author = "@ESlor6270"
 
-local mobileMaxWidth = isMobile and math.max(240, bootViewport.X - 16) or nil
-local mobileMinWidth = isMobile and math.min(280, mobileMaxWidth) or nil
-local mobileMaxHeight = isMobile and math.max(280, bootViewport.Y - 72) or nil
-local mobileMinHeight = isMobile and math.min(320, mobileMaxHeight) or nil
+local mobileMaxWidth = isMobile and math.max(200, bootViewport.X - 16) or nil
+local mobileMinWidth = isMobile and math.min(240, mobileMaxWidth) or nil
+local mobileMaxHeight = isMobile and math.max(160, bootViewport.Y - 72) or nil
+local mobileMinHeight = isMobile and math.min(240, mobileMaxHeight) or nil
 local mobileDefaultWidth = isMobile and mobileMaxWidth or 420
 local mobileDefaultHeight = isMobile and math.max(mobileMinHeight, math.min(math.floor(bootViewport.Y * 0.78), mobileMaxHeight)) or 360
 local frameWidth = isMobile and mobileDefaultWidth or 760
@@ -295,6 +295,9 @@ else
     Config.Scale = math.clamp(tonumber(Config.Scale) or 1, 0.6, desktopBounds.scaleLimit)
 end
 Config.MenuWidth, Config.MenuHeight = frameWidth, frameHeight
+local mobilePreferredWidth = frameWidth
+local mobilePreferredHeight = frameHeight
+local mobileWidthAutoFit = isMobile and frameWidth >= mobileMaxWidth - 2
 local dashboardTwoColumns = dashboardMode and not isMobile and frameWidth >= 760
 
 -- Shared localization helper for every UI section.
@@ -3645,13 +3648,13 @@ local function CreateTab(name, icon)
             trackInputArea = New("Frame", {
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
-                Position = UDim2.new(0, 8, 0, 49),
-                Size = UDim2.new(1, -16, 0, 27),
+                Position = UDim2.new(0, 6, 0, 46),
+                Size = UDim2.new(1, -12, 0, 32),
                 Active = true,
             }, f)
             trackParent = trackInputArea
             trackPosition = UDim2.new(0, 4, 0.5, -3)
-            trackSize = UDim2.new(1, -8, 0, 6)
+            trackSize = UDim2.new(1, -8, 0, 7)
         end
         local track = New("Frame", {
             BackgroundColor3 = dashboardMode and Color3.fromRGB(55, 55, 70) or Color3.fromRGB(58, 65, 80),
@@ -3698,6 +3701,14 @@ local function CreateTab(name, icon)
         end
         function obj:Set(v, silent) setValue(v, silent) end
         function obj:Get() return value end
+        function obj:SetBounds(nextMin, nextMax)
+            nextMin = tonumber(nextMin) or min
+            nextMax = tonumber(nextMax) or max
+            if nextMax < nextMin then nextMin, nextMax = nextMax, nextMin end
+            min, max = nextMin, nextMax
+            obj.Min, obj.Max = min, max
+            setValue(value, true)
+        end
 
         valLabel.Focused:Connect(function()
             Tween(valLabel, 0.12, {BackgroundTransparency = 0}, Enum.EasingStyle.Quad)
@@ -3934,6 +3945,7 @@ local function CreateTab(name, icon)
             end
             notifyChange(silent)
         end
+        local choiceRowHeight = isMobile and 42 or 34
         local function renderOptions(list, searchBox, scroll, layout)
             for _, child in ipairs(scroll:GetChildren()) do
                 if child:IsA("TextButton") or child.Name == "SiriusChoiceEmpty" then
@@ -3950,7 +3962,7 @@ local function CreateTab(name, icon)
                     local row = New("TextButton", {
                         Name = "SiriusChoiceOption", BackgroundColor3 = chosen and Theme.Accent or Theme.Element,
                         BackgroundTransparency = chosen and 0.12 or 0.08, BorderSizePixel = 0,
-                        Size = UDim2.new(1, -6, 0, 34), LayoutOrder = order,
+                        Size = UDim2.new(1, -6, 0, choiceRowHeight), LayoutOrder = order,
                         Font = Enum.Font.GothamMedium, Text = (chosen and "✓  " or "    ") .. option.label,
                         TextColor3 = Theme.Text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
                         TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 904,
@@ -3978,7 +3990,7 @@ local function CreateTab(name, icon)
             if order == 0 then
                 local empty = New("TextLabel", {
                     Name = "SiriusChoiceEmpty",
-                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 34),
+                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, choiceRowHeight),
                     Font = Enum.Font.Gotham, Text = "Ничего не найдено",
                     TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 904,
                 }, scroll)
@@ -3988,10 +4000,13 @@ local function CreateTab(name, icon)
         local function openPopup()
             closePopup(true)
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
-            local width = math.min(360, math.max(210, viewport.X - 20))
-            local contentHeight = #values * 37 + 64
-            local viewportHeight = math.max(148, viewport.Y - 24)
-            local height = math.min(380, viewportHeight, math.max(148, contentHeight))
+            local popupMargin = isMobile and 10 or 20
+            local width = math.min(isMobile and 420 or 360,
+                math.max(isMobile and 200 or 210, viewport.X - popupMargin))
+            local contentHeight = #values * (choiceRowHeight + 3) + 64
+            local viewportHeight = math.max(128, viewport.Y - (isMobile and 20 or 24))
+            local height = math.min(isMobile and 420 or 380, viewportHeight,
+                math.max(isMobile and 128 or 148, contentHeight))
             local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
             local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
             if y + height > viewport.Y - 8 then
@@ -4016,7 +4031,7 @@ local function CreateTab(name, icon)
                 Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 32),
                 Font = Enum.Font.Gotham, Text = "", PlaceholderText = "Поиск...",
                 TextColor3 = Theme.Text, PlaceholderColor3 = Theme.SubText,
-                TextSize = 10, ClearTextOnFocus = false, ZIndex = 903,
+                TextSize = isMobile and 13 or 10, ClearTextOnFocus = false, ZIndex = 903,
             }, popup)
             Round(searchBox, 6)
             local scroll = New("ScrollingFrame", {
@@ -4041,7 +4056,9 @@ local function CreateTab(name, icon)
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             Tween(popupScale, 0.24, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             Tween(popupStroke, 0.24, {Transparency = 0.38}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-            searchBox:CaptureFocus()
+            -- Do not summon the mobile keyboard immediately: it covers the results.
+            -- The user can still tap the search box when they actually need to search.
+            if not isMobile then searchBox:CaptureFocus() end
         end
 
         chooseButton.MouseButton1Click:Connect(openPopup)
@@ -4145,7 +4162,7 @@ local function CreateTab(name, icon)
         local red, green, blue, alpha = unpackColor(defaultColor)
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 74), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 88 or 74), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(frame, 10)
         New("TextLabel", {
@@ -4162,7 +4179,7 @@ local function CreateTab(name, icon)
         New("UIStroke", {Color = Theme.Text, Transparency = 0.65, Thickness = 1}, swatch)
         local hexBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 31, 0, 7), Size = UDim2.new(0.57, -86, 0, 24),
+            Position = UDim2.new(0.43, 31, 0, 7), Size = UDim2.new(0.57, -86, 0, isMobile and 30 or 24),
             Font = Enum.Font.GothamBold, Text = string.format("#%02X%02X%02X", red, green, blue),
             TextColor3 = Theme.Text, TextSize = 10, ClearTextOnFocus = false,
         }, frame)
@@ -4170,7 +4187,7 @@ local function CreateTab(name, icon)
         local alphaBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
             AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 7),
-            Size = UDim2.fromOffset(46, 24), Font = Enum.Font.GothamBold,
+            Size = UDim2.fromOffset(46, isMobile and 30 or 24), Font = Enum.Font.GothamBold,
             Text = tostring(alpha), TextColor3 = Theme.SubText, TextSize = 10,
             ClearTextOnFocus = false,
         }, frame)
@@ -4178,7 +4195,8 @@ local function CreateTab(name, icon)
         local rgbBox = New("TextBox", {
             Name = "ColorPickerRGB",
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 0, 0, 39), Size = UDim2.new(0.57, -8, 0, 24),
+            Position = UDim2.new(0.43, 0, 0, isMobile and 45 or 39),
+            Size = UDim2.new(0.57, -8, 0, isMobile and 30 or 24),
             Font = Enum.Font.Gotham, Text = string.format("%d, %d, %d", red, green, blue),
             TextColor3 = Theme.SubText, TextSize = 10, ClearTextOnFocus = false,
             PlaceholderText = "R, G, B",
@@ -4262,7 +4280,7 @@ local function CreateTab(name, icon)
         if not table.find(choices, selected) then selected = choices[1] or "" end
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 72 or 58), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(frame, 10)
         New("TextLabel", {
@@ -4273,7 +4291,8 @@ local function CreateTab(name, icon)
         }, frame)
         local holder = New("Frame", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0, 8, 0, 24), Size = UDim2.new(1, -16, 0, 28),
+            Position = UDim2.new(0, 8, 0, isMobile and 28 or 24),
+            Size = UDim2.new(1, -16, 0, isMobile and 38 or 28),
         }, frame)
         Round(holder, 7)
         local buttons = {}
@@ -4301,7 +4320,7 @@ local function CreateTab(name, icon)
                 Position = UDim2.new((index - 1) / math.max(#choices, 1), 2, 0, 2),
                 Size = UDim2.new(1 / math.max(#choices, 1), -4, 1, -4),
                 Font = Enum.Font.GothamBold, Text = choiceLabels[choice] or choice, TextColor3 = Theme.SubText,
-                TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
+                TextSize = isMobile and 11 or 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
             }, holder)
             Round(button, 6)
             table.insert(buttons, {Value = choice, Button = button})
@@ -10995,7 +11014,7 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
 
     if not orbit then
         orbit = {}
-        for i = 1, 24 do
+        for i = 1, (isMobile and 16 or 24) do
             orbit[i] = New("Part", {
                 Name = "SiriusLoader_Orbit", Shape = Enum.PartType.Ball,
                 Size = Vector3.new(0.22, 0.22, 0.22), Material = Enum.Material.Neon,
@@ -11006,6 +11025,14 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
         VFXEffects.OrbitParts = orbit
     end
 
+    if isMobile then
+        local nextUpdate = (VFXEffects.OrbitUpdateClock or 0) + math.min(dt, 0.1)
+        if nextUpdate < (1 / 30) then
+            VFXEffects.OrbitUpdateClock = nextUpdate
+            return
+        end
+        VFXEffects.OrbitUpdateClock = nextUpdate % (1 / 30)
+    end
     orbitClock += math.min(dt, 0.05)
     local center = root.Position
     for i, part in ipairs(orbit) do
@@ -11022,7 +11049,8 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
 end))
 
 table.insert(VFXConns, RunService.RenderStepped:Connect(function()
-    if tick() - VFXLastStep < 0.025 then return end
+    local overlayInterval = isMobile and (1 / 30) or 0.025
+    if tick() - VFXLastStep < overlayInterval then return end
     VFXLastStep = tick()
     local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay)
     if overlayOk then
@@ -12701,12 +12729,12 @@ end)()
         UI_TABS.ESP.Order += 1
         local targetGrid = New("Frame", {
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            Size = UDim2.new(1, 0, 0, 138), LayoutOrder = UI_TABS.ESP.Order,
+            Size = UDim2.new(1, 0, 0, isMobile and 258 or 138), LayoutOrder = UI_TABS.ESP.Order,
         }, paletteContainer)
         New("UIGridLayout", {
-            CellSize = UDim2.new(0.333, -7, 0, 30),
+            CellSize = isMobile and UDim2.new(0.5, -5, 0, 38) or UDim2.new(0.333, -7, 0, 30),
             CellPadding = UDim2.new(0, 7, 0, 6),
-            FillDirectionMaxCells = 3,
+            FillDirectionMaxCells = isMobile and 2 or 3,
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, targetGrid)
         local function refreshTargetButtons()
@@ -12753,12 +12781,12 @@ end)()
         UI_TABS.ESP.Order += 1
         local paletteGrid = New("Frame", {
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            Size = UDim2.new(1, 0, 0, 66), LayoutOrder = UI_TABS.ESP.Order,
+            Size = UDim2.new(1, 0, 0, isMobile and 132 or 66), LayoutOrder = UI_TABS.ESP.Order,
         }, paletteContainer)
         New("UIGridLayout", {
-            CellSize = UDim2.new(0.166, -7, 0, 28),
+            CellSize = isMobile and UDim2.new(0.25, -7, 0, 38) or UDim2.new(0.166, -7, 0, 28),
             CellPadding = UDim2.new(0, 7, 0, 7),
-            FillDirectionMaxCells = 6,
+            FillDirectionMaxCells = isMobile and 4 or 6,
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, paletteGrid)
         for index, entry in ipairs(palette) do
@@ -19811,14 +19839,99 @@ local sW = UI_TABS.Settings:Slider("Ширина меню", menuWidthMinimum,
     Config.MenuWidth = frameWidth
     Tween(MainFrame, 0.18, {Size = UDim2.new(0, frameWidth, 0, MainFrame.Size.Y.Offset)})
 end)
-sW.OnRelease = function() SaveConfig() ClampFrameToScreen(MainFrame) end
+sW.OnRelease = function()
+    if isMobile then
+        mobilePreferredWidth = frameWidth
+        mobileWidthAutoFit = frameWidth >= mobileMaxWidth - 2
+    end
+    SaveConfig()
+    ClampFrameToScreen(MainFrame)
+end
 local sH = UI_TABS.Settings:Slider("Высота меню", isMobile and mobileMinHeight or 340,
     isMobile and mobileMaxHeight or desktopBounds.maxHeight, frameHeight, function(v)
     frameHeight = math.floor(v)
     Config.MenuHeight = frameHeight
     if not minimized then Tween(MainFrame, 0.18, {Size = UDim2.new(0, frameWidth, 0, frameHeight)}) end
 end)
-sH.OnRelease = function() SaveConfig() ClampFrameToScreen(MainFrame) end
+sH.OnRelease = function()
+    if isMobile then mobilePreferredHeight = frameHeight end
+    SaveConfig()
+    ClampFrameToScreen(MainFrame)
+end
+
+if isMobile then
+    local mobileViewportConn
+    local mobileCameraConn
+
+    local function refreshMobileViewport()
+        local camera = workspace.CurrentCamera
+        if not camera or not MainFrame or not MainFrame.Parent then return end
+        local viewport = camera.ViewportSize
+        if viewport.X < 160 or viewport.Y < 160 then return end
+
+        local oldMaxWidth = mobileMaxWidth
+        mobileMaxWidth = math.max(200, viewport.X - 16)
+        mobileMinWidth = math.min(240, mobileMaxWidth)
+        mobileMaxHeight = math.max(160, viewport.Y - 72)
+        mobileMinHeight = math.min(240, mobileMaxHeight)
+        mobileDefaultWidth = mobileMaxWidth
+        mobileDefaultHeight = math.clamp(math.floor(viewport.Y * 0.78), mobileMinHeight, mobileMaxHeight)
+
+        if mobileWidthAutoFit or frameWidth >= oldMaxWidth - 2 then
+            frameWidth = mobileMaxWidth
+            mobileWidthAutoFit = true
+        else
+            frameWidth = math.clamp(mobilePreferredWidth, mobileMinWidth, mobileMaxWidth)
+        end
+        frameHeight = math.clamp(
+            math.max(mobilePreferredHeight, math.floor(viewport.Y * 0.78)),
+            mobileMinHeight,
+            mobileMaxHeight
+        )
+
+        bootViewport = viewport
+        Config.MenuWidth, Config.MenuHeight = frameWidth, frameHeight
+        sW:SetBounds(mobileMinWidth, mobileMaxWidth)
+        sH:SetBounds(mobileMinHeight, mobileMaxHeight)
+        sW:Set(frameWidth, true)
+        sH:Set(frameHeight, true)
+
+        local fitScale = math.min(
+            1,
+            (viewport.X - 16) / math.max(frameWidth, 1),
+            (viewport.Y - 72) / math.max(frameHeight, 1)
+        )
+        MainScale.Scale = math.min(Config.Scale or 1, fitScale)
+        local targetHeight = minimized and MainFrame.Size.Y.Offset or frameHeight
+        MainFrame.Size = UDim2.fromOffset(frameWidth, targetHeight)
+        MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+        NotifyHolder.Size = UDim2.new(0, math.max(180, math.min(300, viewport.X - 24)), 1, -70)
+        task.defer(function()
+            if MainFrame and MainFrame.Parent then ClampFrameToScreen(MainFrame) end
+        end)
+    end
+
+    local function bindMobileCamera(camera)
+        if mobileViewportConn then
+            pcall(function() mobileViewportConn:Disconnect() end)
+            mobileViewportConn = nil
+        end
+        if camera then
+            mobileViewportConn = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshMobileViewport)
+        end
+        refreshMobileViewport()
+    end
+
+    bindMobileCamera(workspace.CurrentCamera)
+    mobileCameraConn = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindMobileCamera(workspace.CurrentCamera)
+    end)
+    OnUnload(function()
+        if mobileViewportConn then mobileViewportConn:Disconnect() mobileViewportConn = nil end
+        if mobileCameraConn then mobileCameraConn:Disconnect() mobileCameraConn = nil end
+    end)
+end
+
 local notificationsToggle = UI_TABS.Settings:Toggle("Уведомления", Config.Notifications, function(v) Config.Notifications = v SaveConfig() end)
 
 UI_TABS.Settings:Section("Обои и фон")
