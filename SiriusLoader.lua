@@ -296,7 +296,7 @@ else
 end
 Config.MenuWidth, Config.MenuHeight = frameWidth, frameHeight
 local mobilePreferredWidth = frameWidth
-local mobilePreferredHeight = frameHeight
+local mobilePreferredHeightRatio = frameHeight / math.max(bootViewport.Y, 1)
 local mobileWidthAutoFit = isMobile and frameWidth >= mobileMaxWidth - 2
 local dashboardTwoColumns = dashboardMode and not isMobile and frameWidth >= 760
 
@@ -19854,7 +19854,10 @@ local sH = UI_TABS.Settings:Slider("Высота меню", isMobile and mobileM
     if not minimized then Tween(MainFrame, 0.18, {Size = UDim2.new(0, frameWidth, 0, frameHeight)}) end
 end)
 sH.OnRelease = function()
-    if isMobile then mobilePreferredHeight = frameHeight end
+    if isMobile then
+        local viewportHeight = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or bootViewport.Y
+        mobilePreferredHeightRatio = frameHeight / math.max(viewportHeight, 1)
+    end
     SaveConfig()
     ClampFrameToScreen(MainFrame)
 end
@@ -19884,7 +19887,7 @@ if isMobile then
             frameWidth = math.clamp(mobilePreferredWidth, mobileMinWidth, mobileMaxWidth)
         end
         frameHeight = math.clamp(
-            math.max(mobilePreferredHeight, math.floor(viewport.Y * 0.78)),
+            math.floor(mobilePreferredHeightRatio * viewport.Y),
             mobileMinHeight,
             mobileMaxHeight
         )
