@@ -2372,34 +2372,57 @@ local function BeginBindCapture(onKey, onTimeout)
 end
 
 local function AttachBind(parent, id, action, pos, toggleObject, displayName)
-    if isMobile then return nil end
-    Actions[id] = action
-    BindToggleObjects[id] = toggleObject
+    local desktop = not isMobile
+    if desktop then
+        Actions[id] = action
+        BindToggleObjects[id] = toggleObject
+    end
+
     local saved = Config.Binds[id]
-    if not ParseBindName(saved) then
+    if desktop and not ParseBindName(saved) then
         saved = nil
         Config.Binds[id] = nil
     end
+
     local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
         or (toggleObject and "Toggle" or "Press")
-    Config.BindModes[id] = mode
-    if toggleObject and mode == "Always" then
+    if desktop and toggleObject and mode == "Press" then
+        -- Toggle rows expose only the three useful state modes inline.
+        mode = "Toggle"
+    end
+    if desktop then Config.BindModes[id] = mode end
+
+    if desktop and toggleObject and mode == "Always" then
         task.defer(function()
             if not Unloading and toggleObject:Get() ~= true then
                 pcall(function() toggleObject:Set(true) end)
             end
         end)
     end
-    local chip = New("TextButton", {
-        Name = "SiriusBindChip",
-        BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
-        AnchorPoint = Vector2.new(1, 0.5), Position = pos, Size = UDim2.new(0, 46, 0, 20),
-        Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
-        Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
-    }, parent)
-    Round(chip, 5)
+
+    local chip
+    if desktop then
+        local chipPosition = toggleObject and UDim2.new(1, -132, 0.5, 0) or pos
+        chip = New("TextButton", {
+            Name = "SiriusBindChip",
+            BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
+            AnchorPoint = Vector2.new(1, 0.5), Position = chipPosition, Size = UDim2.new(0, 46, 0, 20),
+            Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
+            Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
+        }, parent)
+        Round(chip, 5)
+    end
+
     if toggleObject then
-        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -112, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
+        -- Keep the favorite star on touch devices; only keyboard controls disappear.
+        local pinPosition = desktop and UDim2.new(1, -54, 0.5, 0) or UDim2.new(1, -62, 0.5, 0)
+        local pin = New("TextButton", {
+            BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1, 0.5), Position = pinPosition,
+            Size = UDim2.new(0, 24, 0, 20),
+            Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent,
+            Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
+        }, parent)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
             if PinnedWidgets[id] then
@@ -2412,32 +2435,70 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
             end
             RefreshPinnedPanel()
         end)
-    end
-    chip.MouseButton1Click:Connect(function()
-        if Listening then return end
-        chip.Text = "..."
-        local started = BeginBindCapture(function(keyName)
-            if keyName then
-                local modifiers = {}
-                if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
-                if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
-                if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
-                table.insert(modifiers, keyName)
-                keyName = table.concat(modifiers, "+")
-            end
-            Config.Binds[id] = keyName
-            chip.Text = keyName and string.sub(keyName, 1, 8) or "—"
-            SaveConfig()
-        end, function()
-            local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
-            Notify("Назначение бинда", "Время ожидания истекло. Нажми на кнопку бинда и выбери клавишу ещё раз.", 3)
-        end)
-        if not started then
-            local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+
+        if desktop then
+            local modeButton = New("TextButton", {
+                Name = "SiriusBindMode",
+                BackgroundColor3 = Theme.Top, BorderSizePixel = 0, AutoButtonColor = false,
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -84, 0.5, 0),
+                Size = UDim2.new(0, 40, 0, 20),
+                Font = Enum.Font.GothamBold, Text = mode, TextColor3 = Theme.Text,
+                TextSize = 8, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
+            }, parent)
+            Round(modeButton, 5)
+
+            local modeChoices = {"Toggle", "Hold", "Always"}
+            modeButton.MouseButton1Click:Connect(function()
+                local oldMode = mode
+                local index = table.find(modeChoices, mode) or 1
+                mode = modeChoices[index % #modeChoices + 1]
+
+                HeldBinds[id] = nil
+                if oldMode ~= mode then
+                    pcall(function() toggleObject:Set(false) end)
+                end
+                Config.BindModes[id] = mode
+                if mode == "Always" then
+                    pcall(function() toggleObject:Set(true) end)
+                end
+
+                modeButton.Text = mode
+                modeButton.BackgroundColor3 = mode == "Always" and Theme.Accent or Theme.Top
+                modeButton.TextColor3 = mode == "Always" and Color3.new(1, 1, 1) or Theme.Text
+                SaveConfig()
+            end)
+            modeButton.BackgroundColor3 = mode == "Always" and Theme.Accent or Theme.Top
+            modeButton.TextColor3 = mode == "Always" and Color3.new(1, 1, 1) or Theme.Text
         end
-    end)
+    end
+
+    if desktop and chip then
+        chip.MouseButton1Click:Connect(function()
+            if Listening then return end
+            chip.Text = "..."
+            local started = BeginBindCapture(function(keyName)
+                if keyName then
+                    local modifiers = {}
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
+                    table.insert(modifiers, keyName)
+                    keyName = table.concat(modifiers, "+")
+                end
+                Config.Binds[id] = keyName
+                chip.Text = keyName and string.sub(keyName, 1, 8) or "—"
+                SaveConfig()
+            end, function()
+                local current = Config.Binds[id]
+                chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+                Notify("Назначение бинда", "Время ожидания истекло. Нажми на кнопку бинда и выбери клавишу ещё раз.", 3)
+            end)
+            if not started then
+                local current = Config.Binds[id]
+                chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+            end
+        end)
+    end
     return chip
 end
 
@@ -3584,7 +3645,7 @@ local function CreateTab(name, icon)
         New("TextLabel", {
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0, 3),
-            Size = UDim2.new(1, -148, 1, -6),
+            Size = isMobile and UDim2.new(1, -106, 1, -6) or UDim2.new(1, -198, 1, -6),
             Font = Enum.Font.GothamMedium, Text = text,
             TextColor3 = Theme.Text, TextSize = isMobile and 11 or 11,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
@@ -20609,67 +20670,27 @@ local keyBtn
 local function MenuKeyDisplay()
     return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or "не назначена")
 end
-keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
-    if Listening then return end
-    keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
-    local started = BeginBindCapture(function(keyName)
-        Config.ToggleKey = keyName or ""
-        keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
-        SaveConfig()
-    end, function()
-        keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
-        Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
-    end)
-    if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
-end, true)
+if not isMobile then
+    keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
+        if Listening then return end
+        keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
+        local started = BeginBindCapture(function(keyName)
+            Config.ToggleKey = keyName or ""
+            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            SaveConfig()
+        end, function()
+            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
+        end)
+        if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
+    end, true)
+else
+    UI_TABS.Settings:Label("На телефоне меню открывается плавающей кнопкой.")
+end
 local StopBindHUD = function() end
 if not isMobile then
-UI_TABS.Settings:Section("Расширенные бинды")
-UI_TABS.Settings:Label("Press — действие при нажатии. Hold — включено, пока держишь клавишу. Toggle — переключение. Always — постоянно включено.")
-local bindChoices = {}
-for id in pairs(Actions) do table.insert(bindChoices, id) end
-table.sort(bindChoices)
-local selectedBindId = bindChoices[1] or ""
-local bindChoice
-local bindModeChoice
-local function refreshBindModeChoices()
-    local options = BindToggleObjects[selectedBindId]
-        and {"Press", "Hold", "Toggle", "Always"} or {"Press"}
-    if bindModeChoice then
-        bindModeChoice:SetOptions(options)
-        bindModeChoice:Set(Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"), true)
-    end
-end
-bindModeChoice = UI_TABS.Settings:Dropdown("Режим бинда", {"Press", "Hold", "Toggle", "Always"},
-    Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"),
-    function(value)
-        if selectedBindId == "" then return end
-        local oldMode = Config.BindModes[selectedBindId]
-        local object = BindToggleObjects[selectedBindId]
-        if object and (oldMode == "Always" or oldMode == "Hold") and value ~= oldMode then
-            object:Set(false)
-        end
-        Config.BindModes[selectedBindId] = value
-        if object and value == "Always" then object:Set(true) end
-        HeldBinds[selectedBindId] = nil
-        SaveConfig()
-    end)
-bindChoice = UI_TABS.Settings:Dropdown("Функция", bindChoices, selectedBindId, function(value)
-    selectedBindId = value
-    refreshBindModeChoices()
-end)
-UI_TABS.Settings:Button("Сбросить режим бинда", function()
-    if selectedBindId == "" then return end
-    local defaultMode = BindToggleObjects[selectedBindId] and "Toggle" or "Press"
-    local object = BindToggleObjects[selectedBindId]
-    if object and (Config.BindModes[selectedBindId] == "Always" or Config.BindModes[selectedBindId] == "Hold") then
-        object:Set(false)
-    end
-    Config.BindModes[selectedBindId] = defaultMode
-    HeldBinds[selectedBindId] = nil
-    bindModeChoice:Set(defaultMode, true)
-    SaveConfig()
-end, true)
+UI_TABS.Settings:Section("Режимы биндов")
+UI_TABS.Settings:Label("Режим Toggle / Hold / Always меняется кнопкой рядом с биндом каждой функции.")
 
 UI_TABS.Settings:Section("HUD активных биндов")
 local bindHudGui, bindHudConn
