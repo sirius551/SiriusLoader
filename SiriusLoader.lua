@@ -5528,7 +5528,420 @@ local UI_TABS = {
     Settings = CreateTab("Settings", "⚙"),
     Extras = CreateTab("Extras", "✨"),
     Configs = CreateTab("Configs", "💾"),
+    AI = CreateTab("AI", "✦"),
 }
+
+-- ==================== AI ASSISTANT ====================
+;(function()
+    local providers = {
+        OpenAI = {
+            endpoint = "https://api.openai.com/v1/responses",
+            model = "gpt-6.2-sol",
+            kind = "responses",
+        },
+        Gemini = {
+            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/",
+            model = "gemini-3.8-flash",
+            kind = "gemini",
+        },
+        Claude = {
+            endpoint = "https://api.anthropic.com/v1/messages",
+            model = "claude-sonnet-5-5",
+            kind = "anthropic",
+        },
+        OpenRouter = {
+            endpoint = "https://openrouter.ai/api/v1/chat/completions",
+            model = "openrouter/auto",
+            kind = "openrouter",
+        },
+    }
+
+    local selectedProvider = "OpenAI"
+    local providerKeys = {}
+    local modelByProvider = {}
+    local history = {}
+    local transcriptLines = {}
+    local isSending = false
+    local systemInstruction = "You are SiriusLoader AI Assistant. Be helpful, clear and concise. Do not claim you can control the game or execute actions."
+
+    for name, data in pairs(providers) do
+        modelByProvider[name] = data.model
+    end
+
+    local function trim(value)
+        return tostring(value or ""):match("^%s*(.-)%s*$") or ""
+    end
+
+    local function endpointFor(providerName, modelName)
+        local data = providers[providerName]
+        if not data then return "" end
+        if data.kind == "gemini" then
+            return data.endpoint .. modelName .. ":generateContent"
+        end
+        return data.endpoint
+    end
+
+    local function setStatus(message, isError)
+        statusLabel.Text = tostring(message or "")
+        statusLabel.TextColor3 = isError and Color3.fromRGB(245, 105, 112) or Theme.SubText
+    end
+
+    local function renderTranscript()
+        transcriptBox.Text = #transcriptLines > 0
+            and table.concat(transcriptLines, "\n\n")
+            or VisualText("Здесь появятся сообщения. Введи вопрос и нажми «Отправить».",
+                "Messages will appear here. Enter a prompt and press Send.")
+    end
+
+    local function addTranscript(role, content, providerName)
+        local heading
+        if role == "user" then
+            heading = VisualText("ТЫ", "YOU")
+        else
+            heading = tostring(providerName or selectedProvider) .. " · AI"
+        end
+        table.insert(transcriptLines, heading .. "\n" .. tostring(content or ""))
+        while #transcriptLines > 12 do table.remove(transcriptLines, 1) end
+        renderTranscript()
+    end
+
+    local function requestFunction()
+        local candidates = {
+            ExecutorEnv.syn and ExecutorEnv.syn.request,
+            ExecutorEnv.http and ExecutorEnv.http.request,
+            http and http.request,
+            http_request,
+            request,
+        }
+        for _, candidate in ipairs(candidates) do
+            if type(candidate) == "function" then return candidate end
+        end
+        return nil
+    end
+
+    local function encodeJson(value)
+        local ok, encoded = pcall(function()
+            return HttpService:JSONEncode(value)
+        end)
+        if not ok then error("JSON encode failed: " .. tostring(encoded)) end
+        return encoded
+    end
+
+    local function decodeJson(value)
+        local ok, decoded = pcall(function()
+            return HttpService:JSONDecode(value)
+        end)
+        if ok and type(decoded) == "table" then return decoded end
+        return nil
+    end
+
+    local function apiErrorMessage(decoded, body, status)
+        if type(decoded) == "table" then
+            local err = decoded.error
+            if type(err) == "table" then
+                return tostring(err.message or err.type or err.code or ("HTTP " .. tostring(status)))
+            elseif type(err) == "string" and err ~= "" then
+                return err
+            end
+            if type(decoded.message) == "string" and decoded.message ~= "" then
+                return decoded.message
+            end
+        end
+        local snippet = tostring(body or ""):sub(1, 280)
+        if snippet == "" then snippet = "empty response body" end
+        return "HTTP " .. tostring(status or "?") .. ": " .. snippet
+    end
+
+    local function appendResponseText(parts, value)
+        if type(value) == "string" and value ~= "" then
+            table.insert(parts, value)
+        elseif type(value) == "table" then
+            if type(value.text) == "string" and value.text ~= "" then
+                table.insert(parts, value.text)
+            elseif type(value.content) == "string" and value.content ~= "" then
+                table.insert(parts, value.content)
+            end
+        end
+    end
+
+    local function extractResponseText(providerName, decoded)
+        local parts = {}
+        if providerName == "OpenAI" then
+            appendResponseText(parts, decoded.output_text)
+            for _, item in ipairs(decoded.output or {}) do
+                if type(item) == "table" then
+                    for _, part in ipairs(item.content or {}) do
+                        if type(part) == "table" and (part.type == "output_text" or part.type == "text") then
+                            appendResponseText(parts, part.text)
+                        end
+                    end
+                end
+            end
+        elseif providerName == "Gemini" then
+            local candidate = decoded.candidates and decoded.candidates[1]
+            local content = candidate and candidate.content
+            for _, part in ipairs((content and content.parts) or {}) do
+                if type(part) == "table" and not part.thought then
+                    appendResponseText(parts, part.text)
+                end
+            end
+            if #parts == 0 and candidate and candidate.finishReason then
+                return nil, "Gemini завершил ответ без текста: " .. tostring(candidate.finishReason)
+            end
+        elseif providerName == "Claude" then
+            for _, part in ipairs(decoded.content or {}) do
+                if type(part) == "table" and part.type == "text" then
+                    appendResponseText(parts, part.text)
+                end
+            end
+        elseif providerName == "OpenRouter" then
+            local choice = decoded.choices and decoded.choices[1]
+            local content = choice and choice.message and choice.message.content
+            appendResponseText(parts, content)
+            if type(content) == "table" then
+                for _, part in ipairs(content) do appendResponseText(parts, part) end
+            end
+        end
+        local result = table.concat(parts, "\n")
+        if result == "" then
+            return nil, "Провайдер вернул пустой ответ. Проверь модель и формат ответа."
+        end
+        return result
+    end
+
+    local function buildRequest(providerName, modelName, messages)
+        local data = providers[providerName]
+        local payload, headers = {}, {["Content-Type"] = "application/json"}
+        if data.kind == "responses" then
+            payload = {
+                model = modelName,
+                input = {},
+                instructions = systemInstruction,
+                max_output_tokens = 1024,
+            }
+            for _, message in ipairs(messages) do
+                table.insert(payload.input, {role = message.role, content = message.content})
+            end
+            headers.Authorization = "Bearer " .. providerKeys[providerName]
+        elseif data.kind == "gemini" then
+            payload = {
+                systemInstruction = {parts = {{text = systemInstruction}}},
+                contents = {},
+                generationConfig = {maxOutputTokens = 1024},
+            }
+            for _, message in ipairs(messages) do
+                table.insert(payload.contents, {
+                    role = message.role == "assistant" and "model" or "user",
+                    parts = {{text = message.content}},
+                })
+            end
+            headers["x-goog-api-key"] = providerKeys[providerName]
+        elseif data.kind == "anthropic" then
+            payload = {
+                model = modelName,
+                max_tokens = 1024,
+                system = systemInstruction,
+                messages = {},
+            }
+            for _, message in ipairs(messages) do
+                table.insert(payload.messages, {role = message.role, content = message.content})
+            end
+            headers["x-api-key"] = providerKeys[providerName]
+            headers["anthropic-version"] = "2023-06-01"
+        else
+            payload = {
+                model = modelName,
+                messages = {{role = "system", content = systemInstruction}},
+                max_tokens = 1024,
+            }
+            for _, message in ipairs(messages) do
+                table.insert(payload.messages, {role = message.role, content = message.content})
+            end
+            headers.Authorization = "Bearer " .. providerKeys[providerName]
+        end
+        return endpointFor(providerName, modelName), headers, payload
+    end
+
+    local function performRequest(providerName, modelName, messages)
+        local req = requestFunction()
+        if not req then
+            error(VisualText("Executor не предоставляет HTTP request. Нужен executor с поддержкой POST-запросов.",
+                "This executor does not expose HTTP request. A POST-capable executor is required."))
+        end
+        if providerName == "Gemini" and not modelName:match("^[%w%._%-]+$") then
+            error("Gemini model ID contains unsupported URL characters.")
+        end
+        local url, headers, payload = buildRequest(providerName, modelName, messages)
+        local okEncode, body = pcall(encodeJson, payload)
+        if not okEncode then error(body) end
+        local ok, response = pcall(req, {
+            Url = url,
+            Method = "POST",
+            Headers = headers,
+            Body = body,
+        })
+        if not ok then error("HTTP request failed: " .. tostring(response)) end
+        if type(response) ~= "table" then error("Executor returned an invalid HTTP response.") end
+        local status = tonumber(response.StatusCode or response.Status or response.status_code) or 0
+        local responseBody = response.Body or response.body or response.ResponseBody or ""
+        if type(responseBody) ~= "string" then responseBody = tostring(responseBody) end
+        local decoded = decodeJson(responseBody)
+        if status < 200 or status >= 300 then
+            error(apiErrorMessage(decoded, responseBody, status))
+        end
+        if not decoded then error("API returned invalid JSON: " .. responseBody:sub(1, 220)) end
+        local answer, parseError = extractResponseText(providerName, decoded)
+        if not answer then
+            error(parseError or apiErrorMessage(decoded, responseBody, status))
+        end
+        return answer
+    end
+
+    local function changeProvider(nextProvider)
+        if not providers[nextProvider] then return end
+        selectedProvider = nextProvider
+        modelByProvider[nextProvider] = modelByProvider[nextProvider] or providers[nextProvider].model
+        modelInput.Text = modelByProvider[nextProvider]
+        endpointLabel.Text = VisualText("API endpoint: ", "API endpoint: ") .. endpointFor(nextProvider, modelByProvider[nextProvider])
+        keyStatusLabel.Text = providerKeys[nextProvider]
+            and VisualText("Токен загружен в память для ", "Token is in memory for ") .. nextProvider
+            or VisualText("Токен не задан для ", "No token set for ") .. nextProvider
+        setStatus(VisualText("Провайдер: ", "Provider: ") .. nextProvider, false)
+    end
+
+    UI_TABS.AI:Section(VisualText("Подключение", "Connection"))
+    UI_TABS.AI:Label(VisualText(
+        "Выбери провайдера, вставь свой API-токен и укажи модель. URL каждого API уже настроен.",
+        "Choose a provider, enter your API token and set a model. Each API URL is preconfigured."
+    ))
+    local providerDropdown = UI_TABS.AI:Dropdown(
+        VisualText("AI-провайдер", "AI provider"),
+        {"OpenAI", "Gemini", "Claude", "OpenRouter"},
+        selectedProvider,
+        changeProvider
+    )
+    local modelInput = UI_TABS.AI:Input(
+        VisualText("Модель", "Model"),
+        "gpt-6.2-sol / gemini-3.8-flash / ...",
+        function(value)
+            local modelName = trim(value)
+            if modelName ~= "" then modelByProvider[selectedProvider] = modelName end
+            endpointLabel.Text = VisualText("API endpoint: ", "API endpoint: ")
+                .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
+        end
+    )
+    modelInput.Text = modelByProvider[selectedProvider]
+    local endpointLabel = UI_TABS.AI:Label("API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider]))
+    local keyStatusLabel = UI_TABS.AI:Label(VisualText("Токен не задан для OpenAI", "No token set for OpenAI"))
+    local tokenInput
+    tokenInput = UI_TABS.AI:Input(
+        VisualText("API-токен · только на этот запуск", "API token · this session only"),
+        VisualText("Вставь токен и нажми Enter", "Paste token and press Enter"),
+        function(value)
+            local token = trim(value)
+            if token ~= "" then
+                providerKeys[selectedProvider] = token
+                keyStatusLabel.Text = VisualText("Токен загружен в память для ", "Token is in memory for ") .. selectedProvider
+                setStatus(VisualText("Токен принят. Он не записывается в конфиг.", "Token accepted. It is not written to config."), false)
+            end
+            if tokenInput then tokenInput.Text = "" end
+        end
+    )
+    tokenInput.ClearTextOnFocus = false
+
+    UI_TABS.AI:Label(VisualText(
+        "Токен хранится только в памяти до выгрузки скрипта. Не отправляй его другим людям и не публикуй в коде.",
+        "The token stays in memory until the script unloads. Never share it or publish it in code."
+    ))
+    UI_TABS.AI:Button(VisualText("Забыть токен текущего провайдера", "Forget current provider token"), function()
+        providerKeys[selectedProvider] = nil
+        keyStatusLabel.Text = VisualText("Токен не задан для ", "No token set for ") .. selectedProvider
+        setStatus(VisualText("Токен удалён из памяти.", "Token cleared from memory."), false)
+    end, true)
+
+    UI_TABS.AI:Section(VisualText("Чат", "Chat"))
+    local transcriptBox = UI_TABS.AI:CodeBox(
+        VisualText("История диалога", "Conversation history"), 230
+    )
+    transcriptBox.TextEditable = false
+    transcriptBox.TextColor3 = Theme.Text
+    transcriptBox.TextSize = 12
+    transcriptBox.ClearTextOnFocus = false
+    local promptBox = UI_TABS.AI:CodeBox(
+        VisualText("Напиши сообщение и нажми «Отправить»", "Write a message and press Send"), 92
+    )
+    promptBox.TextEditable = true
+    promptBox.TextColor3 = Theme.Text
+    promptBox.TextSize = 13
+    promptBox.ClearTextOnFocus = false
+    local statusLabel = UI_TABS.AI:Label(VisualText("Готов к запросу.", "Ready."))
+    local sendButton
+    local function sendMessage()
+        if isSending then return end
+        local prompt = trim(promptBox.Text)
+        if prompt == "" then
+            setStatus(VisualText("Сначала введи сообщение.", "Enter a message first."), true)
+            return
+        end
+        if #prompt > 8000 then
+            setStatus(VisualText("Сообщение слишком длинное. Лимит: 8000 символов.", "Message too long. Limit: 8000 characters."), true)
+            return
+        end
+        local token = providerKeys[selectedProvider]
+        if not token or token == "" then
+            setStatus(VisualText("Сначала добавь API-токен для выбранного провайдера.", "Add an API token for the selected provider first."), true)
+            return
+        end
+        local modelName = trim(modelByProvider[selectedProvider] or "")
+        if modelName == "" then
+            setStatus(VisualText("Укажи ID модели.", "Enter a model ID."), true)
+            return
+        end
+        local messages = {}
+        for _, message in ipairs(history) do
+            table.insert(messages, {role = message.role, content = message.content})
+        end
+        table.insert(messages, {role = "user", content = prompt})
+        isSending = true
+        sendButton.Text = VisualText("ОТПРАВКА...", "SENDING...")
+        setStatus(VisualText("Отправляю запрос в ", "Sending request to ") .. selectedProvider .. "...", false)
+        task.spawn(function()
+            local providerUsed = selectedProvider
+            local modelUsed = modelName
+            local ok, answer = pcall(performRequest, providerUsed, modelUsed, messages)
+            if ok then
+                table.insert(history, {role = "user", content = prompt})
+                table.insert(history, {role = "assistant", content = answer})
+                while #history > 12 do table.remove(history, 1) end
+                addTranscript("user", prompt, providerUsed)
+                addTranscript("assistant", answer, providerUsed)
+                promptBox.Text = ""
+                setStatus(VisualText("Ответ получен от ", "Response received from ") .. providerUsed .. " · " .. modelUsed, false)
+            else
+                setStatus(VisualText("Ошибка API: ", "API error: ") .. tostring(answer), true)
+                Notify(VisualText("AI · ошибка", "AI · error"), tostring(answer), 5, true)
+            end
+            isSending = false
+            sendButton.Text = VisualText("ОТПРАВИТЬ", "SEND")
+        end)
+    end
+    sendButton = UI_TABS.AI:Button(VisualText("ОТПРАВИТЬ", "SEND"), sendMessage, true)
+    UI_TABS.AI:Button(VisualText("Очистить историю", "Clear conversation"), function()
+        if isSending then return end
+        table.clear(history)
+        table.clear(transcriptLines)
+        renderTranscript()
+        setStatus(VisualText("История очищена.", "Conversation cleared."), false)
+    end, true)
+    renderTranscript()
+    endpointLabel.Text = "API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
+    OnUnload(function()
+        table.clear(providerKeys)
+        table.clear(history)
+        table.clear(transcriptLines)
+        isSending = false
+    end)
+end)()
 
 -- ==================== TARGET MODULE ====================
 ;(function()
