@@ -1,9 +1,9 @@
 SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
-Generated tests link to current source by exact marker-delimited block extraction; guarded fixtures fail on drift.
-Tests run: 18 of 18; failed: 0
-Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; dropdown state/placement; RGB/alpha input; ApplyAccent; LocalizeText; ParseBindName; SnapshotState; ApplySnapshot; SaveProfile; LoadProfile
+Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
+Tests run: 19 of 19; failed: 0
+Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
@@ -15,24 +15,13 @@ TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body 
 TRACE results/alpha-input-source.luau <- SiriusLoader.lua: alphaBox.FocusLost callback through before color widget registration [fresh extract]
 TRACE results/bind-parser-source.luau <- SiriusLoader.lua: ParseBindName function body [fresh extract]
 TRACE results/localization-source.luau <- SiriusLoader.lua: LocalizeText function body [fresh extract]
-TRACE results/profile-memory-source.luau <- SiriusLoader.lua: SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]
-TRACE guarded copies: parseHex, ProfilePath [exact-body match required]
+TRACE results/language-setup-source.luau <- SiriusLoader.lua: SetupLang function body [fresh extract]
+TRACE results/color-input-source.luau <- SiriusLoader.lua: ColorPicker parseHex function body [fresh extract]
+TRACE results/profile-memory-source.luau <- SiriusLoader.lua: LoadProfileIndex, SaveProfileIndex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]
+TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]
 TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop
-PASS color-input-smoke.luau
-PASS HEX input parses RGB and alpha
-PASS invalid HEX is rejected without mutation
-PASS short HEX input is rejected
-PASS optional prefix and alpha clamping
-
 PASS mobile-layout-smoke.luau
 PASS mobile sizing and fit across 6 viewport cases
-
-PASS profile-path-smoke.luau
-PASS ASCII profile path
-PASS empty profile name fallback
-PASS Unicode profile path encoding
-PASS unsafe indexed path rejected
-PASS valid indexed path reused
 
 PASS safe-config-smoke.luau
 PASS hidden-tab v2 preservation
@@ -54,8 +43,8 @@ PASS hidden category fallback and page visibility
 PASS repeated selection does not repeat drag release
 
 PASS results\theme-source.luau
-PASS light theme refreshes hovered toggle and cancels stale tween
-PASS dark theme refreshes idle toggle
+PASS light theme repaints neutral GUI, preserves custom colors, and updates window surfaces
+PASS dark theme restores neutral colors and updates window surfaces
 PASS dead and failing theme callbacks are isolated and removed
 
 PASS results\config-persistence-source.luau
@@ -103,7 +92,14 @@ PASS English exact, word-level, and unknown translation
 PASS Russian translations and empty/non-string input
 PASS invalid-language fallback and repeated calls
 
+PASS results\language-setup-source.luau
+PASS SetupLang applies English labels and language state
+PASS SetupLang applies Russian labels and language state
+PASS repeated language switch is stable
+
 PASS results\profile-memory-source.luau
+PASS profile index save and restore
+PASS malformed index read/decode/type errors preserve state
 PASS repeated save replaces profile data without duplicate index entries
 PASS profile snapshot/restore, Always bind, and widget callback failure isolation
 PASS missing profile leaves state unchanged
@@ -111,3 +107,18 @@ PASS repeated profile load is stable
 PASS empty name, encode/write failures, and missing writer are contained
 PASS profile read/decode/type errors preserve widget state
 PASS profile-index failure reports error after data file write
+
+PASS results\profile-path-source.luau
+PASS ASCII profile path
+PASS empty profile name fallback
+PASS Unicode profile path encoding
+PASS long names are bounded and collision-resistant for shared prefixes
+PASS unsafe indexed path rejected
+PASS valid indexed path reused
+PASS isfile failure safely falls back
+
+PASS results\color-input-source.luau
+PASS HEX input parses RGB and alpha
+PASS invalid HEX is rejected without mutation
+PASS short HEX input is rejected
+PASS optional prefix and alpha clamping

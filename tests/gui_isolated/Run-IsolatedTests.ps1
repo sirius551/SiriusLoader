@@ -23,15 +23,6 @@ function Get-SourceBlock([string]$Text, [string]$Start, [string]$End) {
     return $Text.Substring($startAt, $endAt - $startAt).TrimEnd()
 }
 
-$sourceLinkedFixtures = @(
-    @{ File="color-input-smoke.luau"; Start="local function parseHex()"; End="hexBox.FocusLost:Connect(function()" },
-    @{ File="profile-path-smoke.luau"; Start="local function ProfilePath(name)"; End="local function EnsureProfilesDir()" }
-)
-foreach ($fixture in $sourceLinkedFixtures) {
-    $snippet = Get-SourceBlock $source $fixture.Start $fixture.End
-    $fixtureText = [System.IO.File]::ReadAllText((Join-Path $testDir $fixture.File), [System.Text.Encoding]::UTF8)
-    if (-not $fixtureText.Contains($snippet)) { throw "Fixture is stale relative to source: $($fixture.File)" }
-}
 $parseBindSource = Get-SourceBlock $source "local function ParseBindName(value)" "Config.HiddenTabs ="
 $parseBindTest = @"
 local Enum={KeyCode={Q=true,E=true,LeftControl=true,RightControl=true,LeftShift=true,RightShift=true,LeftAlt=true,RightAlt=true}}
@@ -84,8 +75,41 @@ Config.Language="en"
 assert(LocalizeText(englishPhraseKey)=="Selected player","repeated localization should be stable")
 print("PASS invalid-language fallback and repeated calls")
 "@
+$setupLangSource = Get-SourceBlock $source "local function SetupLang(lang)" "if Config.Language then"
+$loadingMatches = [regex]::Matches($setupLangSource, '(?m)^\s*loading\s*=\s*("[^"]+")')
+$soundOnMatches = [regex]::Matches($setupLangSource, '(?m)^\s*soundOn\s*=\s*("[^"]+")')
+if ($loadingMatches.Count -lt 2 -or $soundOnMatches.Count -lt 2) { throw "SetupLang expected labels are missing from current source" }
+$russianLoadingMatch = $loadingMatches[$loadingMatches.Count - 1]
+$russianOnMatch = $soundOnMatches[$soundOnMatches.Count - 1]
+$setupLangTest = @"
+local Config={Language=nil}
+local Lang={}
+"@ + $newline + $setupLangSource + @"
+
+SetupLang("en")
+assert(Config.Language=="en" and Lang.loading=="Loading..." and Lang.soundOn=="ON" and Lang.langPromptB1=="Russian" and Lang.langPromptB2=="English","English language state was not applied")
+print("PASS SetupLang applies English labels and language state")
+SetupLang("ru")
+assert(Config.Language=="ru" and Lang.loading==$($russianLoadingMatch.Groups[1].Value) and Lang.soundOn==$($russianOnMatch.Groups[1].Value),"Russian language state was not applied")
+print("PASS SetupLang applies Russian labels and language state")
+SetupLang("en")
+assert(Config.Language=="en" and Lang.loading=="Loading..." and Lang.soundOn=="ON","repeated language switch did not restore English")
+print("PASS repeated language switch is stable")
+"@
+$colorTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\color-input.template"), [System.Text.Encoding]::UTF8)
+$parseHexSource = Get-SourceBlock $source "local function parseHex()" "hexBox.FocusLost:Connect(function()"
+$colorTemplate = $colorTemplate.Replace("__PARSE_HEX__", $parseHexSource)
+if ($colorTemplate -match "__[A-Z_]+__") { throw "Color input test template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "color-input-source.luau"), $colorTemplate, [System.Text.UTF8Encoding]::new($false))
 $profileTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\profile-memory.template"), [System.Text.Encoding]::UTF8)
+$profilePathTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\profile-path.template"), [System.Text.Encoding]::UTF8)
+$profilePathSource = Get-SourceBlock $source "local function ProfilePath(name)" "local function EnsureProfilesDir()"
+$profilePathTemplate = $profilePathTemplate.Replace("__PROFILE_PATH__", $profilePathSource)
+if ($profilePathTemplate -match "__[A-Z_]+__") { throw "Profile path test template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "profile-path-source.luau"), $profilePathTemplate, [System.Text.UTF8Encoding]::new($false))
 $profileBlocks = @{
+    "__LOAD_PROFILE_INDEX__" = Get-SourceBlock $source "local function LoadProfileIndex()" "local function SaveProfileIndex()"
+    "__SAVE_PROFILE_INDEX__" = Get-SourceBlock $source "local function SaveProfileIndex()" "local function SnapshotState()"
     "__SNAPSHOT_STATE__" = Get-SourceBlock $source "local function SnapshotState()" "local function ApplySnapshot(snap, silent)"
     "__APPLY_SNAPSHOT__" = Get-SourceBlock $source "local function ApplySnapshot(snap, silent)" "local function SaveProfile(name)"
     "__SAVE_PROFILE__" = Get-SourceBlock $source "local function SaveProfile(name)" "local function LoadProfile(name)"
@@ -133,10 +157,26 @@ local THEMES = {
 local Theme={Accent="accent",Background="d-bg",Top="d-top",Sidebar="d-side",Element="d-element",ElementHover="d-hover",Text="d-text",SubText="d-sub"}
 local isLightTheme=false
 local BgObjects={}
-local ScreenGui, MainFrame=nil,nil
-local SiriusThemeHooks, ToggleThemeRefreshers={},{}
+local guiItems={
+ {kind="TextLabel",TextColor3="d-text",BackgroundColor3="d-element",BackgroundTransparency=0.2},
+ {kind="Frame",BackgroundColor3="d-bg",BackgroundTransparency=0.2},
+ {kind="TextButton",TextColor3="custom-text",BackgroundColor3="accent",BackgroundTransparency=0.2},
+ {kind="Frame",BackgroundColor3="d-hover",BackgroundTransparency=0.99},
+}
+for _,item in ipairs(guiItems) do item.IsA=function(self,class) return class==self.kind or class=="GuiObject" end end
+local ScreenGui={Parent=true,GetDescendants=function() return guiItems end}
+local MainFrame, WallpaperTint, WallpaperImage, TopBar, Sidebar, SearchBox={},{},{},{},{},{}
+local Config={Transparency=0.3,WallpaperTransparency=0.25}
+local dashboardMode=true
+local Color3={fromRGB=function(r,g,b) return string.format("rgb-%d-%d-%d",r,g,b) end}
+local themeHookCalls=0
+local SiriusThemeHooks={RefreshSystemMonitorTheme=function() themeHookCalls+=1; error("controlled theme hook failure") end}
+local ToggleThemeRefreshers={}
 local refreshTabsCount=0
 local function RefreshTabs() refreshTabsCount += 1 end
+local backgroundRef={Parent=true,BackgroundColor3="old"}
+table.insert(BgObjects,{backgroundRef,"BackgroundColor3","d-bg","l-bg"})
+table.insert(BgObjects,{{Parent=false},"BackgroundColor3","dead","dead"})
 local toggleFrame={Parent=true}
 local hovered, toggleRowColor=true,"stale"
 local oldTween={cancelled=false,Cancel=function(self) self.cancelled=true end}
@@ -156,16 +196,23 @@ ApplyFullTheme(true)
 assert(isLightTheme and Theme.Element=="l-element" and Theme.Text=="l-text","light palette was not applied")
 assert(toggleRowColor=="l-hover+accent" and oldTween.cancelled,"hovered toggle retained stale theme/tween")
 assert(refreshTabsCount==1 and #ToggleThemeRefreshers==1,"theme refresh did not refresh tabs or preserve live refresher")
-print("PASS light theme refreshes hovered toggle and cancels stale tween")
+assert(guiItems[1].TextColor3=="l-text" and guiItems[1].BackgroundColor3=="l-element" and guiItems[2].BackgroundColor3=="l-bg","light theme did not repaint neutral text/surfaces")
+assert(guiItems[3].TextColor3=="custom-text" and guiItems[3].BackgroundColor3=="accent" and guiItems[4].BackgroundColor3=="d-hover","custom, accent, or transparent colors were repainted")
+assert(MainFrame.BackgroundTransparency==0.3 and WallpaperTint.BackgroundColor3=="rgb-242-245-251" and WallpaperTint.BackgroundTransparency==0.57 and WallpaperImage.ImageTransparency==1,"light window surface values are incorrect")
+assert(TopBar.BackgroundTransparency==0 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0 and backgroundRef.BackgroundColor3=="l-bg" and #BgObjects==1 and themeHookCalls==1,"light auxiliary surfaces, background refs, or hook behavior is incorrect")
+print("PASS light theme repaints neutral GUI, preserves custom colors, and updates window surfaces")
 hovered=false
 ApplyFullTheme(false)
 assert(not isLightTheme and Theme.Element=="d-element" and toggleRowColor=="d-element","dark palette did not restore idle toggle")
-assert(refreshTabsCount==2,"dark theme must refresh tabs")
-print("PASS dark theme refreshes idle toggle")
+assert(refreshTabsCount==2 and guiItems[1].TextColor3=="d-text" and guiItems[2].BackgroundColor3=="d-bg" and guiItems[1].BackgroundColor3=="d-element","dark theme did not restore neutral GUI colors")
+assert(WallpaperTint.BackgroundColor3=="d-bg" and WallpaperImage.ImageTransparency==0.25 and TopBar.BackgroundTransparency==0.12 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0,"dark window surface values are incorrect")
+assert(themeHookCalls==2,"theme hook should be called and its controlled error contained")
+print("PASS dark theme restores neutral colors and updates window surfaces")
 toggleFrame.Parent=false
 table.insert(ToggleThemeRefreshers,function() error("isolated callback error") end)
 ApplyFullTheme(true)
 assert(#ToggleThemeRefreshers==0,"dead or throwing theme callbacks were not removed")
+assert(themeHookCalls==3,"throwing theme hook interrupted later theme updates")
 print("PASS dead and failing theme callbacks are isolated and removed")
 "@
 
@@ -437,6 +484,8 @@ $encoding = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "theme-source.luau"),$themeTest,$encoding)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "bind-parser-source.luau"),$parseBindTest,$encoding)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "localization-source.luau"),$localizationTest,$encoding)
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "language-setup-source.luau"),$setupLangTest,$encoding)
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "color-input-source.luau"),$colorTemplate,$encoding)
 
 Push-Location $testDir
 try {
@@ -444,8 +493,8 @@ try {
  $lines.Add("SiriusLoader isolated GUI QA")
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
-$lines.Add("Generated tests link to current source by exact marker-delimited block extraction; guarded fixtures fail on drift.")
- $lines.Add("Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; dropdown state/placement; RGB/alpha input; ApplyAccent; LocalizeText; ParseBindName; SnapshotState; ApplySnapshot; SaveProfile; LoadProfile")
+$lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
+ $lines.Add("Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
   $lines.Add("TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]")
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
@@ -457,12 +506,14 @@ $lines.Add("Generated tests link to current source by exact marker-delimited blo
  $lines.Add("TRACE results/alpha-input-source.luau <- SiriusLoader.lua: alphaBox.FocusLost callback through before color widget registration [fresh extract]")
  $lines.Add("TRACE results/bind-parser-source.luau <- SiriusLoader.lua: ParseBindName function body [fresh extract]")
  $lines.Add("TRACE results/localization-source.luau <- SiriusLoader.lua: LocalizeText function body [fresh extract]")
- $lines.Add("TRACE results/profile-memory-source.luau <- SiriusLoader.lua: SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]")
- $lines.Add("TRACE guarded copies: parseHex, ProfilePath [exact-body match required]")
+ $lines.Add("TRACE results/language-setup-source.luau <- SiriusLoader.lua: SetupLang function body [fresh extract]")
+ $lines.Add("TRACE results/color-input-source.luau <- SiriusLoader.lua: ColorPicker parseHex function body [fresh extract]")
+ $lines.Add("TRACE results/profile-memory-source.luau <- SiriusLoader.lua: LoadProfileIndex, SaveProfileIndex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]")
+ $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
  $lines.Add("TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\profile-memory-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

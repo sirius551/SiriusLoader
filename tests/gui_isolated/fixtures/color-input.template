@@ -3,16 +3,8 @@ local function run(value, alphaText, initialAlpha)
     local alphaBox = {Text = alphaText}
     local red, green, blue, alpha = 1, 2, 3, initialAlpha or 0.5
     local refreshed = 0
-    local function refreshColor() refreshed += 1 end        local function parseHex()
-            local value = tostring(hexBox.Text or ""):gsub("#", ""):gsub("%s", "")
-            if #value ~= 6 or not value:match("^%x%x%x%x%x%x$") then return false end
-            red = tonumber(value:sub(1, 2), 16)
-            green = tonumber(value:sub(3, 4), 16)
-            blue = tonumber(value:sub(5, 6), 16)
-            alpha = math.clamp(tonumber(alphaBox.Text) or alpha, 0, 1)
-            refreshColor(false)
-            return true
-        end
+    local function refreshColor() refreshed += 1 end
+    __PARSE_HEX__
     local ok = parseHex()
     return ok, red, green, blue, alpha, refreshed
 end

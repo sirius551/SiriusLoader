@@ -1,6 +1,7 @@
 local files, payloads = {}, {}
 local serial, writeCount, waitCount = 0, 0, 0
 local encodeFails, decodeFails, writeFails, readFails, indexFails, nonTableDecode = false, false, false, false, false, false
+local PROFILE_INDEX = "temporary-profile-index.json"
 local HttpService = {}
 function HttpService:JSONEncode(value)
     if encodeFails then error("controlled encode failure") end
@@ -23,13 +24,9 @@ local suppressSnapshotNotifications = false
 local task = {wait = function() waitCount += 1 end}
 local function ProfilePath(name) return "SiriusLoader_Profiles/" .. name .. ".json" end
 local function EnsureProfilesDir() return true end
-local function SaveProfileIndex()
-    if indexFails then return false, "controlled index failure" end
-    return true
-end
 local function Notify(...) table.insert(notifications, {...}) end
 local function writefile(path, payload)
-    if writeFails then error("controlled write failure") end
+    if writeFails or (indexFails and path == PROFILE_INDEX) then error("controlled write failure") end
     files[path] = payload
     writeCount += 1
 end
@@ -38,6 +35,8 @@ local function readfile(path)
     return files[path]
 end
 local function isfile(path) return files[path] ~= nil end
+__LOAD_PROFILE_INDEX__
+__SAVE_PROFILE_INDEX__
 local function widget(value)
     return {
         value = value,
@@ -63,9 +62,35 @@ assert(saved["Settings/Enabled"] == true and saved["Settings/Scale"] == 0.75, "s
 assert(saved["Settings/BrokenGet"] == nil, "snapshot retained a value from a failed getter")
 local beforeWrites = writeCount
 assert(SaveProfile("qa-smoke"), "in-memory profile save failed")
-assert(writeCount == beforeWrites + 1 and #ProfileList == 1 and ActiveProfile == "qa-smoke", "save did not write/update profile metadata")
+assert(writeCount == beforeWrites + 2 and #ProfileList == 1 and ActiveProfile == "qa-smoke", "save did not write profile data and index")
+local persistedIndex = files[PROFILE_INDEX]
+local indexData = payloads[persistedIndex]
+assert(type(indexData) == "table" and indexData.active == "qa-smoke" and #indexData.profiles == 1, "profile index did not persist active name and entry")
+ProfileList, ActiveProfile = {}, nil
+LoadProfileIndex()
+assert(#ProfileList == 1 and ProfileList[1].name == "qa-smoke" and ActiveProfile == "qa-smoke", "profile index did not restore from memory filesystem")
+print("PASS profile index save and restore")
+ProfileList, ActiveProfile = {{name="keep", file="keep.json"}}, "keep"
+files[PROFILE_INDEX] = "malformed-index"
+decodeFails = true
+LoadProfileIndex()
+assert(#ProfileList == 1 and ProfileList[1].name == "keep" and ActiveProfile == "keep", "decode error partially replaced profile index state")
+decodeFails = false
+readFails = true
+LoadProfileIndex()
+assert(#ProfileList == 1 and ProfileList[1].name == "keep" and ActiveProfile == "keep", "read error partially replaced profile index state")
+readFails = false
+nonTableDecode = true
+LoadProfileIndex()
+assert(#ProfileList == 1 and ProfileList[1].name == "keep" and ActiveProfile == "keep", "non-table index replaced current state")
+nonTableDecode = false
+files[PROFILE_INDEX] = persistedIndex
+ProfileList, ActiveProfile = {}, nil
+LoadProfileIndex()
+assert(#ProfileList == 1 and ProfileList[1].name == "qa-smoke" and ActiveProfile == "qa-smoke", "valid index was not restored after invalid cases")
+print("PASS malformed index read/decode/type errors preserve state")
 local firstSavedPayload = files[ProfilePath("qa-smoke")]
-assert(SaveProfile("qa-smoke") and writeCount == beforeWrites + 2, "repeated save did not write the updated profile")
+assert(SaveProfile("qa-smoke") and writeCount == beforeWrites + 4, "repeated save did not write the updated profile and index")
 assert(#ProfileList == 1 and ActiveProfile == "qa-smoke" and files[ProfilePath("qa-smoke")] ~= firstSavedPayload, "repeated save duplicated metadata or failed to replace saved data")
 print("PASS repeated save replaces profile data without duplicate index entries")
 enabled:Set(false, true)
