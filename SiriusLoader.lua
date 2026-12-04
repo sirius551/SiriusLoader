@@ -5799,6 +5799,9 @@ local UI_TABS = {
             error("Gemini model ID contains unsupported URL characters.")
         end
         local url, headers, payload = buildRequest(providerName, modelName, messages, token)
+        if type(url) ~= "string" or not url:match("^https://") then
+            error("API endpoint must use HTTPS. Refusing to send an API token over an insecure connection.")
+        end
         local okEncode, body = pcall(encodeJson, payload)
         if not okEncode then error(body) end
 
