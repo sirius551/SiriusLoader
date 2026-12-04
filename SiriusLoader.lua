@@ -4902,7 +4902,10 @@ local function ApplyAccent(color, save)
         end
     end
     for _, t in pairs(UIState.Tabs) do t.Page.ScrollBarImageColor3 = color end
-    for _, tg in ipairs(Toggles) do tg.Render() end
+    for _, tg in ipairs(Toggles) do
+        local ok, err = pcall(tg.Render)
+        if not ok then warn("[SiriusLoader Accent Error] " .. tostring(err)) end
+    end
     RefreshTabs()
     if SiriusThemeHooks.RefreshSystemMonitorTheme then
         pcall(SiriusThemeHooks.RefreshSystemMonitorTheme)
