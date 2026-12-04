@@ -6050,7 +6050,7 @@ local UI_TABS = {
         end)
     end
 
-    UI_TABS.AI:Button(
+    testConnectionButton = UI_TABS.AI:Button(
         VisualText("Проверить подключение", "Test connection"),
         testConnection,
         true
