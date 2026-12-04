@@ -5557,12 +5557,13 @@ local UI_TABS = {
     }
 
     local selectedProvider = "OpenAI"
-    local modelInput, endpointLabel, keyStatusLabel, statusLabel
+    local modelInput, endpointLabel, keyStatusLabel, statusLabel, transcriptBox
     local providerKeys = {}
     local modelByProvider = {}
     local history = {}
     local transcriptLines = {}
     local isSending = false
+    local aiStopped = false
     local systemInstruction = "You are SiriusLoader AI Assistant. Be helpful, clear and concise. Do not claim you can control the game or execute actions."
 
     for name, data in pairs(providers) do
@@ -5616,9 +5617,12 @@ local UI_TABS = {
                 table.insert(candidates, candidate)
             end
         end
-        add(ExecutorEnv.syn and ExecutorEnv.syn.request)
-        add(ExecutorEnv.http and ExecutorEnv.http.request)
-        add(http and http.request)
+        local synLibrary = type(ExecutorEnv.syn) == "table" and ExecutorEnv.syn or nil
+        local httpLibrary = type(ExecutorEnv.http) == "table" and ExecutorEnv.http or nil
+        local globalHttp = type(http) == "table" and http or nil
+        add(synLibrary and synLibrary.request)
+        add(httpLibrary and httpLibrary.request)
+        add(globalHttp and globalHttp.request)
         add(http_request)
         add(request)
         return candidates[1]
@@ -5714,7 +5718,7 @@ local UI_TABS = {
         return result
     end
 
-    local function buildRequest(providerName, modelName, messages)
+    local function buildRequest(providerName, modelName, messages, token)
         local data = providers[providerName]
         local payload, headers = {}, {["Content-Type"] = "application/json"}
         if data.kind == "responses" then
@@ -5727,7 +5731,7 @@ local UI_TABS = {
             for _, message in ipairs(messages) do
                 table.insert(payload.input, {role = message.role, content = message.content})
             end
-            headers.Authorization = "Bearer " .. providerKeys[providerName]
+            headers.Authorization = "Bearer " .. token
         elseif data.kind == "gemini" then
             payload = {
                 systemInstruction = {parts = {{text = systemInstruction}}},
@@ -5740,7 +5744,7 @@ local UI_TABS = {
                     parts = {{text = message.content}},
                 })
             end
-            headers["x-goog-api-key"] = providerKeys[providerName]
+            headers["x-goog-api-key"] = token
         elseif data.kind == "anthropic" then
             payload = {
                 model = modelName,
@@ -5751,7 +5755,7 @@ local UI_TABS = {
             for _, message in ipairs(messages) do
                 table.insert(payload.messages, {role = message.role, content = message.content})
             end
-            headers["x-api-key"] = providerKeys[providerName]
+            headers["x-api-key"] = token
             headers["anthropic-version"] = "2023-06-01"
         else
             payload = {
@@ -5762,12 +5766,12 @@ local UI_TABS = {
             for _, message in ipairs(messages) do
                 table.insert(payload.messages, {role = message.role, content = message.content})
             end
-            headers.Authorization = "Bearer " .. providerKeys[providerName]
+            headers.Authorization = "Bearer " .. token
         end
         return endpointFor(providerName, modelName), headers, payload
     end
 
-    local function performRequest(providerName, modelName, messages)
+    local function performRequest(providerName, modelName, messages, token)
         local req = requestFunction()
         if not req then
             error(VisualText("Executor не предоставляет HTTP request. Нужен executor с поддержкой POST-запросов.",
@@ -5776,7 +5780,7 @@ local UI_TABS = {
         if providerName == "Gemini" and not modelName:match("^[%w%._%-]+$") then
             error("Gemini model ID contains unsupported URL characters.")
         end
-        local url, headers, payload = buildRequest(providerName, modelName, messages)
+        local url, headers, payload = buildRequest(providerName, modelName, messages, token)
         local okEncode, body = pcall(encodeJson, payload)
         if not okEncode then error(body) end
         local ok, response = pcall(req, {
@@ -5865,7 +5869,7 @@ local UI_TABS = {
     end, true)
 
     UI_TABS.AI:Section(VisualText("Чат", "Chat"))
-    local transcriptBox = UI_TABS.AI:CodeBox(
+    transcriptBox = UI_TABS.AI:CodeBox(
         VisualText("История диалога", "Conversation history"), 230
     )
     transcriptBox.TextEditable = false
@@ -5910,10 +5914,12 @@ local UI_TABS = {
         isSending = true
         sendButton.Text = VisualText("ОТПРАВКА...", "SENDING...")
         setStatus(VisualText("Отправляю запрос в ", "Sending request to ") .. selectedProvider .. "...", false)
+        local providerUsed = selectedProvider
+        local modelUsed = modelName
+        local tokenUsed = token
         task.spawn(function()
-            local providerUsed = selectedProvider
-            local modelUsed = modelName
-            local ok, answer = pcall(performRequest, providerUsed, modelUsed, messages)
+            local ok, answer = pcall(performRequest, providerUsed, modelUsed, messages, tokenUsed)
+            if aiStopped then return end
             if ok then
                 table.insert(history, {role = "user", content = prompt})
                 table.insert(history, {role = "assistant", content = answer})
@@ -5941,6 +5947,7 @@ local UI_TABS = {
     renderTranscript()
     endpointLabel.Text = "API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
     OnUnload(function()
+        aiStopped = true
         table.clear(providerKeys)
         table.clear(history)
         table.clear(transcriptLines)
