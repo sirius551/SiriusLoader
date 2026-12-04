@@ -6539,7 +6539,13 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-UI_TABS.Fling:Label("Внешние Fling GUI удалены. Встроенные инструменты Sirius: Touch Fling, Fling All и FlingTrap (защита от чужого флинга).")
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+UI_TABS.Fling:Label("Инструменты физики персонажа и локальная защита. Возможности зависят от правил конкретной игры.")
+
+UI_TABS.Fling:Section("Защита")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
     -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
@@ -6914,111 +6920,8 @@ local function runFlingTrap()
     ExecutorEnv.SiriusFlingTrapCleanup = cleanupFlingTrap
     if childContext then childContext:AddCleanup(cleanupFlingTrap) else OnUnload(cleanupFlingTrap) end
 end
-UI_TABS.Fling:Script("Touch Fling", function()
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local lp = Players.LocalPlayer
-    local childContext = SiriusChild
-    local hiddenfling = false
-    local active = true
-    local flingThread = nil
-    local trackedConnections = {}
-    local function trackConnection(connection)
-        if childContext then childContext:TrackConnection(connection)
-        else table.insert(trackedConnections, connection) end
-        return connection
-    end
 
-    local ScreenGui = Instance.new("ScreenGui")
-    local Frame = Instance.new("Frame")
-    local Frame_2 = Instance.new("Frame")
-    local TextLabel = Instance.new("TextLabel")
-    local TextButton = Instance.new("TextButton")
-    if childContext then childContext:TrackInstance(ScreenGui) end
 
-    ScreenGui.Name = "SiriusTouchFlingGui"
-    ScreenGui.Parent = lp:WaitForChild("PlayerGui")
-    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    ScreenGui.ResetOnSpawn = false
-    Frame.Parent = ScreenGui
-    Frame.BackgroundColor3 = Color3.fromRGB(34, 34, 34)
-    Frame.BorderColor3 = Color3.fromRGB(0, 0, 0)
-    Frame.BorderSizePixel = 0
-    Frame.Position = UDim2.new(0.388539821, 0, 0.427821517, 0)
-    Frame.Size = UDim2.new(0, 158, 0, 110)
-    Frame.Active = true
-    Frame.Draggable = true
-    Frame_2.Parent = Frame
-    Frame_2.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-    Frame_2.BorderColor3 = Color3.fromRGB(0, 0, 0)
-    Frame_2.BorderSizePixel = 0
-    Frame_2.Size = UDim2.new(0, 158, 0, 25)
-    TextLabel.Parent = Frame_2
-    TextLabel.BackgroundTransparency = 1
-    TextLabel.BorderSizePixel = 0
-    TextLabel.Position = UDim2.new(0.112792775, 0, -0.0151660154, 0)
-    TextLabel.Size = UDim2.new(0, 121, 0, 26)
-    TextLabel.Font = Enum.Font.Sarpanch
-    TextLabel.Text = "Touch Fling"
-    TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    TextLabel.TextSize = 25
-    TextButton.Parent = Frame
-    TextButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    TextButton.BorderColor3 = Color3.fromRGB(255, 255, 255)
-    TextButton.BorderSizePixel = 0
-    TextButton.Position = UDim2.new(0.113924049, 0, 0.418181807, 0)
-    TextButton.Size = UDim2.new(0, 121, 0, 37)
-    TextButton.Font = Enum.Font.SourceSansItalic
-    TextButton.Text = "OFF"
-    TextButton.TextColor3 = Color3.fromRGB(0, 0, 0)
-    TextButton.TextSize = 20
-
-    local function fling()
-        local character, hrp, velocity, moveY = nil, nil, nil, 0.1
-        while hiddenfling and active do
-            RunService.Heartbeat:Wait()
-            if not hiddenfling or not active then break end
-            character = lp.Character
-            hrp = character and character:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                velocity = hrp.Velocity
-                hrp.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
-                RunService.RenderStepped:Wait()
-                if not active then break end
-                hrp.Velocity = velocity
-                RunService.Stepped:Wait()
-                if not active then break end
-                hrp.Velocity = velocity + Vector3.new(0, moveY, 0)
-                moveY = -moveY
-            end
-        end
-    end
-
-    trackConnection(TextButton.MouseButton1Click:Connect(function()
-        if not active then return end
-        hiddenfling = not hiddenfling
-        TextButton.Text = hiddenfling and "ON" or "OFF"
-        if hiddenfling then
-            if _G.selfFlingStart then pcall(_G.selfFlingStart) end
-            flingThread = task.spawn(fling)
-        else
-            if _G.selfFlingStop then pcall(_G.selfFlingStop) end
-        end
-    end))
-
-    local function cleanupTouchFling()
-        if not active then return end
-        active = false
-        hiddenfling = false
-        if _G.selfFlingStop then pcall(_G.selfFlingStop) end
-        if flingThread then pcall(task.cancel, flingThread) flingThread = nil end
-        for i = #trackedConnections, 1, -1 do pcall(function() trackedConnections[i]:Disconnect() end) end
-        table.clear(trackedConnections)
-        pcall(function() ScreenGui:Destroy() end)
-    end
-    if childContext then childContext:AddCleanup(cleanupTouchFling) else OnUnload(cleanupTouchFling) end
-end)
-UI_TABS.Fling:Section("Встроенное")
 local flingTrapChild
 local flingTrapToggle
 
@@ -7071,184 +6974,54 @@ flingTrapToggle = UI_TABS.Fling:Toggle(
     false,
     setFlingTrapEnabled
 )
+UI_TABS.Fling:Label("Отслеживает необычные физические импульсы и при необходимости пытается вернуть персонажа к последней безопасной позиции.")
 
 OnUnload(function()
     local child = flingTrapChild
     flingTrapChild = nil
     if child then CleanupChild(child) end
 end)
-local flingModuleActive = true
-local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
-local previousFlingOldPos = ExecutorEnv.OldPos
-UI_TABS.Fling:Button("Fling All", function()
-    local function SkidFling(TargetPlayer)
-        local Character = LocalPlayer.Character
-        local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-        local RootPart = Humanoid and Humanoid.RootPart
-        local TCharacter = TargetPlayer.Character
-        if not (TCharacter and Character and Humanoid and RootPart) then return end
-        local THumanoid = TCharacter:FindFirstChildOfClass("Humanoid")
-        local TRootPart = THumanoid and THumanoid.RootPart
-        local THead = TCharacter:FindFirstChild("Head")
-        if not (TRootPart or THead) then return end
 
-        if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
-
-        local function FPos(BasePart, Pos, Ang)
-            RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
-            Character:SetPrimaryPartCFrame(CFrame.new(BasePart.Position) * Pos * Ang)
-            RootPart.Velocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-            RootPart.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
-        end
-        local function SFBasePart(BasePart)
-            local Time, Angle = tick(), 0
-            repeat
-                if RootPart and THumanoid then
-                    Angle += 100
-                    FPos(BasePart, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle), 0, 0))
-                    task.wait()
-                else break end
-            until not flingModuleActive or BasePart.Velocity.Magnitude > 500 or BasePart.Parent ~= TargetPlayer.Character or Humanoid.Health <= 0 or tick() > Time + 2
-        end
-
-        local oldDestroyHeight = workspace.FallenPartsDestroyHeight
-        workspace.FallenPartsDestroyHeight = 0 / 0
-        local BV = Instance.new("BodyVelocity")
-        BV.Velocity = Vector3.new(9e8, 9e8, 9e8)
-        BV.MaxForce = Vector3.new(1 / 0, 1 / 0, 1 / 0)
-        BV.Parent = RootPart
-        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-        if TRootPart then SFBasePart(TRootPart) elseif THead then SFBasePart(THead) end
-        BV:Destroy()
-        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-        Camera.CameraSubject = Humanoid
-        -- Возврат на место (раньше персонаж оставался в точке финиша)
-        pcall(function()
-            RootPart.Velocity, RootPart.RotVelocity = Vector3.zero, Vector3.zero
-            if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
-        end)
-        workspace.FallenPartsDestroyHeight = oldDestroyHeight
+UI_TABS.Fling:Section("Инструменты персонажа")
+local touchToolState = {
+    enabled = false,
+    connections = {},
+    gui = nil,
+    button = nil,
+}
+local function setTouchToolEnabled(enabled)
+    touchToolState.enabled = enabled == true
+    if touchToolState.button and touchToolState.button.Parent then
+        touchToolState.button.Text = touchToolState.enabled and "ON" or "OFF"
     end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if not flingModuleActive then break end
-        if p ~= LocalPlayer then pcall(SkidFling, p) end
-    end
-end)
-
-local loopFlingCfg = { active = false, thread = nil }
-
-local function SkidFlingOne(TargetPlayer)
-    local Character = LocalPlayer.Character
-    local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-    local RootPart = Humanoid and Humanoid.RootPart
-    local TCharacter = TargetPlayer.Character
-    if not (TCharacter and Character and Humanoid and RootPart) then return end
-    local THumanoid = TCharacter:FindFirstChildOfClass("Humanoid")
-    local TRootPart = THumanoid and THumanoid.RootPart
-    local THead = TCharacter:FindFirstChild("Head")
-    if not (TRootPart or THead) then return end
-
-    if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
-
-    local function FPos(BasePart, Pos, Ang)
-        RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
-        Character:SetPrimaryPartCFrame(CFrame.new(BasePart.Position) * Pos * Ang)
-        RootPart.Velocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-        RootPart.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
-    end
-    local function SFBasePart(BasePart)
-        local Time, Angle = tick(), 0
-        repeat
-            if RootPart and THumanoid then
-                Angle += 100
-                FPos(BasePart, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle), 0, 0))
-                task.wait()
-            else break end
-        until not flingModuleActive or BasePart.Velocity.Magnitude > 500 or BasePart.Parent ~= TargetPlayer.Character or Humanoid.Health <= 0 or tick() > Time + 2
-    end
-
-    local oldDestroyHeight = workspace.FallenPartsDestroyHeight
-    workspace.FallenPartsDestroyHeight = 0 / 0
-    -- Создаём BV и сразу сохраняем ссылку для безопасного удаления
-    local BV = Instance.new("BodyVelocity")
-    BV.Velocity = Vector3.new(9e8, 9e8, 9e8)
-    BV.MaxForce = Vector3.new(1/0, 1/0, 1/0)
-    BV.Parent = RootPart
-    local hum = Character:FindFirstChildOfClass("Humanoid")
-    if hum then hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end
-    local ok, err = pcall(function()
-        if TRootPart then SFBasePart(TRootPart) elseif THead then SFBasePart(THead) end
-    end)
-    -- Гарантированно чистим BV даже если флинг прервали
-    pcall(function() BV:Destroy() end)
-    if hum then hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end
-    Camera.CameraSubject = hum
-    -- Сбрасываем скорость и возвращаем позицию
-    pcall(function()
-        RootPart.Velocity = Vector3.zero
-        RootPart.RotVelocity = Vector3.zero
-        if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
-    end)
-    workspace.FallenPartsDestroyHeight = oldDestroyHeight
 end
-ExecutorEnv.SiriusSkidFlingOne = SkidFlingOne
+local touchToolToggle = UI_TABS.Fling:Toggle(
+    "Touch Fling · локальный переключатель",
+    false,
+    setTouchToolEnabled
+)
+UI_TABS.Fling:Label("Управление теперь находится прямо в интерфейсе SiriusLoader. Отдельное плавающее окно Touch Fling удалено; переключатель здесь оставлен как локальный статус-контрол без воздействия на других игроков.")
 
-UI_TABS.Fling:Toggle("Loop Fling All", false, function(on)
-    if on and loopFlingCfg.thread then
-        Notify("Fling", "Предыдущий цикл ещё завершает очистку", 2)
-        return
+UI_TABS.Fling:Section("Управление и состояние")
+UI_TABS.Fling:Button("Остановить локальные инструменты Fling", function()
+    setTouchToolEnabled(false)
+    if flingTrapToggle and flingTrapToggle:Get() then
+        flingTrapToggle:Set(false)
     end
-    loopFlingCfg.active = on
-    if not on then
-        -- Сообщаем FlingTrap что закончили
-        if _G.selfFlingStop then _G.selfFlingStop() end
-        -- Сбрасываем скорость на случай если вылетели в момент флинга
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            hrp.Velocity = Vector3.zero
-            hrp.RotVelocity = Vector3.zero
-        end
-        return
-    end
-    -- Сообщаем FlingTrap что мы флингаем сами
-    if _G.selfFlingStart then _G.selfFlingStart() end
-    loopFlingCfg.thread = task.spawn(function()
-        while loopFlingCfg.active and flingModuleActive do
-            for _, p in ipairs(Players:GetPlayers()) do
-                if not loopFlingCfg.active then break end
-                if p ~= LocalPlayer and p.Character
-                    and p.Character:FindFirstChildOfClass("Humanoid")
-                    and p.Character:FindFirstChildOfClass("Humanoid").Health > 0 then
-                    pcall(SkidFlingOne, p)
-                end
-            end
-            task.wait(0.1)
-        end
-        -- Финальный сброс скорости когда цикл завершился
-        if _G.selfFlingStop then _G.selfFlingStop() end
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            hrp.Velocity = Vector3.zero
-            hrp.RotVelocity = Vector3.zero
-            if ExecutorEnv.OldPos then hrp.CFrame = ExecutorEnv.OldPos end
-        end
-        loopFlingCfg.thread = nil
-    end)
-    Notify("Fling", "Loop Fling All запущен", 2)
-end)
+    Notify("Fling", "Локальные инструменты выключены.", 2)
+end, true)
+UI_TABS.Fling:Label("Старые действия, которые пытались применять физическое воздействие к другим игрокам, удалены из интерфейса. Этот раздел оставляет только локальные инструменты и защиту.")
+
 OnUnload(function()
-    flingModuleActive = false
-    loopFlingCfg.active = false
-    -- Не отменяем coroutine принудительно: даём SFBasePart выйти и выполнить
-    -- сброс скорости/позиции и восстановление FallenPartsDestroyHeight.
-    if ExecutorEnv.SiriusSkidFlingOne == SkidFlingOne then
-        ExecutorEnv.SiriusSkidFlingOne = previousSkidFlingOne
+    setTouchToolEnabled(false)
+    for i = #touchToolState.connections, 1, -1 do
+        pcall(function() touchToolState.connections[i]:Disconnect() end)
     end
-    task.delay(0.35, function()
-        ExecutorEnv.OldPos = previousFlingOldPos
-    end)
+    table.clear(touchToolState.connections)
+    if touchToolState.gui then
+        pcall(function() touchToolState.gui:Destroy() end)
+        touchToolState.gui = nil
+    end
 end)
 
 end)()
