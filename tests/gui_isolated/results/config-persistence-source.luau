@@ -1,6 +1,7 @@
 local Config = {LightTheme=false, Scale=0.9}
 local CONFIG_FILE = "temporary-config.json"
-local HttpService = {JSONEncode=function(_, value) assert(value == Config); return "mock-json" end}
+local encodeFails=false
+local HttpService = {JSONEncode=function(_, value) if encodeFails then error("mock encode failure") end; assert(value == Config); return "mock-json" end}
 local writes, shouldFail = {}, false
 local function writefile(path, payload)
  if shouldFail then error("mock writer failure") end
@@ -17,6 +18,10 @@ Config.LightTheme=true
 SaveConfig()
 assert(#writes==2, "repeated save did not persist updated config")
 print("PASS repeated config saves persist updated test state")
+encodeFails=true
+assert(pcall(SaveConfig) and #writes==2,"JSON encode failure escaped SaveConfig or wrote data")
+encodeFails=false
+print("PASS encoder failure is contained without a file write")
 shouldFail=true
 local ok=pcall(SaveConfig)
 assert(ok and #writes==2, "writer failure escaped SaveConfig or recorded a write")

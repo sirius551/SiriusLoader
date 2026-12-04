@@ -15,7 +15,7 @@ for _,item in ipairs(guiItems) do item.IsA=function(self,class) return class==se
 local ScreenGui={Parent=true,GetDescendants=function() return guiItems end}
 local MainFrame, WallpaperTint, WallpaperImage, TopBar, Sidebar, SearchBox={},{},{},{},{},{}
 local Config={Transparency=0.3,WallpaperTransparency=0.25}
-local dashboardMode=true
+local dashboardMode=false
 local Color3={fromRGB=function(r,g,b) return string.format("rgb-%d-%d-%d",r,g,b) end}
 local themeHookCalls=0
 local SiriusThemeHooks={RefreshSystemMonitorTheme=function() themeHookCalls+=1; error("controlled theme hook failure") end}
@@ -25,19 +25,38 @@ local function RefreshTabs() refreshTabsCount += 1 end
 local backgroundRef={Parent=true,BackgroundColor3="old"}
 table.insert(BgObjects,{backgroundRef,"BackgroundColor3","d-bg","l-bg"})
 table.insert(BgObjects,{{Parent=false},"BackgroundColor3","dead","dead"})
-local toggleFrame={Parent=true}
-local hovered, toggleRowColor=true,"stale"
+local f={Parent=true}
+local toggleStroke={}
+local tHovered=true
 local oldTween={cancelled=false,Cancel=function(self) self.cancelled=true end}
-local toggleColorTween=oldTween
-local function refreshToggleColor()
- if toggleColorTween then pcall(function() toggleColorTween:Cancel() end) end
- toggleRowColor=hovered and (Theme.ElementHover.."+"..Theme.Accent) or Theme.Element
+local oldStrokeTween={cancelled=false,Cancel=function(self) self.cancelled=true end}
+local toggleColorTween,toggleStrokeTween=oldTween,oldStrokeTween
+local Enum={EasingStyle={Quint={},Quad={}},EasingDirection={Out={}}}
+local function Tween(target,duration,properties)
+ local tween={cancelled=false,Cancel=function(self) self.cancelled=true end}
+ for property,value in pairs(properties) do target[property]=value end
+ return tween
 end
-table.insert(ToggleThemeRefreshers,function()
- if not toggleFrame or not toggleFrame.Parent then return false end
- refreshToggleColor()
- return true
-end)
+local function refreshToggleColor()
+            if not f or not f.Parent then return end
+            if toggleColorTween then pcall(function() toggleColorTween:Cancel() end) end
+            if toggleStrokeTween then pcall(function() toggleStrokeTween:Cancel() end) end
+            local idleToggleColor = dashboardMode and Theme.ElementHover or Theme.Element
+            local hoverToggleColor = dashboardMode and Theme.ElementHover:Lerp(Theme.Accent, 0.12) or Theme.ElementHover
+            toggleColorTween = Tween(f, 0.18, {
+                BackgroundColor3 = tHovered and hoverToggleColor or idleToggleColor,
+                BackgroundTransparency = dashboardMode and 0 or (tHovered and 0.035 or 0.10),
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            toggleStrokeTween = Tween(toggleStroke, 0.18, {
+                Color = tHovered and Theme.Accent or Theme.ElementHover,
+                Transparency = tHovered and 0.30 or (dashboardMode and 0.78 or 0.62),
+            }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        end
+        table.insert(ToggleThemeRefreshers, function()
+            if not f or not f.Parent then return false end
+            refreshToggleColor()
+            return true
+        end)
 local function ApplyFullTheme(light)
     local previousText = Theme.Text
     local previousSubText = Theme.SubText
@@ -134,21 +153,21 @@ local function ApplyFullTheme(light)
 end
 ApplyFullTheme(true)
 assert(isLightTheme and Theme.Element=="l-element" and Theme.Text=="l-text","light palette was not applied")
-assert(toggleRowColor=="l-hover+accent" and oldTween.cancelled,"hovered toggle retained stale theme/tween")
+assert(f.BackgroundColor3=="l-hover" and f.BackgroundTransparency==0.035 and toggleStroke.Color=="accent" and toggleStroke.Transparency==0.30 and oldTween.cancelled and oldStrokeTween.cancelled,"hovered toggle retained stale theme/tween")
 assert(refreshTabsCount==1 and #ToggleThemeRefreshers==1,"theme refresh did not refresh tabs or preserve live refresher")
 assert(guiItems[1].TextColor3=="l-text" and guiItems[1].BackgroundColor3=="l-element" and guiItems[2].BackgroundColor3=="l-bg","light theme did not repaint neutral text/surfaces")
 assert(guiItems[3].TextColor3=="custom-text" and guiItems[3].BackgroundColor3=="accent" and guiItems[4].BackgroundColor3=="d-hover","custom, accent, or transparent colors were repainted")
 assert(MainFrame.BackgroundTransparency==0.3 and WallpaperTint.BackgroundColor3=="rgb-242-245-251" and WallpaperTint.BackgroundTransparency==0.57 and WallpaperImage.ImageTransparency==1,"light window surface values are incorrect")
 assert(TopBar.BackgroundTransparency==0 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0 and backgroundRef.BackgroundColor3=="l-bg" and #BgObjects==1 and themeHookCalls==1,"light auxiliary surfaces, background refs, or hook behavior is incorrect")
 print("PASS light theme repaints neutral GUI, preserves custom colors, and updates window surfaces")
-hovered=false
+tHovered=false
 ApplyFullTheme(false)
-assert(not isLightTheme and Theme.Element=="d-element" and toggleRowColor=="d-element","dark palette did not restore idle toggle")
+assert(not isLightTheme and Theme.Element=="d-element" and f.BackgroundColor3=="d-element" and f.BackgroundTransparency==0.10 and toggleStroke.Color=="d-hover" and toggleStroke.Transparency==0.62,"dark palette did not restore idle toggle")
 assert(refreshTabsCount==2 and guiItems[1].TextColor3=="d-text" and guiItems[2].BackgroundColor3=="d-bg" and guiItems[1].BackgroundColor3=="d-element","dark theme did not restore neutral GUI colors")
-assert(WallpaperTint.BackgroundColor3=="d-bg" and WallpaperImage.ImageTransparency==0.25 and TopBar.BackgroundTransparency==0.12 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0,"dark window surface values are incorrect")
+assert(WallpaperTint.BackgroundColor3=="d-bg" and WallpaperImage.ImageTransparency==0.25 and TopBar.BackgroundTransparency==0.04 and Sidebar.BackgroundTransparency==0.12 and SearchBox.BackgroundTransparency==0.04,"dark window surface values are incorrect")
 assert(themeHookCalls==2,"theme hook should be called and its controlled error contained")
 print("PASS dark theme restores neutral colors and updates window surfaces")
-toggleFrame.Parent=false
+f.Parent=false
 table.insert(ToggleThemeRefreshers,function() error("isolated callback error") end)
 ApplyFullTheme(true)
 assert(#ToggleThemeRefreshers==0,"dead or throwing theme callbacks were not removed")

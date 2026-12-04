@@ -1,0 +1,22 @@
+local function layout(x, y, savedWidth, savedHeight)
+    local bootViewport = {X = x, Y = y}
+    local isMobile = true
+    local Config = {MenuWidth = savedWidth, MenuHeight = savedHeight, Scale = 1, InterfaceStyle = "classic"}
+__MOBILE_INITIALIZATION__
+__MOBILE_LAYOUT_INITIALIZATION__
+    local viewport = bootViewport
+    local MainScale = {Scale = 1}
+__MOBILE_FIT_SCALE__
+    return frameWidth * MainScale.Scale, frameHeight * MainScale.Scale, frameWidth, frameHeight
+end
+local cases = {
+    {320, 568, nil, nil}, {568, 320, 1200, 1200}, {390, 844, 220, 900},
+    {768, 1024, nil, nil}, {160, 160, 900, 900}, {240, 320, 220, 220},
+}
+for _, c in ipairs(cases) do
+    local w, h, logicalW, logicalH = layout(c[1], c[2], c[3], c[4])
+    assert(w <= c[1] - 16 + 0.01, "rendered mobile width exceeds viewport in " .. c[1] .. "x" .. c[2])
+    assert(h <= c[2] - 72 + 0.01, "rendered mobile height exceeds viewport in " .. c[1] .. "x" .. c[2])
+    assert(w > 0 and h > 0 and logicalW > 0 and logicalH > 0, "mobile size collapsed in " .. c[1] .. "x" .. c[2])
+end
+print("PASS source-linked mobile sizing and viewport fit across 6 cases")

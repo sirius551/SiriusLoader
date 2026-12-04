@@ -2,8 +2,10 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 19 of 19; failed: 0
-Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 18 of 18; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
+TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]
 TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
@@ -19,21 +21,7 @@ TRACE results/language-setup-source.luau <- SiriusLoader.lua: SetupLang function
 TRACE results/color-input-source.luau <- SiriusLoader.lua: ColorPicker parseHex function body [fresh extract]
 TRACE results/profile-memory-source.luau <- SiriusLoader.lua: LoadProfileIndex, SaveProfileIndex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]
 TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]
-TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop
-PASS mobile-layout-smoke.luau
-PASS mobile sizing and fit across 6 viewport cases
-
-PASS safe-config-smoke.luau
-PASS hidden-tab v2 preservation
-PASS legacy hidden-tab migration
-PASS malformed hidden-tab normalization
-PASS toggle-only reset with isolated widget errors
-
-PASS toggle-theme-regression.luau
-PASS theme hover refresh cancels stale tween
-PASS idle toggle uses current theme
-PASS destroyed toggle refresher cleanup
-
+TRACE model-only: unload cleanup loop
 PASS unload-cleanup-smoke.luau
 PASS unload cleanup order, failure isolation, disconnect, and registry release
 
@@ -49,6 +37,7 @@ PASS dead and failing theme callbacks are isolated and removed
 
 PASS results\config-persistence-source.luau
 PASS repeated config saves persist updated test state
+PASS encoder failure is contained without a file write
 PASS writer failure is contained
 PASS missing writer is a safe no-op
 
@@ -122,3 +111,10 @@ PASS HEX input parses RGB and alpha
 PASS invalid HEX is rejected without mutation
 PASS short HEX input is rejected
 PASS optional prefix and alpha clamping
+
+PASS results\mobile-layout-source.luau
+PASS source-linked mobile sizing and viewport fit across 6 cases
+
+PASS results\reset-toggles-source.luau
+PASS current-source reset disables boolean widgets and preserves other values
+PASS repeated reset is stable and contains getter/setter errors

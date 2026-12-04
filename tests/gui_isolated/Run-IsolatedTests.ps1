@@ -107,6 +107,24 @@ $profilePathSource = Get-SourceBlock $source "local function ProfilePath(name)" 
 $profilePathTemplate = $profilePathTemplate.Replace("__PROFILE_PATH__", $profilePathSource)
 if ($profilePathTemplate -match "__[A-Z_]+__") { throw "Profile path test template contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "profile-path-source.luau"), $profilePathTemplate, [System.Text.UTF8Encoding]::new($false))
+$mobileTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\mobile-layout.template"), [System.Text.Encoding]::UTF8)
+$mobileInitialSource = Get-SourceBlock $source "local mobileMaxWidth =" "local CONFIG_FILE ="
+$mobileLayoutSource = Get-SourceBlock $source 'local dashboardMode = Config.InterfaceStyle == "dashboard"' "local mobilePreferredWidth = frameWidth"
+$mobileRefreshAt = $source.IndexOf("local function refreshMobileViewport()", [System.StringComparison]::Ordinal)
+if ($mobileRefreshAt -lt 0) { throw "Unable to locate production mobile viewport refresher" }
+$mobileRefreshRegion = $source.Substring($mobileRefreshAt)
+$mobileFitSource = Get-SourceBlock $mobileRefreshRegion "local fitScale = math.min(" "local targetHeight ="
+$mobileTemplate = $mobileTemplate.Replace("__MOBILE_INITIALIZATION__", $mobileInitialSource).Replace("__MOBILE_LAYOUT_INITIALIZATION__", $mobileLayoutSource).Replace("__MOBILE_FIT_SCALE__", $mobileFitSource)
+if ($mobileTemplate -match "__[A-Z_]+__") { throw "Mobile layout template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "mobile-layout-source.luau"), $mobileTemplate, [System.Text.UTF8Encoding]::new($false))
+$resetTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\reset-toggles.template"), [System.Text.Encoding]::UTF8)
+$resetRegionAt = $source.IndexOf("-- Turn off registered boolean toggles only; keep sliders and other values unchanged.", [System.StringComparison]::Ordinal)
+if ($resetRegionAt -lt 0) { throw "Unable to locate production toggle-reset callback" }
+$resetRegion = $source.Substring($resetRegionAt)
+$resetToggleSource = Get-SourceBlock $resetRegion "for key, obj in pairs(WidgetRegistry) do" "ActiveProfile = nil"
+$resetTemplate = $resetTemplate.Replace("__RESET_TOGGLE_LOOP__", $resetToggleSource)
+if ($resetTemplate -match "__[A-Z_]+__") { throw "Reset toggle test template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "reset-toggles-source.luau"), $resetTemplate, [System.Text.UTF8Encoding]::new($false))
 $profileBlocks = @{
     "__LOAD_PROFILE_INDEX__" = Get-SourceBlock $source "local function LoadProfileIndex()" "local function SaveProfileIndex()"
     "__SAVE_PROFILE_INDEX__" = Get-SourceBlock $source "local function SaveProfileIndex()" "local function SnapshotState()"
@@ -149,6 +167,7 @@ print("PASS repeated selection does not repeat drag release")
 "@
 
 $themeSource = Get-SourceBlock $source "local function ApplyFullTheme(light)" "local SelectTab -- forward declaration"
+$toggleThemeSource = Get-SourceBlock $source "local function refreshToggleColor()" "f.MouseEnter:Connect(function()"
 $themeTest = @"
 local THEMES = {
  dark={Background="d-bg",Top="d-top",Sidebar="d-side",Element="d-element",ElementHover="d-hover",Text="d-text",SubText="d-sub"},
@@ -167,7 +186,7 @@ for _,item in ipairs(guiItems) do item.IsA=function(self,class) return class==se
 local ScreenGui={Parent=true,GetDescendants=function() return guiItems end}
 local MainFrame, WallpaperTint, WallpaperImage, TopBar, Sidebar, SearchBox={},{},{},{},{},{}
 local Config={Transparency=0.3,WallpaperTransparency=0.25}
-local dashboardMode=true
+local dashboardMode=false
 local Color3={fromRGB=function(r,g,b) return string.format("rgb-%d-%d-%d",r,g,b) end}
 local themeHookCalls=0
 local SiriusThemeHooks={RefreshSystemMonitorTheme=function() themeHookCalls+=1; error("controlled theme hook failure") end}
@@ -177,38 +196,37 @@ local function RefreshTabs() refreshTabsCount += 1 end
 local backgroundRef={Parent=true,BackgroundColor3="old"}
 table.insert(BgObjects,{backgroundRef,"BackgroundColor3","d-bg","l-bg"})
 table.insert(BgObjects,{{Parent=false},"BackgroundColor3","dead","dead"})
-local toggleFrame={Parent=true}
-local hovered, toggleRowColor=true,"stale"
+local f={Parent=true}
+local toggleStroke={}
+local tHovered=true
 local oldTween={cancelled=false,Cancel=function(self) self.cancelled=true end}
-local toggleColorTween=oldTween
-local function refreshToggleColor()
- if toggleColorTween then pcall(function() toggleColorTween:Cancel() end) end
- toggleRowColor=hovered and (Theme.ElementHover.."+"..Theme.Accent) or Theme.Element
+local oldStrokeTween={cancelled=false,Cancel=function(self) self.cancelled=true end}
+local toggleColorTween,toggleStrokeTween=oldTween,oldStrokeTween
+local Enum={EasingStyle={Quint={},Quad={}},EasingDirection={Out={}}}
+local function Tween(target,duration,properties)
+ local tween={cancelled=false,Cancel=function(self) self.cancelled=true end}
+ for property,value in pairs(properties) do target[property]=value end
+ return tween
 end
-table.insert(ToggleThemeRefreshers,function()
- if not toggleFrame or not toggleFrame.Parent then return false end
- refreshToggleColor()
- return true
-end)
-"@ + $newline + $themeSource + @"
+"@ + $newline + $toggleThemeSource + $newline + $themeSource + @"
 
 ApplyFullTheme(true)
 assert(isLightTheme and Theme.Element=="l-element" and Theme.Text=="l-text","light palette was not applied")
-assert(toggleRowColor=="l-hover+accent" and oldTween.cancelled,"hovered toggle retained stale theme/tween")
+assert(f.BackgroundColor3=="l-hover" and f.BackgroundTransparency==0.035 and toggleStroke.Color=="accent" and toggleStroke.Transparency==0.30 and oldTween.cancelled and oldStrokeTween.cancelled,"hovered toggle retained stale theme/tween")
 assert(refreshTabsCount==1 and #ToggleThemeRefreshers==1,"theme refresh did not refresh tabs or preserve live refresher")
 assert(guiItems[1].TextColor3=="l-text" and guiItems[1].BackgroundColor3=="l-element" and guiItems[2].BackgroundColor3=="l-bg","light theme did not repaint neutral text/surfaces")
 assert(guiItems[3].TextColor3=="custom-text" and guiItems[3].BackgroundColor3=="accent" and guiItems[4].BackgroundColor3=="d-hover","custom, accent, or transparent colors were repainted")
 assert(MainFrame.BackgroundTransparency==0.3 and WallpaperTint.BackgroundColor3=="rgb-242-245-251" and WallpaperTint.BackgroundTransparency==0.57 and WallpaperImage.ImageTransparency==1,"light window surface values are incorrect")
 assert(TopBar.BackgroundTransparency==0 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0 and backgroundRef.BackgroundColor3=="l-bg" and #BgObjects==1 and themeHookCalls==1,"light auxiliary surfaces, background refs, or hook behavior is incorrect")
 print("PASS light theme repaints neutral GUI, preserves custom colors, and updates window surfaces")
-hovered=false
+tHovered=false
 ApplyFullTheme(false)
-assert(not isLightTheme and Theme.Element=="d-element" and toggleRowColor=="d-element","dark palette did not restore idle toggle")
+assert(not isLightTheme and Theme.Element=="d-element" and f.BackgroundColor3=="d-element" and f.BackgroundTransparency==0.10 and toggleStroke.Color=="d-hover" and toggleStroke.Transparency==0.62,"dark palette did not restore idle toggle")
 assert(refreshTabsCount==2 and guiItems[1].TextColor3=="d-text" and guiItems[2].BackgroundColor3=="d-bg" and guiItems[1].BackgroundColor3=="d-element","dark theme did not restore neutral GUI colors")
-assert(WallpaperTint.BackgroundColor3=="d-bg" and WallpaperImage.ImageTransparency==0.25 and TopBar.BackgroundTransparency==0.12 and Sidebar.BackgroundTransparency==0 and SearchBox.BackgroundTransparency==0,"dark window surface values are incorrect")
+assert(WallpaperTint.BackgroundColor3=="d-bg" and WallpaperImage.ImageTransparency==0.25 and TopBar.BackgroundTransparency==0.04 and Sidebar.BackgroundTransparency==0.12 and SearchBox.BackgroundTransparency==0.04,"dark window surface values are incorrect")
 assert(themeHookCalls==2,"theme hook should be called and its controlled error contained")
 print("PASS dark theme restores neutral colors and updates window surfaces")
-toggleFrame.Parent=false
+f.Parent=false
 table.insert(ToggleThemeRefreshers,function() error("isolated callback error") end)
 ApplyFullTheme(true)
 assert(#ToggleThemeRefreshers==0,"dead or throwing theme callbacks were not removed")
@@ -221,7 +239,8 @@ $saveConfigSource = Get-SourceBlock $source "local function SaveConfig()" "if Co
 $saveConfigTest = @"
 local Config = {LightTheme=false, Scale=0.9}
 local CONFIG_FILE = "temporary-config.json"
-local HttpService = {JSONEncode=function(_, value) assert(value == Config); return "mock-json" end}
+local encodeFails=false
+local HttpService = {JSONEncode=function(_, value) if encodeFails then error("mock encode failure") end; assert(value == Config); return "mock-json" end}
 local writes, shouldFail = {}, false
 local function writefile(path, payload)
  if shouldFail then error("mock writer failure") end
@@ -235,6 +254,10 @@ Config.LightTheme=true
 SaveConfig()
 assert(#writes==2, "repeated save did not persist updated config")
 print("PASS repeated config saves persist updated test state")
+encodeFails=true
+assert(pcall(SaveConfig) and #writes==2,"JSON encode failure escaped SaveConfig or wrote data")
+encodeFails=false
+print("PASS encoder failure is contained without a file write")
 shouldFail=true
 local ok=pcall(SaveConfig)
 assert(ok and #writes==2, "writer failure escaped SaveConfig or recorded a write")
@@ -494,7 +517,9 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
+ $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]")
   $lines.Add("TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]")
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
@@ -510,10 +535,10 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/color-input-source.luau <- SiriusLoader.lua: ColorPicker parseHex function body [fresh extract]")
  $lines.Add("TRACE results/profile-memory-source.luau <- SiriusLoader.lua: LoadProfileIndex, SaveProfileIndex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]")
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
- $lines.Add("TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop")
+ $lines.Add("TRACE model-only: unload cleanup loop")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++
