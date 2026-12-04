@@ -5746,8 +5746,9 @@ local UI_TABS = {
         return result
     end
 
-    local function buildRequest(providerName, modelName, messages, token)
+    local function buildRequest(providerName, modelName, messages, token, outputLimit)
         local data = getProvider(providerName)
+        outputLimit = math.max(1, math.min(1024, tonumber(outputLimit) or 1024))
         if not data then error("Unknown AI provider: " .. tostring(providerName)) end
         local payload, headers = {}, {["Content-Type"] = "application/json"}
         if data.kind == "responses" then
@@ -5755,7 +5756,7 @@ local UI_TABS = {
                 model = modelName,
                 input = {},
                 instructions = systemInstruction,
-                max_output_tokens = 1024,
+                max_output_tokens = outputLimit,
             }
             for _, message in ipairs(messages) do
                 table.insert(payload.input, {role = message.role, content = message.content})
@@ -5765,7 +5766,7 @@ local UI_TABS = {
             payload = {
                 systemInstruction = {parts = {{text = systemInstruction}}},
                 contents = {},
-                generationConfig = {maxOutputTokens = 1024},
+                generationConfig = {maxOutputTokens = outputLimit},
             }
             for _, message in ipairs(messages) do
                 table.insert(payload.contents, {
@@ -5777,7 +5778,7 @@ local UI_TABS = {
         elseif data.kind == "anthropic" then
             payload = {
                 model = modelName,
-                max_tokens = 1024,
+                max_tokens = outputLimit,
                 system = systemInstruction,
                 messages = {},
             }
@@ -5842,7 +5843,7 @@ local UI_TABS = {
         return tostring(value)
     end
 
-    local function performRequest(providerName, modelName, messages, token)
+    local function performRequest(providerName, modelName, messages, token, outputLimit)
         local requestList = requestFunctions()
         if #requestList == 0 then
             error(VisualText("Executor не предоставляет HTTP request. Нужен executor с поддержкой POST-запросов.",
@@ -5852,7 +5853,7 @@ local UI_TABS = {
         if providerData and providerData.kind == "gemini" and not modelName:match("^[%w%._%-]+$") then
             error("Gemini model ID contains unsupported URL characters.")
         end
-        local url, headers, payload = buildRequest(providerName, modelName, messages, token)
+        local url, headers, payload = buildRequest(providerName, modelName, messages, token, outputLimit)
         if type(url) ~= "string" or not url:match("^https://") then
             error("API endpoint must use HTTPS. Refusing to send an API token over an insecure connection.")
         end
@@ -5998,6 +5999,66 @@ local UI_TABS = {
         keyStatusLabel.Text = VisualText("Токен не задан для ", "No token set for ") .. selectedProvider
         setStatus(VisualText("Токен удалён из памяти.", "Token cleared from memory."), false)
     end, true)
+
+    local testConnectionButton
+    local function testConnection()
+        if isSending then
+            setStatus(VisualText("Сначала дождись завершения текущего запроса.", "Wait for the current request to finish first."), true)
+            return
+        end
+
+        local providerUsed = selectedProvider
+        local tokenUsed = providerKeys[providerUsed]
+        local modelUsed = trim(modelByProvider[providerUsed] or "")
+        if not tokenUsed or tokenUsed == "" then
+            setStatus(VisualText("Сначала добавь API-токен выбранного провайдера.", "Add an API token for the selected provider first."), true)
+            return
+        end
+        if modelUsed == "" then
+            setStatus(VisualText("Укажи ID модели.", "Enter a model ID."), true)
+            return
+        end
+
+        local endpointUsed = endpointFor(providerUsed, modelUsed)
+        if not endpointUsed:match("^https://") then
+            setStatus(VisualText("Endpoint должен начинаться с https://.", "Endpoint must start with https://."), true)
+            return
+        end
+
+        isSending = true
+        testConnectionButton.Text = VisualText("ПРОВЕРКА...", "TESTING...")
+        setStatus(VisualText("Проверяю авторизованный POST-запрос к ", "Testing authenticated POST request to ") .. providerUsed .. "...", false)
+
+        task.spawn(function()
+            local testMessages = {
+                {role = "user", content = "Reply with exactly: OK."},
+            }
+            local ok, answer = pcall(performRequest, providerUsed, modelUsed, testMessages, tokenUsed, 24)
+            if aiStopped then return end
+
+            if ok then
+                local preview = tostring(answer):gsub("[%c]", " "):sub(1, 100)
+                setStatus(VisualText("Подключение и авторизация работают · ", "Connection and authentication work · ")
+                    .. providerUsed .. " / " .. modelUsed .. " · " .. preview, false)
+            else
+                setStatus(VisualText("Проверка не пройдена: ", "Connection test failed: ") .. tostring(answer), true)
+                Notify(VisualText("AI · проверка не пройдена", "AI · connection test failed"), tostring(answer), 6, true)
+            end
+
+            isSending = false
+            testConnectionButton.Text = VisualText("Проверить подключение", "Test connection")
+        end)
+    end
+
+    UI_TABS.AI:Button(
+        VisualText("Проверить подключение", "Test connection"),
+        testConnection,
+        true
+    )
+    UI_TABS.AI:Label(VisualText(
+        "Проверка отправляет короткий реальный запрос выбранной модели. Провайдер может тарифицировать его; тестовый текст не добавляется в историю чата.",
+        "The test sends a short real request to the selected model. The provider may charge for it; the test prompt is not added to chat history."
+    ))
 
     UI_TABS.AI:Section(VisualText("Своя модель / API", "Custom model / API"))
     UI_TABS.AI:Label(VisualText(
