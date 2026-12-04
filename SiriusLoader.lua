@@ -2683,6 +2683,7 @@ local function RefreshTabs()
 end
 
 local SiriusThemeHooks = {}
+local ToggleThemeRefreshers = {}
 
 local function ApplyFullTheme(light)
     local previousText = Theme.Text
@@ -2768,6 +2769,12 @@ local function ApplyFullTheme(light)
     -- Перекрашиваем таб-кнопки через RefreshTabs чтобы активный таб
     -- и SubText получили правильные цвета для новой темы.
     RefreshTabs()
+    -- A hover tween can finish after the palette changes and repaint the old theme color.
+    for i = #ToggleThemeRefreshers, 1, -1 do
+        local refresh = ToggleThemeRefreshers[i]
+        local ok, alive = pcall(refresh)
+        if not ok or alive == false then table.remove(ToggleThemeRefreshers, i) end
+    end
     if SiriusThemeHooks.RefreshSystemMonitorTheme then
         pcall(SiriusThemeHooks.RefreshSystemMonitorTheme)
     end
@@ -3859,6 +3866,11 @@ local function CreateTab(name, icon)
                 Transparency = tHovered and 0.30 or (dashboardMode and 0.78 or 0.62),
             }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
+        table.insert(ToggleThemeRefreshers, function()
+            if not f or not f.Parent then return false end
+            refreshToggleColor()
+            return true
+        end)
         f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
         f.MouseLeave:Connect(function() tHovered = false refreshToggleColor() end)
         f.MouseButton1Click:Connect(function()
