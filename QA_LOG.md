@@ -33,13 +33,20 @@ This journal records observed checks only. PASS means the stated output was obse
 | Navigation and controls | No clicks or property changes made in this iteration | Live interaction is blocked while gameplay features are already active; this avoids risking an accidental toggle or game-side action. | BLOCKED |
 | Console and editor diagnostics | Real MCP `get_console_output` (`errors`, since 22) and `get_diagnostics` | 0 new console errors; diagnostics `[]`. | PASS for readout only |
 
+## Iteration D — Isolated layout and cleanup checks
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Mobile sizing | Official Luau `luau.exe` ran a harness containing the source mobile dimension formulas and fit-scale calculation | 6 viewport cases passed (portrait, landscape, saved oversized dimensions, and narrow boundaries); rendered bounds stayed within the tested margins. | PASS (formula harness; not a device visual test) |
+| Unload cleanup | Official Luau `luau.exe` ran the extracted cleanup/disconnect loop with stub connections and callbacks | Cleanup order, continuation after one isolated error, event disconnect, non-connection filtering, and registry clearing passed. The complete `UnloadHub` was not executed. | PASS (cleanup loop only) |
+
 ## Remaining checks
 
 - Recheck the theme fix in a runtime that has the patched source loaded.
 - Test ordinary navigation and UI settings with gameplay controls safely inactive.
 - Test disposable profile save/load/restore end-to-end; do not use or delete a user profile.
 - Test dropdowns, settings fields, keybind capture, RU/EN live rendering, notifications, and unload cleanup.
-- Test the mobile layout on a mobile runtime or emulator; desktop source inspection is not a visual mobile test.
+- Test the mobile layout on a mobile runtime or emulator; the formula harness is not a visual mobile test.
 - Resolve the four older anonymous runtime errors if they can be attributed safely.
 
 No new product defect was confirmed in Iterations B–C. No source file was changed in these iterations; this commit adds the requested QA record only.
