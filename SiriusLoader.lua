@@ -5791,11 +5791,11 @@ local UI_TABS = {
         })
         if not ok then error("HTTP transport failed. Check the executor and network connection.") end
         if type(response) ~= "table" then error("Executor returned an invalid HTTP response.") end
-        local status = tonumber(response.StatusCode or response.Status or response.status_code) or 0
+        local status = tonumber(response.StatusCode or response.Status or response.status_code)
         local responseBody = response.Body or response.body or response.ResponseBody or ""
         if type(responseBody) ~= "string" then responseBody = tostring(responseBody) end
         local decoded = decodeJson(responseBody)
-        if status < 200 or status >= 300 then
+        if status and (status < 200 or status >= 300) then
             error(apiErrorMessage(decoded, responseBody, status))
         end
         if not decoded then error("API returned invalid JSON: " .. responseBody:sub(1, 220)) end
