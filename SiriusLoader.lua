@@ -5557,6 +5557,7 @@ local UI_TABS = {
     }
 
     local selectedProvider = "OpenAI"
+    local modelInput, endpointLabel, keyStatusLabel, statusLabel
     local providerKeys = {}
     local modelByProvider = {}
     local history = {}
@@ -5606,17 +5607,21 @@ local UI_TABS = {
     end
 
     local function requestFunction()
-        local candidates = {
-            ExecutorEnv.syn and ExecutorEnv.syn.request,
-            ExecutorEnv.http and ExecutorEnv.http.request,
-            http and http.request,
-            http_request,
-            request,
-        }
-        for _, candidate in ipairs(candidates) do
-            if type(candidate) == "function" then return candidate end
+        local candidates = {}
+        local function add(candidate)
+            if type(candidate) == "function" then
+                for _, existing in ipairs(candidates) do
+                    if existing == candidate then return end
+                end
+                table.insert(candidates, candidate)
+            end
         end
-        return nil
+        add(ExecutorEnv.syn and ExecutorEnv.syn.request)
+        add(ExecutorEnv.http and ExecutorEnv.http.request)
+        add(http and http.request)
+        add(http_request)
+        add(request)
+        return candidates[1]
     end
 
     local function encodeJson(value)
@@ -5820,7 +5825,7 @@ local UI_TABS = {
         selectedProvider,
         changeProvider
     )
-    local modelInput = UI_TABS.AI:Input(
+    modelInput = UI_TABS.AI:Input(
         VisualText("Модель", "Model"),
         "gpt-6.2-sol / gemini-3.8-flash / ...",
         function(value)
@@ -5831,8 +5836,8 @@ local UI_TABS = {
         end
     )
     modelInput.Text = modelByProvider[selectedProvider]
-    local endpointLabel = UI_TABS.AI:Label("API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider]))
-    local keyStatusLabel = UI_TABS.AI:Label(VisualText("Токен не задан для OpenAI", "No token set for OpenAI"))
+    endpointLabel = UI_TABS.AI:Label("API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider]))
+    keyStatusLabel = UI_TABS.AI:Label(VisualText("Токен не задан для OpenAI", "No token set for OpenAI"))
     local tokenInput
     tokenInput = UI_TABS.AI:Input(
         VisualText("API-токен · только на этот запуск", "API token · this session only"),
@@ -5874,7 +5879,7 @@ local UI_TABS = {
     promptBox.TextColor3 = Theme.Text
     promptBox.TextSize = 13
     promptBox.ClearTextOnFocus = false
-    local statusLabel = UI_TABS.AI:Label(VisualText("Готов к запросу.", "Ready."))
+    statusLabel = UI_TABS.AI:Label(VisualText("Готов к запросу.", "Ready."))
     local sendButton
     local function sendMessage()
         if isSending then return end
