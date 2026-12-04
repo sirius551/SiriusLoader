@@ -6561,6 +6561,7 @@ end)()
 -- ==================== FLING MODULE ====================
 ;(function()
 UI_TABS.Fling:Label("Внешние Fling GUI удалены. Встроенные инструменты Sirius: Touch Fling, Fling All и FlingTrap (защита от чужого флинга).")
+UI_TABS.Fling:Section("Защита")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
     -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
@@ -6935,111 +6936,6 @@ local function runFlingTrap()
     ExecutorEnv.SiriusFlingTrapCleanup = cleanupFlingTrap
     if childContext then childContext:AddCleanup(cleanupFlingTrap) else OnUnload(cleanupFlingTrap) end
 end
-UI_TABS.Fling:Script("Touch Fling", function()
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local lp = Players.LocalPlayer
-    local childContext = SiriusChild
-    local hiddenfling = false
-    local active = true
-    local flingThread = nil
-    local trackedConnections = {}
-    local function trackConnection(connection)
-        if childContext then childContext:TrackConnection(connection)
-        else table.insert(trackedConnections, connection) end
-        return connection
-    end
-
-    local ScreenGui = Instance.new("ScreenGui")
-    local Frame = Instance.new("Frame")
-    local Frame_2 = Instance.new("Frame")
-    local TextLabel = Instance.new("TextLabel")
-    local TextButton = Instance.new("TextButton")
-    if childContext then childContext:TrackInstance(ScreenGui) end
-
-    ScreenGui.Name = "SiriusTouchFlingGui"
-    ScreenGui.Parent = lp:WaitForChild("PlayerGui")
-    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    ScreenGui.ResetOnSpawn = false
-    Frame.Parent = ScreenGui
-    Frame.BackgroundColor3 = Color3.fromRGB(34, 34, 34)
-    Frame.BorderColor3 = Color3.fromRGB(0, 0, 0)
-    Frame.BorderSizePixel = 0
-    Frame.Position = UDim2.new(0.388539821, 0, 0.427821517, 0)
-    Frame.Size = UDim2.new(0, 158, 0, 110)
-    Frame.Active = true
-    Frame.Draggable = true
-    Frame_2.Parent = Frame
-    Frame_2.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-    Frame_2.BorderColor3 = Color3.fromRGB(0, 0, 0)
-    Frame_2.BorderSizePixel = 0
-    Frame_2.Size = UDim2.new(0, 158, 0, 25)
-    TextLabel.Parent = Frame_2
-    TextLabel.BackgroundTransparency = 1
-    TextLabel.BorderSizePixel = 0
-    TextLabel.Position = UDim2.new(0.112792775, 0, -0.0151660154, 0)
-    TextLabel.Size = UDim2.new(0, 121, 0, 26)
-    TextLabel.Font = Enum.Font.Sarpanch
-    TextLabel.Text = "Touch Fling"
-    TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    TextLabel.TextSize = 25
-    TextButton.Parent = Frame
-    TextButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    TextButton.BorderColor3 = Color3.fromRGB(255, 255, 255)
-    TextButton.BorderSizePixel = 0
-    TextButton.Position = UDim2.new(0.113924049, 0, 0.418181807, 0)
-    TextButton.Size = UDim2.new(0, 121, 0, 37)
-    TextButton.Font = Enum.Font.SourceSansItalic
-    TextButton.Text = "OFF"
-    TextButton.TextColor3 = Color3.fromRGB(0, 0, 0)
-    TextButton.TextSize = 20
-
-    local function fling()
-        local character, hrp, velocity, moveY = nil, nil, nil, 0.1
-        while hiddenfling and active do
-            RunService.Heartbeat:Wait()
-            if not hiddenfling or not active then break end
-            character = lp.Character
-            hrp = character and character:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                velocity = hrp.Velocity
-                hrp.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
-                RunService.RenderStepped:Wait()
-                if not active then break end
-                hrp.Velocity = velocity
-                RunService.Stepped:Wait()
-                if not active then break end
-                hrp.Velocity = velocity + Vector3.new(0, moveY, 0)
-                moveY = -moveY
-            end
-        end
-    end
-
-    trackConnection(TextButton.MouseButton1Click:Connect(function()
-        if not active then return end
-        hiddenfling = not hiddenfling
-        TextButton.Text = hiddenfling and "ON" or "OFF"
-        if hiddenfling then
-            if _G.selfFlingStart then pcall(_G.selfFlingStart) end
-            flingThread = task.spawn(fling)
-        else
-            if _G.selfFlingStop then pcall(_G.selfFlingStop) end
-        end
-    end))
-
-    local function cleanupTouchFling()
-        if not active then return end
-        active = false
-        hiddenfling = false
-        if _G.selfFlingStop then pcall(_G.selfFlingStop) end
-        if flingThread then pcall(task.cancel, flingThread) flingThread = nil end
-        for i = #trackedConnections, 1, -1 do pcall(function() trackedConnections[i]:Disconnect() end) end
-        table.clear(trackedConnections)
-        pcall(function() ScreenGui:Destroy() end)
-    end
-    if childContext then childContext:AddCleanup(cleanupTouchFling) else OnUnload(cleanupTouchFling) end
-end)
-UI_TABS.Fling:Section("Встроенное")
 local flingTrapChild
 local flingTrapToggle
 
@@ -7097,6 +6993,64 @@ OnUnload(function()
     local child = flingTrapChild
     flingTrapChild = nil
     if child then CleanupChild(child) end
+end)
+
+UI_TABS.Fling:Section("Инструменты")
+local touchFlingEnabled = false
+local touchFlingGeneration = 0
+local touchFlingThread = nil
+
+local function stopTouchFling()
+    touchFlingEnabled = false
+    touchFlingGeneration += 1
+    if _G.selfFlingStop then pcall(_G.selfFlingStop) end
+end
+
+local function startTouchFling()
+    touchFlingGeneration += 1
+    local generation = touchFlingGeneration
+    touchFlingEnabled = true
+    if _G.selfFlingStart then pcall(_G.selfFlingStart) end
+
+    touchFlingThread = task.spawn(function()
+        local moveY = 0.1
+        while touchFlingEnabled and touchFlingGeneration == generation do
+            RunService.Heartbeat:Wait()
+            if not touchFlingEnabled or touchFlingGeneration ~= generation then break end
+
+            local character = LocalPlayer.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            if root then
+                local velocity = root.Velocity
+                root.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
+                RunService.RenderStepped:Wait()
+                if not touchFlingEnabled or touchFlingGeneration ~= generation then break end
+                root.Velocity = velocity
+                RunService.Stepped:Wait()
+                if not touchFlingEnabled or touchFlingGeneration ~= generation then break end
+                root.Velocity = velocity + Vector3.new(0, moveY, 0)
+                moveY = -moveY
+            end
+        end
+    end)
+end
+
+UI_TABS.Fling:Toggle("Touch Fling", false, function(enabled)
+    if enabled then
+        if touchFlingEnabled then return end
+        startTouchFling()
+    else
+        stopTouchFling()
+    end
+end)
+UI_TABS.Fling:Label("Touch Fling управляется прямо из SiriusLoader. Отдельное плавающее окно больше не создаётся.")
+
+OnUnload(function()
+    stopTouchFling()
+    if touchFlingThread then
+        pcall(task.cancel, touchFlingThread)
+        touchFlingThread = nil
+    end
 end)
 local flingModuleActive = true
 local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
