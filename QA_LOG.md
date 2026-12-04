@@ -40,10 +40,19 @@ This journal records observed checks only. PASS means the stated output was obse
 | Mobile sizing | Official Luau `luau.exe` ran a harness containing the source mobile dimension formulas and fit-scale calculation | 6 viewport cases passed (portrait, landscape, saved oversized dimensions, and narrow boundaries); rendered bounds stayed within the tested margins. | PASS (formula harness; not a device visual test) |
 | Unload cleanup | Official Luau `luau.exe` ran the extracted cleanup/disconnect loop with stub connections and callbacks | Cleanup order, continuation after one isolated error, event disconnect, non-connection filtering, and registry clearing passed. The complete `UnloadHub` was not executed. | PASS (cleanup loop only) |
 
+## Iteration E — Isolated bind, dropdown, and text-input checks
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Keybind parser | Official Luau `luau.exe` ran the exact `ParseBindName` source function against a mocked KeyCode enum | 9 checks passed for modifiers, standalone modifier keys, duplicate/empty modifiers, unknown keys, and empty binds. | PASS (parser only; no live key capture) |
+| Dropdown state | Official Luau `luau.exe` ran the exact dropdown `setValue` source helper with mock options | Single selection fallback and silent update passed; multi-selection filtering, deduplication, and invalid-value normalization passed. | PASS (helper only; popup not opened) |
+| Color text field | Official Luau `luau.exe` ran the exact HEX parser from ColorPicker | 4 checks passed for mixed-case RGB, invalid/short inputs, alpha parsing, and clamping; invalid input left color state unchanged. | PASS (parser only; no live field edit) |
+
 ## Remaining checks
 
 - Recheck the theme fix in a runtime that has the patched source loaded.
 - Test ordinary navigation and UI settings with gameplay controls safely inactive.
+- Test Dropdown popup placement/scroll/search and keybind capture live in an isolated UI session.
 - Test disposable profile save/load/restore end-to-end; do not use or delete a user profile.
 - Test dropdowns, settings fields, keybind capture, RU/EN live rendering, notifications, and unload cleanup.
 - Test the mobile layout on a mobile runtime or emulator; the formula harness is not a visual mobile test.
