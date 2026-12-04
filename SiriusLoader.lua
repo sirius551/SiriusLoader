@@ -5789,7 +5789,7 @@ local UI_TABS = {
             Headers = headers,
             Body = body,
         })
-        if not ok then error("HTTP request failed: " .. tostring(response)) end
+        if not ok then error("HTTP transport failed. Check the executor and network connection.") end
         if type(response) ~= "table" then error("Executor returned an invalid HTTP response.") end
         local status = tonumber(response.StatusCode or response.Status or response.status_code) or 0
         local responseBody = response.Body or response.body or response.ResponseBody or ""
@@ -5822,6 +5822,10 @@ local UI_TABS = {
     UI_TABS.AI:Label(VisualText(
         "Выбери провайдера, вставь свой API-токен и укажи модель. URL каждого API уже настроен.",
         "Choose a provider, enter your API token and set a model. Each API URL is preconfigured."
+    ))
+    UI_TABS.AI:Label(VisualText(
+        "Сообщения и последние 12 реплик истории отправляются выбранному провайдеру. API может тарифицироваться отдельно. Используй ключ только с разрешения его владельца.",
+        "Your messages and up to 12 previous turns are sent to the selected provider. API usage may be billed separately. Use a key only with its owner's permission."
     ))
     local providerDropdown = UI_TABS.AI:Dropdown(
         VisualText("AI-провайдер", "AI provider"),
