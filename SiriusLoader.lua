@@ -6174,6 +6174,10 @@ end)()
         UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
     local sessionCharacterLabel = cardText(sessionCard, "", UDim2.new(0, 15, 0, 94),
         UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
+    for _, label in ipairs({sessionGameLabel, sessionServerLabel, sessionProfileLabel, sessionCharacterLabel}) do
+        label.TextWrapped = false
+        label.TextTruncate = Enum.TextTruncate.AtEnd
+    end
     local dashboardStartedAt = os.clock()
 
     copySessionButton.MouseEnter:Connect(function()
@@ -6186,12 +6190,13 @@ end)()
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         local payload = string.format(
-            "Game: %s\\nPlaceId: %s\\nJobId: %s\\nPlayers: %d/%d\\nProfile: %s\\nHealth: %s",
+            "Game: %s\nPlaceId: %s\nJobId: %s\nPlayers: %d/%d\nProfile: %s\nHealth: %s\nWalkSpeed: %s",
             tostring(game.Name), tostring(game.PlaceId),
             game.JobId ~= "" and game.JobId or "Studio",
             #Players:GetPlayers(), Players.MaxPlayers,
             tostring(ActiveProfile or "None"),
-            humanoid and string.format("%d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "N/A"
+            humanoid and string.format("%d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "N/A",
+            humanoid and tostring(math.floor(humanoid.WalkSpeed + 0.5)) or "N/A"
         )
         if type(CopyValue) == "function" then
             CopyValue(VisualText("Данные сессии", "Session details"), payload)
@@ -6217,14 +6222,13 @@ end)()
             dashMetrics.fps, ping, #Players:GetPlayers(), Players.MaxPlayers)
 
         local playerCount = #Players:GetPlayers()
-        local serverId = game.JobId ~= "" and string.sub(game.JobId, 1, 12) .. "..." or "Studio"
         sessionGameLabel.Text = VisualText("ИГРА  ", "GAME  ") .. tostring(game.Name)
         sessionServerLabel.Text = string.format("%s  %d/%d  ·  PlaceId %s",
             VisualText("СЕРВЕР", "SERVER"), playerCount, Players.MaxPlayers, tostring(game.PlaceId))
         sessionProfileLabel.Text = VisualText("ПРОФИЛЬ  ", "PROFILE  ") .. tostring(ActiveProfile or VisualText("не выбран", "not selected"))
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local healthText = humanoid and string.format("%d/%d HP", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "HP --"
+        local healthText = humanoid and string.format("%d/%d HP · WS %d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth), math.floor(humanoid.WalkSpeed + 0.5)) or "HP --"
         local elapsed = math.max(0, math.floor(os.clock() - dashboardStartedAt))
         local hours = math.floor(elapsed / 3600)
         local minutes = math.floor((elapsed % 3600) / 60)
