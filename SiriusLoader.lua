@@ -5755,8 +5755,8 @@ local UI_TABS = {
             for _, message in ipairs(messages) do
                 table.insert(payload.messages, {role = message.role, content = message.content})
             end
-            headers["x-api-key"] = token
-            headers["anthropic-version"] = "2023-06-01"
+            headers.Authorization = "Bearer " .. token
+            headers["anthropic-version"] = "2026-10-21"
         else
             payload = {
                 model = modelName,
@@ -5863,8 +5863,8 @@ local UI_TABS = {
     tokenInput.ClearTextOnFocus = false
 
     UI_TABS.AI:Label(VisualText(
-        "Токен хранится только в памяти до выгрузки скрипта. Не отправляй его другим людям и не публикуй в коде.",
-        "The token stays in memory until the script unloads. Never share it or publish it in code."
+        "Токен хранится только в памяти и не записывается в конфиг. Но executor не является защищённым хранилищем: не вводи чужой ключ и используй ключ только с разрешения владельца.",
+        "The token stays in memory and is not written to config. However, an executor is not secure secret storage: never enter someone else's key and use a key only with its owner's permission."
     ))
     UI_TABS.AI:Button(VisualText("Забыть токен текущего провайдера", "Forget current provider token"), function()
         providerKeys[selectedProvider] = nil
