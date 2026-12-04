@@ -222,6 +222,10 @@ local function ParseBindName(value)
         if modifiers[modifier] == nil or modifiers[modifier] then return nil end
         modifiers[modifier] = true
     end
+    -- A modifier key cannot also be its own modifier (for example Shift+LeftShift).
+    if (keyName == "LeftControl" or keyName == "RightControl") and modifiers.Ctrl then return nil end
+    if (keyName == "LeftShift" or keyName == "RightShift") and modifiers.Shift then return nil end
+    if (keyName == "LeftAlt" or keyName == "RightAlt") and modifiers.Alt then return nil end
     return keyName, modifiers
 end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
@@ -2511,9 +2515,18 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName, no
             local started = BeginBindCapture(function(keyName)
                 if keyName then
                     local modifiers = {}
-                    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
-                    if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
-                    if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
+                    local primaryIsControl = keyName == "LeftControl" or keyName == "RightControl"
+                    local primaryIsShift = keyName == "LeftShift" or keyName == "RightShift"
+                    local primaryIsAlt = keyName == "LeftAlt" or keyName == "RightAlt"
+                    if not primaryIsControl and (UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl)) then
+                        table.insert(modifiers, "Ctrl")
+                    end
+                    if not primaryIsShift and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
+                        table.insert(modifiers, "Shift")
+                    end
+                    if not primaryIsAlt and (UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)) then
+                        table.insert(modifiers, "Alt")
+                    end
                     table.insert(modifiers, keyName)
                     keyName = table.concat(modifiers, "+")
                 end
@@ -5223,11 +5236,11 @@ Add(UIS.InputBegan:Connect(function(input, gpe)
             return (baseKey ~= "LeftControl" and UIS:IsKeyDown(Enum.KeyCode.LeftControl))
                 or (baseKey ~= "RightControl" and UIS:IsKeyDown(Enum.KeyCode.RightControl))
         elseif kind == "Shift" then
-            return (baseKey ~= "LeftShift" and UIS:IsKeyDown(Enum.KeyCode.LeftShift))
-                or (baseKey ~= "RightShift" and UIS:IsKeyDown(Enum.KeyCode.RightShift))
+            if baseKey == "LeftShift" or baseKey == "RightShift" then return false end
+            return UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
         elseif kind == "Alt" then
-            return (baseKey ~= "LeftAlt" and UIS:IsKeyDown(Enum.KeyCode.LeftAlt))
-                or (baseKey ~= "RightAlt" and UIS:IsKeyDown(Enum.KeyCode.RightAlt))
+            if baseKey == "LeftAlt" or baseKey == "RightAlt" then return false end
+            return UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)
         end
         return false
     end
@@ -7070,7 +7083,9 @@ local function restoreTouchFlingVelocity(expectedGeneration)
     local root = saved.root
     if root and root.Parent then
         pcall(function()
+            root.CFrame = saved.cframe
             root.Velocity = saved.velocity
+            root.RotVelocity = saved.rotVelocity
         end)
     end
 end
@@ -7099,9 +7114,15 @@ local function startTouchFling()
             local root = character and character:FindFirstChild("HumanoidRootPart")
             if root then
                 local velocity = root.Velocity
-                -- Keep a recovery snapshot until this iteration has fully restored
-                -- the character's original velocity.
-                touchFlingRestore = {root = root, velocity = velocity, generation = generation}
+                -- Keep a full recovery snapshot: a one-frame impulse can move the
+                -- character before the velocity is restored.
+                touchFlingRestore = {
+                    root = root,
+                    cframe = root.CFrame,
+                    velocity = velocity,
+                    rotVelocity = root.RotVelocity,
+                    generation = generation,
+                }
                 root.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
                 RunService.RenderStepped:Wait()
                 if not touchFlingEnabled or touchFlingGeneration ~= generation then
@@ -21570,10 +21591,8 @@ RunBasicTutorial = function()
     end)
 
     renderPage()
-    Tween(dimTop, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimBottom, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimLeft, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimRight, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    -- Keep the underlying interface fully visible; the target is identified by
+    -- the thin outline above, without dark panels covering the rest of the UI.
     Tween(card, 0.34, {Position = UDim2.new(0.5, 0, 0.5, 0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     Tween(cardScale, 0.34, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 end
