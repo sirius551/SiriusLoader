@@ -7085,7 +7085,7 @@ local function startTouchFling()
                 root.Velocity = velocity
                 RunService.Stepped:Wait()
                 if not touchFlingEnabled or touchFlingGeneration ~= generation then
-                    restoreTouchFlingVelocity()
+                    restoreTouchFlingVelocity(generation)
                     break
                 end
                 root.Velocity = velocity + Vector3.new(0, moveY, 0)
