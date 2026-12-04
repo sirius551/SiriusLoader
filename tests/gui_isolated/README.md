@@ -1,7 +1,7 @@
-﻿# Isolated GUI checks
+# Isolated GUI checks
 
-Run `./tests/gui_isolated/Run-IsolatedTests.ps1` from the repository root. The default runner uses the official Luau CLI at `work/luau-tools/luau.exe`; pass `-LuauPath` to select another local Luau CLI.
+Run ./tests/gui_isolated/Run-IsolatedTests.ps1 from the repository root. The default runner uses the official Luau CLI at work/luau-tools/luau.exe; pass -LuauPath to select another local Luau CLI.
 
-The runner extracts the current `SelectTab`, `ApplyFullTheme`, and `SaveConfig` function bodies from `SiriusLoader.lua`. Their tests use only in-memory tables, temporary payload strings, and harmless callbacks. It also verifies that the checked-in localization, bind parser, and profile-path fixtures still contain the corresponding source excerpts, and stops if any have drifted.
+The suite runs 16 independent Luau programs. Seven generated tests execute fresh source blocks from the current SiriusLoader.lua: navigation, theme refresh, configuration save, startup config loading, and dropdown state/callback handling, popup placement, and RGB text input. Copied function excerpts (eight bodies across five fixtures) are locked to their source by exact-body checks. The rest are explicit models and are not treated as proof of production behavior.
 
-The suite covers navigation and page visibility, light/dark theme refresh, RU/EN text localization, keybind parsing, single/multi dropdown state, HEX input parsing, mobile size calculations, settings normalization/reset, profile save/load using an in-memory filesystem, repeated saves, writer errors, callback failure isolation, and cleanup behavior. Each Luau test runs in a separate process. `results/latest.txt` is the saved output of the latest actual run; these results are isolated tests and do not claim live Roblox validation.
+The runner saves its output and source-block trace to results/latest.txt. Coverage and known limits for each test are in TRACEABILITY.md. These checks use test data and safe stubs only; they do not load SiriusLoader in Roblox or claim live-client verification.

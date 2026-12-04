@@ -4309,13 +4309,13 @@ local function CreateTab(name, icon)
             closePopup(true)
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
             local popupMargin = isMobile and 10 or 20
-            local width = math.min(isMobile and 420 or 360,
-                math.max(isMobile and 200 or 210, viewport.X - popupMargin))
+            local availableWidth = math.max(1, viewport.X - popupMargin * 2)
+            local width = math.min(isMobile and 420 or 360, availableWidth)
             local contentHeight = #values * (choiceRowHeight + 3) + 64
             local viewportHeight = math.max(128, viewport.Y - (isMobile and 20 or 24))
             local height = math.min(isMobile and 420 or 380, viewportHeight,
                 math.max(isMobile and 128 or 148, contentHeight))
-            local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
+            local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, popupMargin, math.max(popupMargin, viewport.X - width - popupMargin))
             local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
             if y + height > viewport.Y - 8 then
                 y = math.max(8, chooseButton.AbsolutePosition.Y - height - 4)
