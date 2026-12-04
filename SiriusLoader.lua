@@ -5556,6 +5556,8 @@ local UI_TABS = {
         },
     }
 
+    -- Custom endpoints can use OpenAI-compatible Chat Completions or Responses API.
+    local customProviders = {}
     local selectedProvider = "OpenAI"
     local modelInput, endpointLabel, keyStatusLabel, statusLabel, transcriptBox
     local providerKeys = {}
@@ -5574,8 +5576,12 @@ local UI_TABS = {
         return tostring(value or ""):match("^%s*(.-)%s*$") or ""
     end
 
+    local function getProvider(providerName)
+        return providers[providerName] or customProviders[providerName]
+    end
+
     local function endpointFor(providerName, modelName)
-        local data = providers[providerName]
+        local data = getProvider(providerName)
         if not data then return "" end
         if data.kind == "gemini" then
             return data.endpoint .. modelName .. ":generateContent"
@@ -5675,7 +5681,9 @@ local UI_TABS = {
 
     local function extractResponseText(providerName, decoded)
         local parts = {}
-        if providerName == "OpenAI" then
+        local providerData = getProvider(providerName)
+        local responseKind = providerData and providerData.kind or "openrouter"
+        if responseKind == "responses" then
             appendResponseText(parts, decoded.output_text)
             for _, item in ipairs(decoded.output or {}) do
                 if type(item) == "table" then
@@ -5686,7 +5694,7 @@ local UI_TABS = {
                     end
                 end
             end
-        elseif providerName == "Gemini" then
+        elseif responseKind == "gemini" then
             local candidate = decoded.candidates and decoded.candidates[1]
             local content = candidate and candidate.content
             for _, part in ipairs((content and content.parts) or {}) do
@@ -5697,13 +5705,13 @@ local UI_TABS = {
             if #parts == 0 and candidate and candidate.finishReason then
                 return nil, "Gemini завершил ответ без текста: " .. tostring(candidate.finishReason)
             end
-        elseif providerName == "Claude" then
+        elseif responseKind == "anthropic" then
             for _, part in ipairs(decoded.content or {}) do
                 if type(part) == "table" and part.type == "text" then
                     appendResponseText(parts, part.text)
                 end
             end
-        elseif providerName == "OpenRouter" then
+        elseif responseKind == "openrouter" or responseKind == "custom_chat" then
             local choice = decoded.choices and decoded.choices[1]
             local content = choice and choice.message and choice.message.content
             appendResponseText(parts, content)
@@ -5719,7 +5727,8 @@ local UI_TABS = {
     end
 
     local function buildRequest(providerName, modelName, messages, token)
-        local data = providers[providerName]
+        local data = getProvider(providerName)
+        if not data then error("Unknown AI provider: " .. tostring(providerName)) end
         local payload, headers = {}, {["Content-Type"] = "application/json"}
         if data.kind == "responses" then
             payload = {
@@ -5757,7 +5766,7 @@ local UI_TABS = {
             end
             headers.Authorization = "Bearer " .. token
             headers["anthropic-version"] = "2026-10-21"
-        else
+        elseif data.kind == "openrouter" or data.kind == "custom_chat" then
             payload = {
                 model = modelName,
                 messages = {{role = "system", content = systemInstruction}},
@@ -5767,6 +5776,8 @@ local UI_TABS = {
                 table.insert(payload.messages, {role = message.role, content = message.content})
             end
             headers.Authorization = "Bearer " .. token
+        else
+            error("Unsupported AI API format: " .. tostring(data.kind))
         end
         return endpointFor(providerName, modelName), headers, payload
     end
@@ -5777,7 +5788,8 @@ local UI_TABS = {
             error(VisualText("Executor не предоставляет HTTP request. Нужен executor с поддержкой POST-запросов.",
                 "This executor does not expose HTTP request. A POST-capable executor is required."))
         end
-        if providerName == "Gemini" and not modelName:match("^[%w%._%-]+$") then
+        local providerData = getProvider(providerName)
+        if providerData and providerData.kind == "gemini" and not modelName:match("^[%w%._%-]+$") then
             error("Gemini model ID contains unsupported URL characters.")
         end
         local url, headers, payload = buildRequest(providerName, modelName, messages, token)
@@ -5807,7 +5819,7 @@ local UI_TABS = {
     end
 
     local function changeProvider(nextProvider)
-        if not providers[nextProvider] then return end
+        if not getProvider(nextProvider) then return end
         selectedProvider = nextProvider
         modelByProvider[nextProvider] = modelByProvider[nextProvider] or providers[nextProvider].model
         modelInput.Text = modelByProvider[nextProvider]
@@ -5871,6 +5883,64 @@ local UI_TABS = {
         keyStatusLabel.Text = VisualText("Токен не задан для ", "No token set for ") .. selectedProvider
         setStatus(VisualText("Токен удалён из памяти.", "Token cleared from memory."), false)
     end, true)
+
+    UI_TABS.AI:Section(VisualText("Своя модель / API", "Custom model / API"))
+    UI_TABS.AI:Label(VisualText(
+        "Создай профиль для любой модели с совместимым API. Настройки профиля и токен действуют только до закрытия скрипта.",
+        "Create a profile for any API-compatible model. Profile settings and token remain only until the script is closed."
+    ))
+    local customNameInput = UI_TABS.AI:Input(VisualText("Название профиля", "Profile name"), "My Provider", function() end)
+    local customEndpointInput = UI_TABS.AI:Input(VisualText("Полный API endpoint", "Full API endpoint"), "https://api.example.com/v1/chat/completions", function() end)
+    local customModelInput = UI_TABS.AI:Input(VisualText("ID модели", "Model ID"), "my-model", function() end)
+    local customFormat = "custom_chat"
+    UI_TABS.AI:Dropdown(
+        VisualText("Формат API", "API format"),
+        {"Chat Completions (OpenAI-compatible)", "Responses API"},
+        "Chat Completions (OpenAI-compatible)",
+        function(value)
+            customFormat = value == "Responses API" and "responses" or "custom_chat"
+        end
+    )
+    local customProfileButtons = {}
+    UI_TABS.AI:Button(VisualText("Создать / обновить профиль", "Create / update profile"), function()
+        local profileName = trim(customNameInput.Text)
+        local endpoint = trim(customEndpointInput.Text)
+        local modelName = trim(customModelInput.Text)
+        if profileName == "" or endpoint == "" or modelName == "" then
+            setStatus(VisualText("Заполни название, endpoint и ID модели.", "Enter a name, endpoint and model ID."), true)
+            return
+        end
+        if #profileName > 32 or #endpoint > 500 or #modelName > 120 or not profileName:match("^[%w _%-]+$") then
+            setStatus(VisualText("Проверь длину и символы в полях.", "Check field lengths and characters."), true)
+            return
+        end
+        if not endpoint:match("^https://") or endpoint:find("[%s]") then
+            setStatus(VisualText("Укажи корректный HTTPS endpoint без пробелов.", "Enter a valid HTTPS endpoint without spaces."), true)
+            return
+        end
+        if providers[profileName] then
+            setStatus(VisualText("Это имя занято встроенным провайдером.", "That name is reserved by a built-in provider."), true)
+            return
+        end
+        customProviders[profileName] = {endpoint = endpoint, model = modelName, kind = customFormat}
+        modelByProvider[profileName] = modelName
+        if not customProfileButtons[profileName] then
+            customProfileButtons[profileName] = UI_TABS.AI:Button(profileName, function()
+                changeProvider(profileName)
+                keyStatusLabel.Text = providerKeys[profileName]
+                    and VisualText("Токен загружен в память для ", "Token is in memory for ") .. profileName
+                    or VisualText("Токен не задан для ", "No token set for ") .. profileName
+                setStatus(VisualText("Выбран профиль ", "Selected profile ") .. profileName, false)
+            end, true)
+        end
+        changeProvider(profileName)
+        keyStatusLabel.Text = VisualText("Токен не задан для ", "No token set for ") .. profileName
+        setStatus(VisualText("Профиль создан. Добавь его API-токен в поле выше.", "Profile created. Add its API token in the field above."), false)
+    end, true)
+    UI_TABS.AI:Label(VisualText(
+        "Поддерживаются OpenAI-compatible Chat Completions и Responses API. Нестандартные форматы требуют отдельного адаптера.",
+        "Supported: OpenAI-compatible Chat Completions and Responses API. Other formats need a dedicated adapter."
+    ))
 
     UI_TABS.AI:Section(VisualText("Чат", "Chat"))
     transcriptBox = UI_TABS.AI:CodeBox(
