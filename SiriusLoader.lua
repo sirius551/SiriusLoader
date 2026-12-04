@@ -7035,10 +7035,11 @@ local touchFlingThread = nil
 
 local touchFlingRestore = nil
 
-local function restoreTouchFlingVelocity()
+local function restoreTouchFlingVelocity(expectedGeneration)
     local saved = touchFlingRestore
-    touchFlingRestore = nil
     if not saved then return end
+    if expectedGeneration ~= nil and saved.generation ~= expectedGeneration then return end
+    touchFlingRestore = nil
 
     local root = saved.root
     if root and root.Parent then
@@ -7074,11 +7075,11 @@ local function startTouchFling()
                 local velocity = root.Velocity
                 -- Keep a recovery snapshot until this iteration has fully restored
                 -- the character's original velocity.
-                touchFlingRestore = {root = root, velocity = velocity}
+                touchFlingRestore = {root = root, velocity = velocity, generation = generation}
                 root.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
                 RunService.RenderStepped:Wait()
                 if not touchFlingEnabled or touchFlingGeneration ~= generation then
-                    restoreTouchFlingVelocity()
+                    restoreTouchFlingVelocity(generation)
                     break
                 end
                 root.Velocity = velocity
