@@ -351,6 +351,106 @@ local function LocalizeText(value)
         ["Удалён: "] = "Deleted: ",
         ["Введи имя профиля"] = "Enter a profile name",
         ["♻ Выключить все переключатели"] = "♻ Turn off all toggles",
+        ["Обновления"] = "Updates",
+        ["Проверить обновления GitHub"] = "Check for GitHub updates",
+        ["Интервал автоматической проверки обновлений"] = "Automatic update check interval",
+        ["Интервал: Никогда"] = "Interval: Never",
+        ["Интервал: 1 минута"] = "Interval: 1 minute",
+        ["Интервал: 2 минуты"] = "Interval: 2 minutes",
+        ["Интервал: 5 минут"] = "Interval: 5 minutes",
+        ["Интервал: 10 минут"] = "Interval: 10 minutes",
+        ["Интервал: 15 минут"] = "Interval: 15 minutes",
+        ["Интервал: 30 минут"] = "Interval: 30 minutes",
+        ["Интервал: 1 час"] = "Interval: 1 hour",
+        ["Светлая / тёмная тема"] = "Light / dark theme",
+        ["☀ Светлая тема"] = "☀ Light theme",
+        ["Тема акцента"] = "Accent theme",
+        ["Тема: Blue (по умолчанию)"] = "Theme: Blue (default)",
+        ["Тема: Neon Green"] = "Theme: Neon Green",
+        ["Тема: Crimson Red"] = "Theme: Crimson Red",
+        ["Тема: Purple"] = "Theme: Purple",
+        ["Тема: Orange"] = "Theme: Orange",
+        ["Тема: Pink"] = "Theme: Pink",
+        ["Тема: Cyan"] = "Theme: Cyan",
+        ["Свой цвет (RGB)"] = "Custom color (RGB)",
+        ["Красный (R)"] = "Red (R)",
+        ["Зелёный (G)"] = "Green (G)",
+        ["Синий (B)"] = "Blue (B)",
+        ["Точный цвет акцента"] = "Exact accent color",
+        ["Кастомизация оформления"] = "Appearance customization",
+        ["Режим акцента: Однотонный"] = "Accent mode: Solid",
+        ["Режим акцента: Радужный"] = "Accent mode: Rainbow",
+        ["Режим акцента: Градиент"] = "Accent mode: Gradient",
+        ["Первый цвет градиента (#RRGGBB)"] = "First gradient color (#RRGGBB)",
+        ["Второй цвет градиента (#RRGGBB)"] = "Second gradient color (#RRGGBB)",
+        ["Скорость смены цвета"] = "Color change speed",
+        ["🎨 Открыть палитру цветов"] = "🎨 Open color palette",
+        ["Случайный цвет интерфейса"] = "Random interface color",
+        ["Стиль интерфейса"] = "Interface style",
+        ["Выбери оформление меню. Стиль сохранится и применится после перезапуска скрипта."] = "Choose a menu layout. It will be saved and applied after restarting the script.",
+        ["Dashboard · карточки и боковая навигация"] = "Dashboard · cards and sidebar navigation",
+        ["Classic · прежний компактный вид"] = "Classic · previous compact layout",
+        ["Выбранный стиль: Dashboard · нужен перезапуск"] = "Selected style: Dashboard · restart required",
+        ["Выбранный стиль: Classic · нужен перезапуск"] = "Selected style: Classic · restart required",
+        ["Текущий стиль: Dashboard"] = "Current style: Dashboard",
+        ["Текущий стиль: Classic"] = "Current style: Classic",
+        ["Режим анимаций"] = "Animation mode",
+        ["Профиль анимаций"] = "Animation profile",
+        ["Анимация меню"] = "Menu animation",
+        ["Стиль появления и скрытия меню."] = "Menu show and hide style.",
+        ["Размытие фона"] = "Background blur",
+        ["Внешний вид окна"] = "Window appearance",
+        ["Прозрачность фона"] = "Background transparency",
+        ["Масштаб интерфейса"] = "Interface scale",
+        ["Ширина меню"] = "Menu width",
+        ["Высота меню"] = "Menu height",
+        ["Уведомления"] = "Notifications",
+        ["Обои и фон"] = "Wallpaper and background",
+        ["Файл обоев"] = "Wallpaper file",
+        ["Локальный файл: положи PNG/JPG в папку executor и укажи путь. Нужен getcustomasset/getsynasset."] = "Local file: place a PNG/JPG in the executor folder and enter its path. Requires getcustomasset/getsynasset.",
+        ["Файл — анимированный спрайт-лист 4×4"] = "File is an animated 4×4 sprite sheet",
+        ["Применить файл обоев"] = "Apply wallpaper file",
+        ["ID обоев"] = "Wallpaper ID",
+        ["ID аним. спрайт-листа"] = "Animated sprite sheet ID",
+        ["Анимация: спрайт-лист 1024×1024 с одинаковыми кадрами."] = "Animation: a 1024×1024 sprite sheet with equal-sized frames.",
+        ["Прозрачность обоев"] = "Wallpaper transparency",
+        ["Частота кадров обоев"] = "Wallpaper frame rate",
+        ["Применить обои"] = "Apply wallpaper",
+        ["Убрать обои"] = "Remove wallpaper",
+        ["На телефоне меню открывается плавающей кнопкой."] = "On phones, open the menu with the floating button.",
+        ["Режимы биндов"] = "Keybind modes",
+        ["Режим Toggle / Hold / Always меняется кнопкой рядом с биндом каждой функции."] = "Use the button next to a feature's keybind to change Toggle / Hold / Always mode.",
+        ["HUD активных биндов"] = "Active keybind HUD",
+        ["Показывать HUD биндов"] = "Show keybind HUD",
+        ["Клавиша меню"] = "Menu key",
+        ["Исходный файл SiriusLoader"] = "SiriusLoader source file",
+        ["Сохранить путь исходного файла"] = "Save source file path",
+        ["Перезагрузить из исходного файла"] = "Reload from source file",
+        ["Перезагрузить SiriusLoader с GitHub"] = "Reload SiriusLoader from GitHub",
+        ["Сбросить настройки"] = "Reset settings",
+        ["Язык / Language"] = "Language",
+        ["Видимость вкладок"] = "Tab visibility",
+        ["Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными."] = "Hide categories you do not use. Home and Settings will remain available.",
+        ["Показывать: Home"] = "Show: Home",
+        ["Показывать: Fling"] = "Show: Fling",
+        ["Показывать: Combat"] = "Show: Combat",
+        ["Показывать: Target"] = "Show: Target",
+        ["Показывать: Rage"] = "Show: Rage",
+        ["Показывать: Movement"] = "Show: Movement",
+        ["Показывать: Visuals"] = "Show: Visuals",
+        ["Показывать: ESP"] = "Show: ESP",
+        ["Показывать: Fun"] = "Show: Fun",
+        ["Показывать: Misc"] = "Show: Misc",
+        ["Показывать: Player"] = "Show: Player",
+        ["Показывать: Utility"] = "Show: Utility",
+        ["Показывать: World"] = "Show: World",
+        ["Показывать: Client"] = "Show: Client",
+        ["Показывать: Executor"] = "Show: Executor",
+        ["Показывать: Diagnostics"] = "Show: Diagnostics",
+        ["Показывать: Extras"] = "Show: Extras",
+        ["Показывать: Configs"] = "Show: Configs",
+        ["Нажми клавишу (Esc/Backspace — очистить)..."] = "Press a key (Esc/Backspace to clear)...",
+        ["Время ожидания истекло. Настрой клавишу ещё раз."] = "Timed out. Set the key again.",
         ["Активный: нет"] = "Active: none",
         ["(нет сохранённых профилей)"] = "(no saved profiles)",
         ["Буфер не поддерживается"] = "Clipboard is not supported",
@@ -20885,21 +20985,25 @@ end, true)
 UI_TABS.Settings:Section("Управление")
 local keyBtn
 local function MenuKeyDisplay()
-    return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or "не назначена")
+    return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or VisualText("не назначена", "unassigned"))
+end
+local function MenuKeyButtonText()
+    return VisualText("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)",
+        "Menu key: " .. MenuKeyDisplay() .. " (click to change)")
 end
 if not isMobile then
-    keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
+    keyBtn = UI_TABS.Settings:Button(MenuKeyButtonText(), function()
         if Listening then return end
         keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
         local started = BeginBindCapture(function(keyName)
             Config.ToggleKey = keyName or ""
-            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            keyBtn.Text = MenuKeyButtonText()
             SaveConfig()
         end, function()
-            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            keyBtn.Text = MenuKeyButtonText()
             Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
         end)
-        if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
+        if not started then keyBtn.Text = MenuKeyButtonText() end
     end, true)
 else
     UI_TABS.Settings:Label("На телефоне меню открывается плавающей кнопкой.")
