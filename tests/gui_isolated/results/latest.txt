@@ -1,0 +1,77 @@
+SiriusLoader isolated GUI QA
+Source: current SiriusLoader.lua
+Luau CLI: ..\..\..\luau-tools\luau.exe
+Harnesses: current SelectTab and ApplyFullTheme source bodies
+Tests: 13; failed: 0
+PASS bind-parser-smoke.luau
+PASS valid combined modifiers
+PASS valid single modifier
+PASS standalone modifier key
+PASS reject self-modifying Shift
+PASS reject self-modifying Control
+PASS reject duplicate modifier
+PASS reject empty modifier
+PASS reject unknown key
+PASS reject empty bind
+
+PASS color-input-smoke.luau
+PASS HEX input parses RGB and alpha
+PASS invalid HEX is rejected without mutation
+PASS short HEX input is rejected
+PASS optional prefix and alpha clamping
+
+PASS dropdown-normalization-smoke.luau
+PASS single dropdown fallback and silent update
+PASS multi dropdown filtering, deduplication, and invalid-value normalization
+
+PASS localization-smoke.luau
+PASS RU→EN exact Settings label
+PASS RU→EN dynamic status prefix
+PASS EN→RU exact Settings label
+PASS EN→RU dynamic status prefix
+PASS unknown string preserved
+PASS unset language preserves source
+
+PASS mobile-layout-smoke.luau
+PASS mobile sizing and fit across 6 viewport cases
+
+PASS profile-memory-smoke.luau
+PASS in-memory save/load restores registered widget values
+PASS missing profile leaves current values unchanged
+PASS repeated save updates existing profile record
+
+PASS profile-path-smoke.luau
+PASS ASCII profile path
+PASS empty profile name fallback
+PASS Unicode profile path encoding
+PASS unsafe indexed path rejected
+PASS valid indexed path reused
+
+PASS safe-config-smoke.luau
+PASS hidden-tab v2 preservation
+PASS legacy hidden-tab migration
+PASS malformed hidden-tab normalization
+PASS toggle-only reset with isolated widget errors
+
+PASS toggle-theme-regression.luau
+PASS theme hover refresh cancels stale tween
+PASS idle toggle uses current theme
+PASS destroyed toggle refresher cleanup
+
+PASS unload-cleanup-smoke.luau
+PASS unload cleanup order, failure isolation, disconnect, and registry release
+
+PASS results\navigation-source.luau
+PASS settings navigation, visibility, search reset, and drag release
+PASS hidden category fallback and page visibility
+PASS repeated selection does not repeat drag release
+
+PASS results\theme-source.luau
+PASS light theme refreshes hovered toggle and cancels stale tween
+PASS dark theme refreshes idle toggle
+PASS dead and failing theme callbacks are isolated and removed
+
+PASS results\config-persistence-source.luau
+PASS repeated config saves persist updated test state
+PASS writer failure is contained
+PASS missing writer is a safe no-op
