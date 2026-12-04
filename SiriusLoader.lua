@@ -5233,8 +5233,8 @@ Add(UIS.InputBegan:Connect(function(input, gpe)
     if gpe then return end
     local function modifierDown(kind, baseKey)
         if kind == "Ctrl" then
-            return (baseKey ~= "LeftControl" and UIS:IsKeyDown(Enum.KeyCode.LeftControl))
-                or (baseKey ~= "RightControl" and UIS:IsKeyDown(Enum.KeyCode.RightControl))
+            if baseKey == "LeftControl" or baseKey == "RightControl" then return false end
+            return UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl)
         elseif kind == "Shift" then
             if baseKey == "LeftShift" or baseKey == "RightShift" then return false end
             return UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
