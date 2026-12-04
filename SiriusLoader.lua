@@ -5645,26 +5645,8 @@ local UI_TABS = {
         add("http_request", http_request)
         add("request", request)
 
-        -- Roblox HttpService is a final fallback. On ordinary clients this may be
-        -- disabled by the experience; pcall in performRequest safely captures that.
-        table.insert(candidates, {
-            name = "HttpService:RequestAsync",
-            fn = function(options)
-                local result = HttpService:RequestAsync({
-                    Url = options.Url,
-                    Method = options.Method,
-                    Headers = options.Headers,
-                    Body = options.Body,
-                })
-                return {
-                    Success = result.Success,
-                    StatusCode = result.StatusCode,
-                    StatusMessage = result.StatusMessage,
-                    Headers = result.Headers,
-                    Body = result.Body,
-                }
-            end,
-        })
+        -- Do not call HttpService:RequestAsync here. Some executor sandboxes
+        -- explicitly blacklist it; only use transports exposed by the executor.
         return candidates
     end
 
@@ -5816,6 +5798,25 @@ local UI_TABS = {
         return endpointFor(providerName, modelName), headers, payload
     end
 
+    local function describeTransportValue(value)
+        if type(value) == "string" then
+            return value:gsub("[%c]", " "):sub(1, 180)
+        elseif type(value) == "number" or type(value) == "boolean" then
+            return tostring(value)
+        elseif type(value) == "table" then
+            local fields = {}
+            for _, key in ipairs({"message", "Message", "error", "Error", "code", "Code", "status", "Status", "StatusCode", "name", "Name"}) do
+                local field = value[key]
+                if type(field) == "string" or type(field) == "number" then
+                    table.insert(fields, key .. "=" .. tostring(field):gsub("[%c]", " "):sub(1, 120))
+                end
+            end
+            if #fields > 0 then return "{" .. table.concat(fields, ", ") .. "}" end
+            return "executor returned a structured error table without readable fields"
+        end
+        return tostring(value)
+    end
+
     local function performRequest(providerName, modelName, messages, token)
         local requestList = requestFunctions()
         if #requestList == 0 then
@@ -5839,17 +5840,9 @@ local UI_TABS = {
             Headers = headers,
             Body = body,
         }
-        local lowerRequestOptions = {
-            url = url,
-            method = "POST",
-            headers = headers,
-            body = body,
-        }
         local response, transportNotes = nil, {}
-        for index, candidate in ipairs(requestList) do
+        for _, candidate in ipairs(requestList) do
             local ok, result = pcall(candidate.fn, requestOptions)
-            local usedLowercase = false
-
             if ok and type(result) == "table" then
                 local resultStatus = tonumber(result.StatusCode or result.Status or result.status_code or result.statusCode)
                 local resultBody = result.Body or result.body or result.ResponseBody or result.responseBody or result.response_body or ""
@@ -5858,45 +5851,20 @@ local UI_TABS = {
                     response = result
                     break
                 end
-            end
 
-            -- Some wrappers accept lowercase option names. Retry only when the
-            -- first call produced no HTTP status/body, not after a real response.
-            if (not ok) or (type(result) == "table"
-                and (tonumber(result.StatusCode or result.Status or result.status_code or result.statusCode) or 0) == 0
-                and (result.Body or result.body or result.ResponseBody or result.responseBody or result.response_body or "") == "") then
-                local lowerOk, lowerResult = pcall(candidate.fn, lowerRequestOptions)
-                if lowerOk and type(lowerResult) == "table" then
-                    local lowerStatus = tonumber(lowerResult.StatusCode or lowerResult.Status or lowerResult.status_code or lowerResult.statusCode)
-                    local lowerBody = lowerResult.Body or lowerResult.body or lowerResult.ResponseBody or lowerResult.responseBody or lowerResult.response_body or ""
-                    if type(lowerBody) ~= "string" then lowerBody = tostring(lowerBody) end
-                    if (lowerStatus and lowerStatus > 0) or lowerBody ~= "" or lowerResult.Success == true then
-                        response = lowerResult
-                        break
-                    end
-                    result = lowerResult
-                    ok = lowerOk
-                    usedLowercase = true
-                elseif not lowerOk then
-                    result = tostring(result) .. " | lowercase: " .. tostring(lowerResult)
-                    ok = false
-                end
-            end
-
-            if ok and type(result) == "table" then
                 local detail = result.StatusMessage or result.StatusText or result.Error or result.error or result.Message or result.message
-                local detailText = type(detail) == "string" and detail ~= "" and (": " .. detail:sub(1, 160)) or ""
-                local resultStatus = tonumber(result.StatusCode or result.Status or result.status_code or result.statusCode) or 0
-                table.insert(transportNotes, candidate.name .. " returned status " .. tostring(resultStatus)
-                    .. " and an empty body" .. detailText .. (usedLowercase and " (lowercase options)" or ""))
+                local detailText = detail ~= nil and (": " .. describeTransportValue(detail)) or ""
+                local resultStatusText = tostring(resultStatus or 0)
+                table.insert(transportNotes, candidate.name .. " returned status " .. resultStatusText
+                    .. " and an empty body" .. detailText)
             elseif ok then
-                table.insert(transportNotes, candidate.name .. " returned an invalid response")
+                table.insert(transportNotes, candidate.name .. " returned an invalid response: " .. describeTransportValue(result))
             else
-                table.insert(transportNotes, candidate.name .. " failed: " .. tostring(result):sub(1, 180))
+                table.insert(transportNotes, candidate.name .. " failed: " .. describeTransportValue(result))
             end
         end
         if not response then
-            error("No HTTP response. The executor request methods and HttpService fallback did not establish a connection. Check executor HTTP support, Roblox HttpService permissions, DNS/network access, and the endpoint URL. Details: "
+            error("No HTTP response from the executor's supported request methods. HttpService:RequestAsync is intentionally not used because this environment reports it as security-blacklisted. Check the executor's documented HTTP request support or use an environment that exposes an enabled POST request method. Details: "
                 .. table.concat(transportNotes, "; "))
         end
 
