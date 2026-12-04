@@ -6482,10 +6482,10 @@ end)()
     UI_TABS.Configs:Button("♻ Выключить все переключатели", function()
         -- Пересоздаём UI: перезапускаем хаб (если есть unload)
         -- Или просто применяем пустой снапшот (все виджеты вернутся к default при следующем Set)
-        -- Реальный сброс: устанавливаем все toggle в false, slider в min
+        -- Turn off registered boolean toggles only; keep sliders and other values unchanged.
         for key, obj in pairs(WidgetRegistry) do
             pcall(function()
-                -- Toggle: false; Slider: Get() вернёт число, устанавливаем минимум
+                -- Toggle controls return a boolean; slider controls return a number and are preserved.
                 local v = obj:Get()
                 if type(v) == "boolean" then
                     obj:Set(false)
