@@ -6560,7 +6560,7 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-UI_TABS.Fling:Label("Внешние Fling GUI удалены. Встроенные инструменты Sirius: Touch Fling, Fling All и FlingTrap (защита от чужого флинга).")
+UI_TABS.Fling:Label("Встроенные инструменты Sirius: Touch Fling, Fling All, Loop Fling All и FlingTrap — защита от чужого флинга.")
 UI_TABS.Fling:Section("Защита")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
