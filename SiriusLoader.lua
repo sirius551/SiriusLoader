@@ -5629,6 +5629,12 @@ local UI_TABS = {
             table.insert(candidates, {name = name, fn = candidate})
         end
 
+        -- Real's own API documents the global request(options) function.
+        -- Prefer it over compatibility aliases so Real v3.x gets the call style
+        -- it explicitly supports: {Url, Method, Headers, Body}.
+        add("Real request(options)", ExecutorEnv.request)
+        add("Real request(options)", request)
+
         local synLibrary = type(ExecutorEnv.syn) == "table" and ExecutorEnv.syn or nil
         local httpLibrary = type(ExecutorEnv.http) == "table" and ExecutorEnv.http or nil
         local fluxusLibrary = type(ExecutorEnv.fluxus) == "table" and ExecutorEnv.fluxus or nil
@@ -5640,10 +5646,8 @@ local UI_TABS = {
         add("global http.request", globalHttp and globalHttp.request)
         add("fluxus.request", fluxusLibrary and fluxusLibrary.request)
         add("KRNL.request", krnlLibrary and krnlLibrary.request)
-        add("getgenv().request", ExecutorEnv.request)
         add("getgenv().http_request", ExecutorEnv.http_request)
         add("http_request", http_request)
-        add("request", request)
 
         -- Do not call HttpService:RequestAsync here. Some executor sandboxes
         -- explicitly blacklist it; only use transports exposed by the executor.
@@ -5805,14 +5809,35 @@ local UI_TABS = {
             return tostring(value)
         elseif type(value) == "table" then
             local fields = {}
-            for _, key in ipairs({"message", "Message", "error", "Error", "code", "Code", "status", "Status", "StatusCode", "name", "Name"}) do
+            local keys = {
+                "message", "Message", "error", "Error", "errorMessage", "ErrorMessage",
+                "reason", "Reason", "code", "Code", "status", "Status", "StatusCode",
+                "name", "Name", "details", "Details",
+            }
+            for _, key in ipairs(keys) do
                 local field = value[key]
                 if type(field) == "string" or type(field) == "number" then
                     table.insert(fields, key .. "=" .. tostring(field):gsub("[%c]", " "):sub(1, 120))
+                elseif type(field) == "table" then
+                    for _, nestedKey in ipairs({"message", "Message", "error", "Error", "code", "Code"}) do
+                        local nested = field[nestedKey]
+                        if type(nested) == "string" or type(nested) == "number" then
+                            table.insert(fields, key .. "." .. nestedKey .. "="
+                                .. tostring(nested):gsub("[%c]", " "):sub(1, 100))
+                        end
+                    end
                 end
             end
             if #fields > 0 then return "{" .. table.concat(fields, ", ") .. "}" end
-            return "executor returned a structured error table without readable fields"
+            local keyNames = {}
+            for key in pairs(value) do
+                if type(key) == "string" then table.insert(keyNames, key:sub(1, 40)) end
+                if #keyNames >= 8 then break end
+            end
+            if #keyNames > 0 then
+                return "error table fields: " .. table.concat(keyNames, ", ")
+            end
+            return "executor returned an empty error table"
         end
         return tostring(value)
     end
@@ -5857,6 +5882,10 @@ local UI_TABS = {
                 local resultStatusText = tostring(resultStatus or 0)
                 table.insert(transportNotes, candidate.name .. " returned status " .. resultStatusText
                     .. " and an empty body" .. detailText)
+            elseif ok and type(result) == "string" then
+                -- Real's documentation: request errors may be returned as strings,
+                -- while successful calls return a response table.
+                table.insert(transportNotes, candidate.name .. " returned an error: " .. describeTransportValue(result))
             elseif ok then
                 table.insert(transportNotes, candidate.name .. " returned an invalid response: " .. describeTransportValue(result))
             else
