@@ -1011,7 +1011,12 @@ New("UIListLayout", {
     HorizontalAlignment = Enum.HorizontalAlignment.Right,
 }, NotifyHolder)
 
+local suppressSnapshotNotifications = false
+
 local function Notify(title, text, dur, force)
+    -- Snapshot restore replays control callbacks to reactivate features.
+    -- Do not show their routine state messages as if the user changed settings.
+    if suppressSnapshotNotifications then return end
     if Config.Language == "en" or Config.Language == "ru" then
         title = LocalizeText(title)
         text = LocalizeText(text)
@@ -1708,6 +1713,11 @@ end
 -- Применяет снапшот к виджетам (silent = не вызывать callbacks)
 local function ApplySnapshot(snap, silent)
     table.clear(HeldBinds)
+    local wasSuppressingNotifications = suppressSnapshotNotifications
+    if not silent then
+        suppressSnapshotNotifications = true
+    end
+
     for key, v in pairs(snap) do
         local obj = WidgetRegistry[key]
         if obj then
@@ -1721,6 +1731,13 @@ local function ApplySnapshot(snap, silent)
         if Config.BindModes[id] == "Always" and obj then
             pcall(function() obj:Set(true, silent) end)
         end
+    end
+
+    if not silent then
+        -- Toggle callbacks are dispatched with task.spawn. Yield one scheduler
+        -- step so their startup notifications are also covered by suppression.
+        task.wait()
+        suppressSnapshotNotifications = wasSuppressingNotifications
     end
 end
 
