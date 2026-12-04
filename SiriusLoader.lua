@@ -5564,7 +5564,7 @@ local UI_TABS = {
     local transcriptLines = {}
     local isSending = false
     local aiStopped = false
-    local systemInstruction = "You are SiriusLoader AI Assistant. Be helpful, clear and concise. Do not claim you can control the game or execute actions."
+    local systemInstruction = "You are SiriusLoader AI Assistant. Be helpful, clear and concise. Reply in the language used by the user. Do not claim you can control the game or execute actions."
 
     for name, data in pairs(providers) do
         modelByProvider[name] = data.model
@@ -5825,7 +5825,7 @@ local UI_TABS = {
     ))
     UI_TABS.AI:Label(VisualText(
         "Сообщения и последние 12 реплик истории отправляются выбранному провайдеру. API может тарифицироваться отдельно. Используй ключ только с разрешения его владельца.",
-        "Your messages and up to 12 previous turns are sent to the selected provider. API usage may be billed separately. Use a key only with its owner's permission."
+        "Your messages and up to 12 previous messages are sent to the selected provider. API usage may be billed separately. Use a key only with its owner's permission."
     ))
     local providerDropdown = UI_TABS.AI:Dropdown(
         VisualText("AI-провайдер", "AI provider"),
