@@ -229,8 +229,6 @@ local function ParseBindName(value)
     return keyName, modifiers
 end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
--- All categories are visible by default. Do not let stale auto-saved flags hide the sidebar.
-Config.HiddenTabs = {}
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
