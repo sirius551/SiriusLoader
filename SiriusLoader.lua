@@ -3638,7 +3638,9 @@ local function CreateTab(name, icon)
         local state = default and true or false
         local toggleChars = #tostring(text or "")
         pcall(function() toggleChars = utf8.len(tostring(text or "")) or toggleChars end)
-        local toggleCharsPerLine = dashboardMode and (isMobile and 16 or (dashboardTwoColumns and 24 or 42)) or (isMobile and 18 or 30)
+        local toggleCharsPerLine = dashboardMode
+            and (isMobile and 16 or (dashboardTwoColumns and (noBind and 40 or 24) or (noBind and 54 or 42)))
+            or (isMobile and 18 or (noBind and 46 or 30))
         local toggleLines = math.clamp(math.ceil(toggleChars / toggleCharsPerLine), 1, 3)
         local toggleBaseHeight = isMobile and 48 or (dashboardMode and 40 or 42)
         local toggleHeight = math.max(toggleBaseHeight, 14 + toggleLines * 16)
@@ -3657,7 +3659,8 @@ local function CreateTab(name, icon)
         New("TextLabel", {
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0, 3),
-            Size = isMobile and UDim2.new(1, -106, 1, -6) or UDim2.new(1, -198, 1, -6),
+            Size = isMobile and UDim2.new(1, -106, 1, -6)
+                or UDim2.new(1, noBind and -92 or -198, 1, -6),
             Font = Enum.Font.GothamMedium, Text = text,
             TextColor3 = Theme.Text, TextSize = isMobile and 11 or 11,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
