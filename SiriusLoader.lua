@@ -6987,7 +6987,7 @@ flingTrapToggle = UI_TABS.Fling:Toggle(
     "FlingTrap · защита от флинга",
     false,
     setFlingTrapEnabled
-)
+, true)
 
 OnUnload(function()
     local child = flingTrapChild
@@ -7042,7 +7042,7 @@ UI_TABS.Fling:Toggle("Touch Fling", false, function(enabled)
     else
         stopTouchFling()
     end
-end)
+end, true)
 UI_TABS.Fling:Label("Touch Fling управляется прямо из SiriusLoader. Отдельное плавающее окно больше не создаётся.")
 
 OnUnload(function()
@@ -7108,7 +7108,7 @@ UI_TABS.Fling:Button("Fling All", function()
         if not flingModuleActive then break end
         if p ~= LocalPlayer then pcall(SkidFling, p) end
     end
-end)
+end, true)
 
 local loopFlingCfg = { active = false, thread = nil }
 
@@ -7212,7 +7212,7 @@ UI_TABS.Fling:Toggle("Loop Fling All", false, function(on)
         loopFlingCfg.thread = nil
     end)
     Notify("Fling", "Loop Fling All запущен", 2)
-end)
+end, true)
 OnUnload(function()
     flingModuleActive = false
     loopFlingCfg.active = false
