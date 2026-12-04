@@ -7378,7 +7378,7 @@ UI_TABS.Combat:Toggle("Aimbot (удерживать Q / ПКМ)", false, functio
             end
         end
     end))
-end)
+end, true)
 UI_TABS.Combat:Slider("FOV радиус", 50, 500, 150, function(v) aimbot.FOV = v end)
 UI_TABS.Combat:Slider("Плавность наводки", 0, 0.95, 0.35, function(v) aimbot.Smooth = v end, 2)
 UI_TABS.Combat:Slider("Упреждение движения цели", 0, 0.4, 0, function(v) aimbot.Pred = v end, 2)
