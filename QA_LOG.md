@@ -59,3 +59,14 @@ This journal records observed checks only. PASS means the stated output was obse
 - Resolve the four older anonymous runtime errors if they can be attributed safely.
 
 No new product defect was confirmed in Iterations B–C. No source file was changed in these iterations; this commit adds the requested QA record only.
+
+## Iteration F - Isolated profile flow and live UI boundary
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Profile save/load | Official Luau `luau.exe` ran extracted `SnapshotState`, `ApplySnapshot`, `SaveProfile`, and `LoadProfile` with mocked widgets, codec, and in-memory filesystem | 3 checks passed: save/load restored values; missing profile preserved current values; saving an existing profile updated the entry without duplication. No real profile or user file was touched. | PASS (in-memory harness only; not end-to-end persistence) |
+| Live GUI observation | CUA screenshot of the already-running Roblox window | Confirmed SiriusLoader is open and the Home panel lists 25 active gameplay features. No input was sent. Because the visible GUI exposes gameplay-affecting controls in the same navigation, interactive input was stopped to avoid an accidental game-side action. | BLOCKED for live controls |
+| Sidebar navigation | Real MCP native `send_input` mousemove + scroll (reported `ok:true`); screenshot and `dump_visible_ui` showed no sidebar movement. CUA observation showed the menu, but no scroll/click was attempted. | Settings stayed outside the visible sidebar; no settings changed. Tool acceptance did not prove a UI response. | BLOCKED (input-to-scroll behavior unconfirmed) |
+| Diagnostics | Real MCP read-only `get_console_output` and `get_diagnostics` from the preceding live read | No new console errors; diagnostics empty. Older anonymous errors remain unattributed. | PASS for readout only |
+
+No product code changed in Iteration F. Live theme retest, navigation, and settings remain unverified against the patched runtime.
