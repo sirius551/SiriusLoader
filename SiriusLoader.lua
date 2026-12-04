@@ -2340,7 +2340,7 @@ local function StopBindCapture()
 end
 OnUnload(StopBindCapture)
 
-local function BeginBindCapture(onKey, onTimeout)
+local function BeginBindCapture(onKey, onTimeout, allowedModifierKeys)
     if Listening then return false end
     StopBindCapture()
     Listening = true
@@ -2349,9 +2349,12 @@ local function BeginBindCapture(onKey, onTimeout)
     bindCaptureConnection = UIS.InputBegan:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         local keyName = input.KeyCode.Name
-        if keyName == "Unknown" or keyName == "LeftControl" or keyName == "RightControl"
+        local isModifierKey = keyName == "LeftControl" or keyName == "RightControl"
             or keyName == "LeftShift" or keyName == "RightShift"
-            or keyName == "LeftAlt" or keyName == "RightAlt" then return end
+            or keyName == "LeftAlt" or keyName == "RightAlt"
+        local explicitlyAllowed = type(allowedModifierKeys) == "table"
+            and allowedModifierKeys[keyName] == true
+        if keyName == "Unknown" or (isModifierKey and not explicitlyAllowed) then return end
         local capturedKey
         if keyName ~= "Escape" and keyName ~= "Backspace" then
             capturedKey = keyName
@@ -4553,13 +4556,22 @@ local function CreateTab(name, icon)
         return line
     end
 
-    -- Универсальный биндабл-виджет: Press / Hold / Toggle / Always + Ctrl/Shift/Alt.
-    function tab:Keybind(text, defaultKey, defaultMode, callback)
+    -- Универсальный биндабл-виджет. Для отдельных функций можно ограничить режимы.
+    function tab:Keybind(text, defaultKey, defaultMode, callback, options)
         if isMobile then return nil end
+        options = type(options) == "table" and options or {}
         local keyName = tostring(defaultKey or "")
-        local modes = {"Press", "Hold", "Toggle", "Always"}
-        local mode = table.find(modes, tostring(defaultMode)) and tostring(defaultMode) or "Press"
+        local modes = type(options.AllowedModes) == "table" and options.AllowedModes or {"Press", "Hold", "Toggle", "Always"}
+        if #modes == 0 then modes = {"Press"} end
+        local mode = table.find(modes, tostring(defaultMode)) and tostring(defaultMode) or modes[1]
         local enabled = mode == "Always"
+        local configKey = type(options.ConfigKey) == "string" and options.ConfigKey or nil
+        if configKey then
+            Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
+            if Config.Binds[configKey] then keyName = tostring(Config.Binds[configKey])
+            else Config.Binds[configKey] = keyName end
+            if type(SaveConfig) == "function" then task.defer(SaveConfig) end
+        end
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
             BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 44), LayoutOrder = nextOrder(),
@@ -4580,10 +4592,13 @@ local function CreateTab(name, icon)
         }, frame)
         Round(keyButton, 6)
         local modeButton = New("TextButton", {
-            BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
+            BackgroundColor3 = #modes > 1 and Theme.Accent or Theme.Top,
+            BackgroundTransparency = #modes > 1 and 0 or 0.08,
+            BorderSizePixel = 0,
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
             Size = UDim2.new(0.23, 0, 0, 26), Font = Enum.Font.GothamBold,
-            Text = mode, TextColor3 = Color3.new(1, 1, 1), TextSize = 8, AutoButtonColor = false,
+            Text = string.upper(mode), TextColor3 = #modes > 1 and Color3.new(1, 1, 1) or Theme.SubText,
+            TextSize = 8, AutoButtonColor = #modes > 1, Active = #modes > 1,
         }, frame)
         Round(modeButton, 6)
         local function fire(value)
@@ -4628,7 +4643,8 @@ local function CreateTab(name, icon)
             if mode == "Hold" and enabled then enabled = false fire(false) end
         end
         local beginConn = Add(UIS.InputBegan:Connect(function(input, gameProcessed)
-            if Listening or UIS:GetFocusedTextBox() or gameProcessed then return end
+            if Listening or UIS:GetFocusedTextBox() then return end
+            if gameProcessed and not (options.AllowGameProcessed == true and matches(input)) then return end
             if matches(input) then activate() end
         end))
         local endConn = Add(UIS.InputEnded:Connect(function(input)
@@ -4651,13 +4667,19 @@ local function CreateTab(name, icon)
             local nextKey = tostring(value.key or "")
             if nextKey == "" or ParseBindName(nextKey) then keyName = nextKey end
             local nextMode = tostring(value.mode or mode)
-            if table.find(modes, nextMode) then mode = nextMode end
+            if table.find(modes, nextMode) then mode = nextMode
+            else mode = modes[1] end
 
             -- A saved Hold state must never start by itself: the physical key is not held.
             -- Toggle and Always can be restored because they represent persistent states.
             enabled = mode == "Always" or (mode == "Toggle" and value.enabled == true)
             keyButton.Text = keyName ~= "" and keyName or "Назначить"
-            modeButton.Text = mode
+            modeButton.Text = string.upper(mode)
+            if configKey then
+                Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
+                Config.Binds[configKey] = keyName ~= "" and keyName or nil
+                if type(SaveConfig) == "function" then SaveConfig() end
+            end
             if not silent then
                 if wasRunning and not enabled then
                     fire(false)
@@ -4670,32 +4692,43 @@ local function CreateTab(name, icon)
             keyButton.Text = "Нажми клавишу..."
             local started = BeginBindCapture(function(captured)
                 if not captured then
-                    keyName = ""
+                    keyName = tostring(options.ResetKey or "")
                 else
+                    local modifierKeyAllowed = type(options.AllowModifierKeys) == "table"
+                        and options.AllowModifierKeys[captured] == true
                     local modifiers = {}
-                    if hasModifier("Ctrl") then table.insert(modifiers, "Ctrl") end
-                    if hasModifier("Shift") then table.insert(modifiers, "Shift") end
-                    if hasModifier("Alt") then table.insert(modifiers, "Alt") end
+                    if not modifierKeyAllowed then
+                        if hasModifier("Ctrl", captured) then table.insert(modifiers, "Ctrl") end
+                        if hasModifier("Shift", captured) then table.insert(modifiers, "Shift") end
+                        if hasModifier("Alt", captured) then table.insert(modifiers, "Alt") end
+                    end
                     table.insert(modifiers, captured)
                     keyName = table.concat(modifiers, "+")
                 end
                 keyButton.Text = keyName ~= "" and keyName or "Назначить"
+                if configKey then
+                    Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
+                    Config.Binds[configKey] = keyName ~= "" and keyName or nil
+                    SaveConfig()
+                end
             end, function()
                 keyButton.Text = keyName ~= "" and keyName or "Назначить"
-            end)
+            end, options.AllowModifierKeys)
             if not started then keyButton.Text = keyName ~= "" and keyName or "Назначить" end
         end)
-        modeButton.MouseButton1Click:Connect(function()
-            local oldMode = mode
-            local index = table.find(modes, mode) or 1
-            mode = modes[index % #modes + 1]
-            if (oldMode == "Always" or oldMode == "Hold") and mode ~= oldMode and enabled then
-                enabled = false
-                fire(false)
-            end
-            if mode == "Always" then enabled = true fire(true) end
-            modeButton.Text = mode
-        end)
+        if #modes > 1 then
+            modeButton.MouseButton1Click:Connect(function()
+                local oldMode = mode
+                local index = table.find(modes, mode) or 1
+                mode = modes[index % #modes + 1]
+                if (oldMode == "Always" or oldMode == "Hold") and mode ~= oldMode and enabled then
+                    enabled = false
+                    fire(false)
+                end
+                if mode == "Always" then enabled = true fire(true) end
+                modeButton.Text = string.upper(mode)
+            end)
+        end
         if mode == "Always" then task.defer(function() if frame.Parent and enabled then fire(true) end end) end
         register(frame, text)
         WidgetRegistry[name .. "/" .. text] = obj
@@ -9040,7 +9073,13 @@ UI_TABS.Movement:Toggle("Спринт", false, function(on)
 end, true)
 UI_TABS.Movement:Keybind("Клавиша удержания спринта", Config.Binds[sprint.bindId] or "LeftShift", "Hold", function(isHeld)
     sprint.keyHeld = isHeld == true and sprint.enabled
-end)
+end, {
+    AllowedModes = {"Hold"},
+    AllowModifierKeys = {LeftShift = true, RightShift = true},
+    AllowGameProcessed = true,
+    ConfigKey = sprint.bindId,
+    ResetKey = "LeftShift",
+})
 OnUnload(function()
     destroyMobileSprintButton()
     sprint.keyHeld = false
@@ -9059,50 +9098,6 @@ UI_TABS.Movement:Label(VisualText(
     "Зажми LeftShift (или назначенный бинд), чтобы бежать. На телефоне удерживай кнопку SPRINT.",
     "Hold LeftShift (or your custom bind) to sprint. On mobile, hold the SPRINT button.", true
 ))
-
--- Бинд для спринта (только клавиатура; на мобиле — кнопка выше)
-if not isMobile then
-do
-    local bindRow = UI_TABS.Movement:Label("Бинд спринта: —")
-    local sprintBindCaptureConn = nil
-    local function updateBindLabel()
-        local b = Config.Binds and Config.Binds[sprint.bindId] or "LeftShift"
-        bindRow.Text = "Бинд спринта: " .. tostring(b):sub(1, 10)
-    end
-    updateBindLabel()
-    UI_TABS.Movement:Button("Назначить бинд спринта", function()
-        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-            Notify("Спринт", "На мобиле используй кнопку на экране", 3)
-            return
-        end
-        if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
-        Notify("Спринт", "Нажми клавишу. Esc/Backspace — стандартный Shift.", 3)
-        sprintBindCaptureConn = UIS.InputBegan:Connect(function(i, gp)
-            if gp or i.UserInputType ~= Enum.UserInputType.Keyboard then return end
-            local n = i.KeyCode.Name
-            Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
-            if n == "Escape" or n == "Backspace" then
-                Config.Binds[sprint.bindId] = nil
-            elseif n ~= "Unknown" then
-                Config.Binds[sprint.bindId] = n
-            end
-            SaveConfig()
-            updateBindLabel()
-            if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
-        end)
-    end, true)
-    UI_TABS.Movement:Button("Сбросить бинд спринта", function()
-        Config.Binds = type(Config.Binds) == "table" and Config.Binds or {}
-        Config.Binds[sprint.bindId] = nil
-        SaveConfig()
-        updateBindLabel()
-        if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
-    end, true)
-    OnUnload(function()
-        if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
-    end)
-end
-end
 
 -- ==================== CLIMB SPEED ====================
 UI_TABS.Movement:Section("Скорость по лестницам")
