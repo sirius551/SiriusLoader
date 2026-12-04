@@ -6058,7 +6058,7 @@ end)()
     }), Rotation = 0}, hero)
     cardText(hero, "SIRIUSLOADER  /  CONTROL CENTER", UDim2.new(0, 18, 0, 12), UDim2.new(1, -36, 0, 18), 10, Theme.Accent, true)
     cardText(hero, "Добро пожаловать!", UDim2.new(0, 18, 0, 32), UDim2.new(1, -36, 0, 30), 21, Theme.Text, true)
-    cardText(hero, "Управляй функциями, следи за состоянием клиента и настраивай интерфейс.", UDim2.new(0, 19, 0, 64), UDim2.new(1, -38, 0, 18), 10, Theme.SubText, false)
+    cardText(hero, VisualText("Быстрый доступ к разделам, параметрам сессии и активным функциям.", "Quick access to sections, session details and active features."), UDim2.new(0, 19, 0, 64), UDim2.new(1, -38, 0, 18), 10, Theme.SubText, false)
 
     local statsCard = makeCard(78, 2)
     cardText(statsCard, "СИСТЕМА  /  ОБЗОР", UDim2.new(0, 15, 0, 7), UDim2.new(1, -30, 0, 16), 10, Theme.Accent, true)
@@ -6072,6 +6072,133 @@ end)()
         local row = cardText(activeCard, "", UDim2.new(0, 16, 0, 32 + (i - 1) * 19), UDim2.new(1, -32, 0, 18), 10, Theme.SubText, false)
         table.insert(activeRows, row)
     end
+
+    -- Quick navigation: shortcuts open existing tabs; hidden tabs are never force-opened.
+    local quickCard = makeCard(154, 4)
+    cardText(quickCard, VisualText("БЫСТРЫЙ ДОСТУП", "QUICK ACCESS"),
+        UDim2.new(0, 15, 0, 8), UDim2.new(1, -30, 0, 18), 11, Theme.Text, true)
+
+    local shortcuts = {
+        {target = "Movement", title = VisualText("Передвижение", "Movement"), detail = VisualText("Скорость и мобильность", "Movement controls")},
+        {target = "ESP", title = VisualText("ESP / Игроки", "ESP / Players"), detail = VisualText("Маркеры и отображение", "Overlays and markers")},
+        {target = "Utility", title = VisualText("Инструменты", "Utilities"), detail = VisualText("Сервер и полезные функции", "Server and useful tools")},
+        {target = "Configs", title = VisualText("Профили", "Profiles"), detail = VisualText("Сохранить или загрузить", "Save or load settings")},
+    }
+    for index, shortcut in ipairs(shortcuts) do
+        local column = (index - 1) % 2
+        local rowIndex = math.floor((index - 1) / 2)
+        local button = New("TextButton", {
+            Name = "HomeShortcut_" .. shortcut.target,
+            BackgroundColor3 = Theme.Element,
+            BackgroundTransparency = 0.04,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Position = UDim2.new(column == 0 and 0 or 0.5, column == 0 and 12 or 4, 0, 32 + rowIndex * 57),
+            Size = UDim2.new(0.5, -16, 0, 50),
+            Text = "",
+            LayoutOrder = index,
+        }, quickCard)
+        Round(button, 9)
+        New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.68, Thickness = 1}, button)
+        local marker = New("Frame", {
+            BackgroundColor3 = Theme.Accent,
+            BorderSizePixel = 0,
+            Position = UDim2.new(0, 9, 0, 10),
+            Size = UDim2.fromOffset(3, 30),
+        }, button)
+        Round(marker, 2)
+        BindAccent(marker, "BackgroundColor3")
+        New("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 20, 0, 7),
+            Size = UDim2.new(1, -27, 0, 18),
+            Font = Enum.Font.GothamBold,
+            Text = shortcut.title,
+            TextColor3 = Theme.Text,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, button)
+        New("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 20, 0, 25),
+            Size = UDim2.new(1, -27, 0, 15),
+            Font = Enum.Font.Gotham,
+            Text = shortcut.detail,
+            TextColor3 = Theme.SubText,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, button)
+        button.MouseEnter:Connect(function()
+            Tween(button, 0.12, {BackgroundColor3 = Theme.ElementHover}, Enum.EasingStyle.Quad)
+        end)
+        button.MouseLeave:Connect(function()
+            Tween(button, 0.12, {BackgroundColor3 = Theme.Element}, Enum.EasingStyle.Quad)
+        end)
+        local targetTab = shortcut.target
+        button.MouseButton1Click:Connect(function()
+            local tabButton = UIState.TabButtons[targetTab]
+            if Config.HiddenTabs[targetTab] == true or not tabButton or not tabButton.Visible then
+                Notify(VisualText("Раздел скрыт", "Section hidden"),
+                    VisualText("Включи его в настройках видимости вкладок.", "Enable it in tab visibility settings."), 3)
+                return
+            end
+            if type(SelectTab) == "function" then SelectTab(targetTab) end
+        end)
+    end
+
+    -- Session card shows local, read-only information and reuses the dashboard's update loop.
+    local sessionCard = makeCard(132, 5)
+    cardText(sessionCard, VisualText("ТЕКУЩАЯ СЕССИЯ", "CURRENT SESSION"),
+        UDim2.new(0, 15, 0, 8), UDim2.new(1, -132, 0, 18), 11, Theme.Text, true)
+    local copySessionButton = New("TextButton", {
+        Name = "HomeCopySession",
+        BackgroundColor3 = Theme.Top,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -12, 0, 7),
+        Size = UDim2.fromOffset(104, 25),
+        Font = Enum.Font.GothamBold,
+        Text = VisualText("КОПИРОВАТЬ", "COPY INFO"),
+        TextColor3 = Theme.Accent,
+        TextSize = 9,
+        AutoButtonColor = false,
+    }, sessionCard)
+    Round(copySessionButton, 7)
+    local sessionGameLabel = cardText(sessionCard, "", UDim2.new(0, 15, 0, 34),
+        UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
+    local sessionServerLabel = cardText(sessionCard, "", UDim2.new(0, 15, 0, 54),
+        UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
+    local sessionProfileLabel = cardText(sessionCard, "", UDim2.new(0, 15, 0, 74),
+        UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
+    local sessionCharacterLabel = cardText(sessionCard, "", UDim2.new(0, 15, 0, 94),
+        UDim2.new(1, -30, 0, 17), 10, Theme.SubText, false)
+    local dashboardStartedAt = os.clock()
+
+    copySessionButton.MouseEnter:Connect(function()
+        Tween(copySessionButton, 0.12, {BackgroundColor3 = Theme.ElementHover}, Enum.EasingStyle.Quad)
+    end)
+    copySessionButton.MouseLeave:Connect(function()
+        Tween(copySessionButton, 0.12, {BackgroundColor3 = Theme.Top}, Enum.EasingStyle.Quad)
+    end)
+    copySessionButton.MouseButton1Click:Connect(function()
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local payload = string.format(
+            "Game: %s\\nPlaceId: %s\\nJobId: %s\\nPlayers: %d/%d\\nProfile: %s\\nHealth: %s",
+            tostring(game.Name), tostring(game.PlaceId),
+            game.JobId ~= "" and game.JobId or "Studio",
+            #Players:GetPlayers(), Players.MaxPlayers,
+            tostring(ActiveProfile or "None"),
+            humanoid and string.format("%d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "N/A"
+        )
+        if type(CopyValue) == "function" then
+            CopyValue(VisualText("Данные сессии", "Session details"), payload)
+        else
+            Notify(VisualText("Буфер недоступен", "Clipboard unavailable"), 3)
+        end
+    end)
 
     local dashMetrics = {clock = 0, frames = 0, elapsed = 0, fps = 0}
     Add(RunService.Heartbeat:Connect(function(dt)
@@ -6088,6 +6215,23 @@ end)()
         pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. " ms" end)
         sessionLabel.Text = string.format("FPS  %d       PING  %s       PLAYERS  %d/%d",
             dashMetrics.fps, ping, #Players:GetPlayers(), Players.MaxPlayers)
+
+        local playerCount = #Players:GetPlayers()
+        local serverId = game.JobId ~= "" and string.sub(game.JobId, 1, 12) .. "..." or "Studio"
+        sessionGameLabel.Text = VisualText("ИГРА  ", "GAME  ") .. tostring(game.Name)
+        sessionServerLabel.Text = string.format("%s  %d/%d  ·  PlaceId %s",
+            VisualText("СЕРВЕР", "SERVER"), playerCount, Players.MaxPlayers, tostring(game.PlaceId))
+        sessionProfileLabel.Text = VisualText("ПРОФИЛЬ  ", "PROFILE  ") .. tostring(ActiveProfile or VisualText("не выбран", "not selected"))
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local healthText = humanoid and string.format("%d/%d HP", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "HP --"
+        local elapsed = math.max(0, math.floor(os.clock() - dashboardStartedAt))
+        local hours = math.floor(elapsed / 3600)
+        local minutes = math.floor((elapsed % 3600) / 60)
+        local seconds = elapsed % 60
+        sessionCharacterLabel.Text = string.format("%s  %s  ·  %s %02d:%02d:%02d",
+            VisualText("ПЕРСОНАЖ", "CHARACTER"), healthText,
+            VisualText("РАБОТАЕТ", "UPTIME"), hours, minutes, seconds)
 
         local enabled = {}
         for key, widget in pairs(WidgetRegistry) do
