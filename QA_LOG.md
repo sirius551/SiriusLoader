@@ -70,3 +70,13 @@ No new product defect was confirmed in Iterations B–C. No source file was chan
 | Diagnostics | Real MCP read-only `get_console_output` and `get_diagnostics` from the preceding live read | No new console errors; diagnostics empty. Older anonymous errors remain unattributed. | PASS for readout only |
 
 No product code changed in Iteration F. Live theme retest, navigation, and settings remain unverified against the patched runtime.
+
+## Iteration G - Fresh Real MCP read-only diagnostics
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| MCP/server and client | Real MCP `ping`; `list_clients(probe=true)` | `ping` returned `pong`; one live client responded to probe at about 63 FPS. | PASS for connectivity/response only |
+| Runtime errors | Real MCP `get_console_output(severity="errors", since=22)` | Returned `matched: 0`, `returned: 0`, `nextSince: 22`. | PASS for this read window; earlier errors remain unresolved |
+| Editor diagnostics | Real MCP `get_diagnostics` | Returned `[]`. | PASS for currently open editor diagnostics only |
+
+No GUI action or game-side code was executed in Iteration G. These diagnostics do not validate UI behavior.
