@@ -5540,7 +5540,7 @@ local UI_TABS = {
             kind = "responses",
         },
         Gemini = {
-            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/",
+            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             model = "gemini-3.8-flash",
             kind = "gemini",
         },
@@ -5558,8 +5558,9 @@ local UI_TABS = {
 
     -- Custom endpoints can use OpenAI-compatible Chat Completions or Responses API.
     local customProviders = {}
+    local endpointByProvider = {}
     local selectedProvider = "OpenAI"
-    local modelInput, endpointLabel, keyStatusLabel, statusLabel, transcriptBox
+    local modelInput, endpointInput, endpointLabel, keyStatusLabel, statusLabel, transcriptBox
     local providerKeys = {}
     local modelByProvider = {}
     local history = {}
@@ -5570,6 +5571,7 @@ local UI_TABS = {
 
     for name, data in pairs(providers) do
         modelByProvider[name] = data.model
+        endpointByProvider[name] = data.endpoint
     end
 
     local function trim(value)
@@ -5583,10 +5585,14 @@ local UI_TABS = {
     local function endpointFor(providerName, modelName)
         local data = getProvider(providerName)
         if not data then return "" end
+        local endpoint = endpointByProvider[providerName] or data.endpoint or ""
         if data.kind == "gemini" then
-            return data.endpoint .. modelName .. ":generateContent"
+            if endpoint:find("{model}", 1, true) then
+                return (endpoint:gsub("{model}", modelName or data.model))
+            end
+            return endpoint .. (modelName or data.model) .. ":generateContent"
         end
-        return data.endpoint
+        return endpoint
     end
 
     local function setStatus(message, isError)
@@ -5846,8 +5852,10 @@ local UI_TABS = {
         local providerData = getProvider(nextProvider)
         if not providerData then return end
         modelByProvider[nextProvider] = modelByProvider[nextProvider] or providerData.model
+        endpointByProvider[nextProvider] = endpointByProvider[nextProvider] or providerData.endpoint
         modelInput.Text = modelByProvider[nextProvider]
-        endpointLabel.Text = VisualText("API endpoint: ", "API endpoint: ") .. endpointFor(nextProvider, modelByProvider[nextProvider])
+        endpointInput.Text = endpointByProvider[nextProvider] or ""
+        endpointLabel.Text = VisualText("Request URL: ", "Request URL: ") .. endpointFor(nextProvider, modelByProvider[nextProvider])
         keyStatusLabel.Text = providerKeys[nextProvider]
             and VisualText("Токен загружен в память для ", "Token is in memory for ") .. nextProvider
             or VisualText("Токен не задан для ", "No token set for ") .. nextProvider
@@ -5875,12 +5883,29 @@ local UI_TABS = {
         function(value)
             local modelName = trim(value)
             if modelName ~= "" then modelByProvider[selectedProvider] = modelName end
-            endpointLabel.Text = VisualText("API endpoint: ", "API endpoint: ")
+            endpointLabel.Text = VisualText("Request URL: ", "Request URL: ")
                 .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
         end
     )
     modelInput.Text = modelByProvider[selectedProvider]
-    endpointLabel = UI_TABS.AI:Label("API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider]))
+    endpointInput = UI_TABS.AI:Input(
+        VisualText("API endpoint · можно изменить", "API endpoint · editable"),
+        "https://api.example.com/v1/chat/completions",
+        function(value)
+            local endpoint = trim(value)
+            if endpoint ~= "" then
+                endpointByProvider[selectedProvider] = endpoint
+            end
+            endpointLabel.Text = VisualText("Request URL: ", "Request URL: ")
+                .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
+        end
+    )
+    endpointInput.Text = endpointByProvider[selectedProvider] or providers[selectedProvider].endpoint
+    endpointLabel = UI_TABS.AI:Label("Request URL: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider]))
+    UI_TABS.AI:Label(VisualText(
+        "Адрес автоматически подставляется для выбранного сервиса. Его можно изменить; используй только доверенный HTTPS endpoint, которому разрешено получать твой API-токен.",
+        "The endpoint is filled automatically for the selected service and can be edited. Use only a trusted HTTPS endpoint that is allowed to receive your API token."
+    ))
     keyStatusLabel = UI_TABS.AI:Label(VisualText("Токен не задан для OpenAI", "No token set for OpenAI"))
     local tokenInput
     tokenInput = UI_TABS.AI:Input(
@@ -5948,6 +5973,7 @@ local UI_TABS = {
         end
         customProviders[profileName] = {endpoint = endpoint, model = modelName, kind = customFormat}
         modelByProvider[profileName] = modelName
+        endpointByProvider[profileName] = endpoint
         if not customProfileButtons[profileName] then
             customProfileButtons[profileName] = UI_TABS.AI:Button(profileName, function()
                 changeProvider(profileName)
@@ -6043,7 +6069,7 @@ local UI_TABS = {
         setStatus(VisualText("История очищена.", "Conversation cleared."), false)
     end, true)
     renderTranscript()
-    endpointLabel.Text = "API endpoint: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
+    endpointLabel.Text = "Request URL: " .. endpointFor(selectedProvider, modelByProvider[selectedProvider])
     OnUnload(function()
         aiStopped = true
         table.clear(providerKeys)
