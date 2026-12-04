@@ -7,7 +7,11 @@ local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local CoreGui = game:GetService("CoreGui")
-local ExecutorEnv: any = ((type(getgenv) == "function" and getgenv()) or _G) :: any
+local ExecutorEnv: any = _G
+if type(getgenv) == "function" then
+    local envOk, envResult = pcall(getgenv)
+    if envOk and type(envResult) == "table" then ExecutorEnv = envResult end
+end
 
 -- Сохраняем путь именно к локальному исходнику, если executor передал имя чанка.
 -- Если запуск выполнен через loadstring(readfile(...)) без имени чанка,
@@ -46,17 +50,22 @@ do
 end
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+if not LocalPlayer then LocalPlayer = Players.PlayerAdded:Wait() end
+local PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    or LocalPlayer:WaitForChild("PlayerGui", 15)
+if not PlayerGui then
+    error("[SiriusLoader] PlayerGui не появился за 15 секунд. Перезапусти скрипт после полной загрузки Roblox.", 0)
+end
 local Camera = workspace.CurrentCamera
 
 -- ==================== ЗАЩИТА ОТ ДУБЛЯ ====================
 -- 1) Если есть зарегистрированная функция выгрузки (с этого или предыдущего запуска) — вызываем её.
-if getgenv then
-    if getgenv().HubUnload then pcall(getgenv().HubUnload) end
+if type(ExecutorEnv) == "table" then
+    if ExecutorEnv.HubUnload then pcall(ExecutorEnv.HubUnload) end
 end
 -- 2) Подчищаем любые "осиротевшие" интерфейсы по имени — на случай, если прошлый
 --    запуск упал ДО регистрации HubUnload (старая версия скрипта, краш на старте и т.п.)
---    и обычный pcall(getgenv().HubUnload) выше их не поймал.
+--    и обычный pcall(ExecutorEnv.HubUnload) выше их не поймал.
 do
     -- Каждый root проверяем и чистим сразу по месту (без промежуточного массива
     -- с возможными "дырами" из nil, которые обрывают ipairs раньше времени).
@@ -83,10 +92,10 @@ local isMobile = UIS.TouchEnabled and (
 )
 local Author = "@ESlor6270"
 
-local mobileMaxWidth = isMobile and math.max(240, bootViewport.X - 16) or nil
-local mobileMinWidth = isMobile and math.min(280, mobileMaxWidth) or nil
-local mobileMaxHeight = isMobile and math.max(280, bootViewport.Y - 72) or nil
-local mobileMinHeight = isMobile and math.min(320, mobileMaxHeight) or nil
+local mobileMaxWidth = isMobile and math.max(200, bootViewport.X - 16) or nil
+local mobileMinWidth = isMobile and math.min(240, mobileMaxWidth) or nil
+local mobileMaxHeight = isMobile and math.max(160, bootViewport.Y - 72) or nil
+local mobileMinHeight = isMobile and math.min(240, mobileMaxHeight) or nil
 local mobileDefaultWidth = isMobile and mobileMaxWidth or 420
 local mobileDefaultHeight = isMobile and math.max(mobileMinHeight, math.min(math.floor(bootViewport.Y * 0.78), mobileMaxHeight)) or 360
 local frameWidth = isMobile and mobileDefaultWidth or 760
@@ -105,6 +114,7 @@ local Config = {
     BindModes = {},
     BindHUDEnabled = false,
     HiddenTabs = {},
+    HiddenTabsVersion = 2,
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
@@ -125,11 +135,14 @@ local Config = {
     MenuHeight = isMobile and 360 or 520,
     InterfaceStyle = "dashboard",
     MenuAnimation = "book",
+    MenuAnimationMode = "smooth",
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
+    MenuBlurDefaultsVersion = 2,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
+    ESPHeadOutlineThickness = 1.5,
     ESPChamsFillEnabled = true,
     ESPChamsOutlineEnabled = true,
     ESPChamsGlowEnabled = true,
@@ -155,7 +168,24 @@ local Config = {
 pcall(function()
     if isfile and readfile and isfile(CONFIG_FILE) then
         local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
-        for k, v in pairs(data) do Config[k] = v end
+        if type(data) == "table" then
+            -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
+            -- Without an explicit schema marker, start with every category visible.
+            if tonumber(data.HiddenTabsVersion) ~= 2 then
+                data.HiddenTabs = {}
+                data.HiddenTabsVersion = 2
+            end
+            -- One-time migration: configs created before the blur default was reliable
+            -- may contain a stale false value. Persist the new default exactly once.
+            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 2
+            if migrateBlurDefaults then
+                data.MenuBlurEnabled = true
+                data.MenuBlurSize = 16
+                data.MenuBlurDefaultsVersion = 2
+            end
+            for k, v in pairs(data) do Config[k] = v end
+            if migrateBlurDefaults then Config.__SiriusPersistMigration = true end
+        end
     end
 end)
 
@@ -195,6 +225,8 @@ local function ParseBindName(value)
     return keyName, modifiers
 end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
+-- All categories are visible by default. Do not let stale auto-saved flags hide the sidebar.
+Config.HiddenTabs = {}
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
@@ -229,6 +261,7 @@ if tonumber(Config.InterfaceStyleVersion) ~= 4 then
     Config.InterfaceStyleVersion = 4
 end
 Config.InterfaceStyle = Config.InterfaceStyle == "classic" and "classic" or "dashboard"
+Config.MenuAnimationMode = (Config.MenuAnimationMode == "snappy" or Config.MenuAnimationMode == "minimal") and Config.MenuAnimationMode or "smooth"
 Config.MenuBlurEnabled = Config.MenuBlurEnabled ~= false
 Config.MenuBlurSize = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56)
 Config.JumpBehindMaxDistance = math.clamp(tonumber(Config.JumpBehindMaxDistance) or 10000, 50, 10000)
@@ -267,6 +300,9 @@ else
     Config.Scale = math.clamp(tonumber(Config.Scale) or 1, 0.6, desktopBounds.scaleLimit)
 end
 Config.MenuWidth, Config.MenuHeight = frameWidth, frameHeight
+local mobilePreferredWidth = frameWidth
+local mobilePreferredHeightRatio = frameHeight / math.max(bootViewport.Y, 1)
+local mobileWidthAutoFit = isMobile and frameWidth >= mobileMaxWidth - 2
 local dashboardTwoColumns = dashboardMode and not isMobile and frameWidth >= 760
 
 -- Shared localization helper for every UI section.
@@ -609,6 +645,10 @@ local function SaveConfig()
         if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end
     end)
 end
+if Config.__SiriusPersistMigration then
+    Config.__SiriusPersistMigration = nil
+    SaveConfig()
+end
 
 local Theme = {
     Accent = Color3.fromRGB(Config.Accent[1], Config.Accent[2], Config.Accent[3]),
@@ -760,6 +800,12 @@ Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
     Camera = workspace.CurrentCamera
 end))
 
+local BgObjects = {}  -- {instance, property, darkValue, lightValue}
+local BgBindings = setmetatable({}, {__mode = "k"})
+local isLightTheme = false
+local THEMES
+local BindBg
+
 local function New(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props or {}) do
@@ -780,6 +826,37 @@ local function New(class, props, parent)
             end)
         end
     end
+
+    -- Automatically bind neutral theme colours. Without this, some controls
+    -- kept their dark constructor colours until a hover callback repainted them.
+    if THEMES and type(BindBg) == "function" and type(props) == "table" then
+        local background = props.BackgroundColor3
+        if background ~= nil then
+            for _, field in ipairs({"Background", "Top", "Sidebar", "Element", "ElementHover"}) do
+                local darkValue, lightValue = THEMES.dark[field], THEMES.light[field]
+                if background == darkValue or background == lightValue or background == Theme[field] then
+                    BindBg(o, "BackgroundColor3", darkValue, lightValue)
+                    break
+                end
+            end
+        end
+        for property, fields in pairs({
+            TextColor3 = {"Text", "SubText"},
+            PlaceholderColor3 = {"Text", "SubText"},
+        }) do
+            local value = props[property]
+            if value ~= nil then
+                for _, field in ipairs(fields) do
+                    local darkValue, lightValue = THEMES.dark[field], THEMES.light[field]
+                    if value == darkValue or value == lightValue or value == Theme[field] then
+                        BindBg(o, property, darkValue, lightValue)
+                        break
+                    end
+                end
+            end
+        end
+    end
+
     if parent then o.Parent = parent end
     return o
 end
@@ -850,11 +927,8 @@ local function ClickOnce()
     end)
 end
 
--- Трекер фоновых объектов для полной смены темы
-local BgObjects = {}  -- {inst, prop, darkVal, lightVal}
-local isLightTheme = false
-
-local THEMES = {
+-- Палитры используются New() для автоматической привязки нейтральных цветов.
+THEMES = {
     dark = {
         Background   = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(18, 21, 29),
         Top          = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(25, 29, 39),
@@ -875,9 +949,21 @@ local THEMES = {
     },
 }
 
-local function BindBg(inst, prop, darkVal, lightVal)
-    local entry = {inst, prop, darkVal, lightVal}
-    table.insert(BgObjects, entry)
+BindBg = function(inst, prop, darkVal, lightVal)
+    if not inst or not prop then return end
+    local byProperty = BgBindings[inst]
+    if not byProperty then
+        byProperty = {}
+        BgBindings[inst] = byProperty
+    end
+    local entry = byProperty[prop]
+    if entry then
+        entry[3], entry[4] = darkVal, lightVal
+    else
+        entry = {inst, prop, darkVal, lightVal}
+        byProperty[prop] = entry
+        table.insert(BgObjects, entry)
+    end
     inst[prop] = isLightTheme and lightVal or darkVal
 end
 
@@ -904,8 +990,8 @@ if not parented or not ScreenGui.Parent then ScreenGui.Parent = PlayerGui end
 -- полноценный UnloadHub будет определён), этот "заглушечный" обработчик всё
 -- равно позволит следующему запуску найти и удалить осиротевший интерфейс
 -- вместо того чтобы плодить вторые экраны загрузки/окна поверх старых.
-if getgenv then
-    getgenv().HubUnload = function()
+if type(ExecutorEnv) == "table" then
+    ExecutorEnv.HubUnload = function()
         pcall(function() ScreenGui:Destroy() end)
     end
 end
@@ -1770,23 +1856,103 @@ local gameProfileName = Config.GameProfileBindings[tostring(game.PlaceId)]
 local _pendingProfile = (Config.AutoGameProfiles and type(gameProfileName) == "string" and gameProfileName ~= "")
     and gameProfileName or ActiveProfile
 
+local function IsUsableSource(source)
+    if type(source) ~= "string" then return false end
+    source = source:gsub("^\239\187\191", ""):gsub("^%s+", "")
+    if #source < 20 then return false end
+    local head = source:sub(1, 500):lower()
+    if head:match("^<!doctype%s+html") or head:match("^<html") or head:match("^<head")
+        or head:match("^<body") or head:match("^<%?xml")
+        or head:match("^404:%s*not found") then
+        return false
+    end
+    return true
+end
+
+local function CompileSource(source)
+    if not IsUsableSource(source) then return nil, "ответ не похож на Lua-исходник" end
+    if type(loadstring) ~= "function" then return nil, "executor не поддерживает loadstring" end
+    local callOk, compiled, compileError = pcall(loadstring, source)
+    if not callOk then return nil, tostring(compiled) end
+    if type(compiled) ~= "function" then return nil, tostring(compileError or "компилятор не вернул функцию") end
+    return compiled
+end
+
 local function FetchSource(url)
-    local src
-    local ok = pcall(function() src = game:HttpGet(url) end)
-    if ok and type(src) == "string" and #src > 0 then return src end
-    ok = pcall(function() src = game:HttpGet(url, true) end)
-    if ok and type(src) == "string" and #src > 0 then return src end
-    local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
-    if req then
-        local ok2, res = pcall(req, {Url = url, Method = "GET", Headers = {["Cache-Control"] = "no-cache"}})
-        if ok2 and type(res) == "table" then
-            local status = tonumber(res.StatusCode or res.Status)
-            if (not status or (status >= 200 and status < 300))
-                and type(res.Body) == "string" and #res.Body > 0 then
-                return res.Body
+    if type(url) ~= "string" or not url:match("^https?://") then
+        warn("[Sirius HTTP] Rejected invalid URL")
+        return nil
+    end
+
+    local lastError
+    local function accept(body, transport)
+        if IsUsableSource(body) then return body end
+        if type(body) == "string" and body ~= "" then lastError = transport .. " вернул HTML или неполный ответ" end
+        return nil
+    end
+
+    for attempt = 1, 2 do
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if ok then
+            local valid = accept(body, "HttpGet")
+            if valid then return valid end
+        else
+            lastError = "HttpGet: " .. tostring(body)
+        end
+
+        local compatOk, compatBody = pcall(function() return game:HttpGet(url, true) end)
+        if compatOk then
+            local valid = accept(compatBody, "HttpGet compatibility")
+            if valid then return valid end
+        else
+            lastError = "HttpGet compatibility: " .. tostring(compatBody)
+        end
+        if attempt < 2 then task.wait(0.25 * attempt) end
+    end
+
+    local requestFunctions = {}
+    local function addRequest(candidate)
+        if type(candidate) ~= "function" then return end
+        for _, existing in ipairs(requestFunctions) do
+            if existing == candidate then return end
+        end
+        table.insert(requestFunctions, candidate)
+    end
+    addRequest(ExecutorEnv.syn and ExecutorEnv.syn.request)
+    addRequest(ExecutorEnv.http and ExecutorEnv.http.request)
+    addRequest(http and http.request)
+    addRequest(http_request)
+    addRequest(request)
+
+    for _, req in ipairs(requestFunctions) do
+        for attempt = 1, 2 do
+            local ok, response = pcall(req, {
+                Url = url, Method = "GET",
+                Headers = {
+                    ["Cache-Control"] = "no-cache, no-store",
+                    ["Pragma"] = "no-cache",
+                    ["User-Agent"] = "SiriusLoader",
+                },
+            })
+            if ok and type(response) == "table" then
+                local status = tonumber(response.StatusCode or response.Status or response.status_code)
+                local body = response.Body or response.body or response.ResponseBody
+                if not status or (status >= 200 and status < 300) then
+                    local valid = accept(body, "request")
+                    if valid then return valid end
+                else
+                    lastError = "HTTP " .. tostring(status)
+                end
+            elseif not ok then
+                lastError = "request: " .. tostring(response)
+            else
+                lastError = "request вернул неизвестный формат ответа"
             end
+            if attempt < 2 then task.wait(0.25 * attempt) end
         end
     end
+
+    if lastError then warn("[Sirius HTTP] " .. tostring(lastError) .. " | " .. url) end
     return nil
 end
 
@@ -1872,7 +2038,7 @@ local function CreateChildScript(name)
 end
 
 local function wrapEnv(fn, child)
-    local base = (getgenv and getgenv()) or getfenv(0)
+    local base = (ExecutorEnv) or getfenv(0)
     local env
     local baseTask = (base and base.task) or task
     local baseCoroutine = (base and base.coroutine) or coroutine
@@ -2013,13 +2179,10 @@ end
 local function RunUrl(name, url)
     Notify("Загрузка", name .. "...", 1.5)
     local src = FetchSource(url)
-    if not src then error("не удалось скачать скрипт (ссылка недоступна?)", 0) end
+    if not src then error("не удалось скачать исходник после повторных попыток; проверь ссылку и доступность HTTP в executor", 0) end
     src = src:gsub("^\239\187\191", "")
-    if string.find(string.sub(src, 1, 300):lower(), "^%s*<") then
-        error("ссылка вернула HTML-страницу, а не Lua (скрипт удалён или заблокирован)", 0)
-    end
-    local fn, cerr = loadstring(src)
-    if not fn then error("ошибка компиляции: " .. tostring(cerr), 0) end
+    local fn, cerr = CompileSource(src)
+    if not fn then error("ошибка подготовки скрипта: " .. tostring(cerr), 0) end
     local child = CreateChildScript(name)
     child:Spawn(function()
         local ok, result = pcall(wrapEnv(fn, child))
@@ -2189,7 +2352,10 @@ local function BeginBindCapture(onKey, onTimeout)
         if keyName == "Unknown" or keyName == "LeftControl" or keyName == "RightControl"
             or keyName == "LeftShift" or keyName == "RightShift"
             or keyName == "LeftAlt" or keyName == "RightAlt" then return end
-        local capturedKey = (keyName == "Escape" or keyName == "Backspace") and nil or keyName
+        local capturedKey
+        if keyName ~= "Escape" and keyName ~= "Backspace" then
+            capturedKey = keyName
+        end
         StopBindCapture()
         local ok, err = pcall(onKey, capturedKey, keyName)
         if not ok then
@@ -2206,33 +2372,57 @@ local function BeginBindCapture(onKey, onTimeout)
 end
 
 local function AttachBind(parent, id, action, pos, toggleObject, displayName)
-    Actions[id] = action
-    BindToggleObjects[id] = toggleObject
+    local desktop = not isMobile
+    if desktop then
+        Actions[id] = action
+        BindToggleObjects[id] = toggleObject
+    end
+
     local saved = Config.Binds[id]
-    if not ParseBindName(saved) then
+    if desktop and not ParseBindName(saved) then
         saved = nil
         Config.Binds[id] = nil
     end
+
     local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
         or (toggleObject and "Toggle" or "Press")
-    Config.BindModes[id] = mode
-    if toggleObject and mode == "Always" then
+    if desktop and toggleObject and mode == "Press" then
+        -- Toggle rows expose only the three useful state modes inline.
+        mode = "Toggle"
+    end
+    if desktop then Config.BindModes[id] = mode end
+
+    if desktop and toggleObject and mode == "Always" then
         task.defer(function()
             if not Unloading and toggleObject:Get() ~= true then
                 pcall(function() toggleObject:Set(true) end)
             end
         end)
     end
-    local chip = New("TextButton", {
-        Name = "SiriusBindChip",
-        BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
-        AnchorPoint = Vector2.new(1, 0.5), Position = pos, Size = UDim2.new(0, 46, 0, 20),
-        Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
-        Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
-    }, parent)
-    Round(chip, 5)
+
+    local chip
+    if desktop then
+        local chipPosition = toggleObject and UDim2.new(1, -132, 0.5, 0) or pos
+        chip = New("TextButton", {
+            Name = "SiriusBindChip",
+            BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
+            AnchorPoint = Vector2.new(1, 0.5), Position = chipPosition, Size = UDim2.new(0, 46, 0, 20),
+            Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
+            Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
+        }, parent)
+        Round(chip, 5)
+    end
+
     if toggleObject then
-        local pin = New("TextButton", {BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -112, 0.5, 0), Size = UDim2.new(0, 24, 0, 20), Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5}, parent)
+        -- Keep the favorite star on touch devices; only keyboard controls disappear.
+        local pinPosition = desktop and UDim2.new(1, -54, 0.5, 0) or UDim2.new(1, -62, 0.5, 0)
+        local pin = New("TextButton", {
+            BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(1, 0.5), Position = pinPosition,
+            Size = UDim2.new(0, 24, 0, 20),
+            Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent,
+            Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
+        }, parent)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
             if PinnedWidgets[id] then
@@ -2245,32 +2435,70 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
             end
             RefreshPinnedPanel()
         end)
-    end
-    chip.MouseButton1Click:Connect(function()
-        if Listening then return end
-        chip.Text = "..."
-        local started = BeginBindCapture(function(keyName)
-            if keyName then
-                local modifiers = {}
-                if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
-                if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
-                if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
-                table.insert(modifiers, keyName)
-                keyName = table.concat(modifiers, "+")
-            end
-            Config.Binds[id] = keyName
-            chip.Text = keyName and string.sub(keyName, 1, 8) or "—"
-            SaveConfig()
-        end, function()
-            local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
-            Notify("Назначение бинда", "Время ожидания истекло. Нажми на кнопку бинда и выбери клавишу ещё раз.", 3)
-        end)
-        if not started then
-            local current = Config.Binds[id]
-            chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+
+        if desktop then
+            local modeButton = New("TextButton", {
+                Name = "SiriusBindMode",
+                BackgroundColor3 = Theme.Top, BorderSizePixel = 0, AutoButtonColor = false,
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -84, 0.5, 0),
+                Size = UDim2.new(0, 40, 0, 20),
+                Font = Enum.Font.GothamBold, Text = mode, TextColor3 = Theme.Text,
+                TextSize = 8, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
+            }, parent)
+            Round(modeButton, 5)
+
+            local modeChoices = {"Toggle", "Hold", "Always"}
+            modeButton.MouseButton1Click:Connect(function()
+                local oldMode = mode
+                local index = table.find(modeChoices, mode) or 1
+                mode = modeChoices[index % #modeChoices + 1]
+
+                HeldBinds[id] = nil
+                if oldMode ~= mode then
+                    pcall(function() toggleObject:Set(false) end)
+                end
+                Config.BindModes[id] = mode
+                if mode == "Always" then
+                    pcall(function() toggleObject:Set(true) end)
+                end
+
+                modeButton.Text = mode
+                modeButton.BackgroundColor3 = mode == "Always" and Theme.Accent or Theme.Top
+                modeButton.TextColor3 = mode == "Always" and Color3.new(1, 1, 1) or Theme.Text
+                SaveConfig()
+            end)
+            modeButton.BackgroundColor3 = mode == "Always" and Theme.Accent or Theme.Top
+            modeButton.TextColor3 = mode == "Always" and Color3.new(1, 1, 1) or Theme.Text
         end
-    end)
+    end
+
+    if desktop and chip then
+        chip.MouseButton1Click:Connect(function()
+            if Listening then return end
+            chip.Text = "..."
+            local started = BeginBindCapture(function(keyName)
+                if keyName then
+                    local modifiers = {}
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then table.insert(modifiers, "Ctrl") end
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then table.insert(modifiers, "Shift") end
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then table.insert(modifiers, "Alt") end
+                    table.insert(modifiers, keyName)
+                    keyName = table.concat(modifiers, "+")
+                end
+                Config.Binds[id] = keyName
+                chip.Text = keyName and string.sub(keyName, 1, 8) or "—"
+                SaveConfig()
+            end, function()
+                local current = Config.Binds[id]
+                chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+                Notify("Назначение бинда", "Время ожидания истекло. Нажми на кнопку бинда и выбери клавишу ещё раз.", 3)
+            end)
+            if not started then
+                local current = Config.Binds[id]
+                chip.Text = type(current) == "string" and string.sub(current, 1, 8) or "—"
+            end
+        end)
+    end
     return chip
 end
 
@@ -2750,13 +2978,27 @@ local function CreateTab(name, icon)
 
             local header = New("TextButton", {
                 BackgroundTransparency = 1, AutoButtonColor = false,
-                Size = UDim2.new(1, 0, 0, 28), AutomaticSize = Enum.AutomaticSize.Y,
-                Font = Enum.Font.GothamBold, Text = mobileDisplayText(text, 18), TextColor3 = Theme.Text,
-                TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
-                TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = true, LayoutOrder = 1,
+                Size = UDim2.new(1, 0, 0, 32),
+                Text = "", LayoutOrder = 1,
             }, card)
-            BindBg(header, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
-            New("UIPadding", {PaddingRight = UDim.new(0, 112)}, header)
+            -- Keep the title in its own bounded label so reorder/collapse controls
+            -- never draw over long section names on narrow windows.
+            local headerTitle = New("TextLabel", {
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 0, 0, 0),
+                Size = UDim2.new(1, -108, 1, 0),
+                Font = Enum.Font.GothamBold,
+                Text = mobileDisplayText(text, 18),
+                TextColor3 = Theme.Text,
+                TextSize = 14,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextYAlignment = Enum.TextYAlignment.Center,
+                TextWrapped = false,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Active = false,
+                Selectable = false,
+            }, header)
+            BindBg(headerTitle, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
             local sectionMoveBusy = false
             local function moveSection(delta)
                 if sectionMoveBusy or not card.Parent then return end
@@ -3001,7 +3243,6 @@ local function CreateTab(name, icon)
             header.MouseButton1Click:Connect(function()
                 setCollapsed(not collapseState.Collapsed, true)
             end)
-
             currentSectionContainer = content
             currentSectionCard = card
             register(card, text, true, content, collapseState)
@@ -3056,23 +3297,50 @@ local function CreateTab(name, icon)
         local buttonHeight = math.max(baseButtonHeight, 16 + buttonLines * (isMobile and 17 or 16))
         local b = New("TextButton", {
             BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
-            BackgroundTransparency = 0.10,
+            BackgroundTransparency = dashboardMode and 0 or 0.10,
             BorderSizePixel = 0, AutoButtonColor = false,
             Size = UDim2.new(1, 0, 0, buttonHeight),
-            Font = Enum.Font.GothamMedium, Text = text,
+            Font = Enum.Font.GothamMedium, Text = "",
+            TextTransparency = 1, -- the child label is the only visible text layer
+            TextStrokeTransparency = 1, -- hide the stroke of the transparent backing text
             TextColor3 = Theme.Text, TextSize = isMobile and 13 or 12,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
             TextXAlignment = Enum.TextXAlignment.Center,
             LayoutOrder = nextOrder(),
         }, currentSectionContainer)
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, nobind and 12 or 60),
-            PaddingTop = UDim.new(0, 3),
-            PaddingBottom = UDim.new(0, 3),
+        local leftTextInset = 12
+        local rightTextInset = nobind and 12 or 64
+        local buttonTextLabel = New("TextLabel", {
+            Name = "SiriusButtonText",
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, leftTextInset, 0, 3),
+            Size = UDim2.new(1, -(leftTextInset + rightTextInset), 1, -6),
+            Font = Enum.Font.GothamMedium,
+            Text = rawButtonText,
+            TextColor3 = Theme.Text,
+            TextStrokeTransparency = 1,
+            TextSize = isMobile and 13 or 12,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.None,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            Active = false,
+            Selectable = false,
         }, b)
-        b:SetAttribute("SiriusTextLeftReserve", 12)
-        b:SetAttribute("SiriusTextRightReserve", nobind and 12 or 60)
+        BindBg(buttonTextLabel, "TextColor3", THEMES.dark.Text, THEMES.light.Text)
+        b:GetPropertyChangedSignal("Text"):Connect(function()
+            local nextText = b.Text
+            if nextText == "" then return end
+            if buttonTextLabel and buttonTextLabel.Parent then
+                rawButtonText = nextText
+                buttonTextLabel.Text = nextText
+            end
+            -- Never leave text on the full-width backing button: some UI paths
+            -- reset TextTransparency and make a second, offset caption visible.
+            b.Text = ""
+        end)
+        b:SetAttribute("SiriusTextLeftReserve", leftTextInset)
+        b:SetAttribute("SiriusTextRightReserve", rightTextInset)
         local measuredButtonWidth = -1
         local function refreshButtonHeight(force)
             if not b or not b.Parent then return end
@@ -3106,29 +3374,45 @@ local function CreateTab(name, icon)
 
         local hovered = false
         local clicking = false  -- флаг: анимация клика ещё идёт
+        local buttonColorTween, buttonStrokeTween, buttonScaleTween
+        local function cancelTween(current)
+            if current then pcall(function() current:Cancel() end) end
+        end
 
-        -- Единственная функция которая решает какой цвет у кнопки прямо сейчас.
-        -- Вызывается из всех состояний чтобы не было гонки.
+        -- Cancel the previous transition before starting another one. Rapid mouse
+        -- enter/leave events used to leave competing tweens on the same properties.
         local function refreshColor(instant)
             if not b or not b.Parent then return end
+            local idleButtonColor = dashboardMode and Theme.ElementHover or Theme.Element
+            local hoverButtonColor = dashboardMode and Theme.ElementHover:Lerp(Theme.Accent, 0.12) or Theme.ElementHover
             local target = clicking and (dashboardMode and Theme.Accent or Theme.Background:Lerp(Theme.Accent, 0.34))
-                or hovered and Theme.ElementHover
-                or Theme.Element
-            local targetTransparency = clicking and 0.02 or hovered and 0.035 or 0.10
+                or hovered and hoverButtonColor
+                or idleButtonColor
+            local targetTransparency = clicking and 0.02 or hovered and (dashboardMode and 0 or 0.035)
+                or (dashboardMode and 0 or 0.10)
+            cancelTween(buttonColorTween)
+            cancelTween(buttonStrokeTween)
+            cancelTween(buttonScaleTween)
+            buttonColorTween, buttonStrokeTween, buttonScaleTween = nil, nil, nil
             if instant then
                 b.BackgroundColor3 = target
                 b.BackgroundTransparency = targetTransparency
+                -- Keep button text visually stable on hover; only the surface changes.
+                buttonTextLabel.TextColor3 = Theme.Text
+                buttonStroke.Color = clicking and Theme.Accent or Theme.ElementHover
+                buttonStroke.Transparency = clicking and 0.22 or hovered and 0.48 or (dashboardMode and 0.91 or 0.62)
+                buttonScale.Scale = clicking and 0.985 or 1
             else
-                Tween(b, 0.18, {
+                buttonColorTween = Tween(b, 0.18, {
                     BackgroundColor3 = target,
                     BackgroundTransparency = targetTransparency,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-                Tween(buttonStroke, 0.18, {
-                    Color = clicking and Theme.Accent or hovered and Theme.Accent:Lerp(Theme.ElementHover, 0.5) or Theme.ElementHover,
-                    Transparency = clicking and 0.22 or hovered and 0.28 or (dashboardMode and 0.91 or 0.62),
+                buttonStrokeTween = Tween(buttonStroke, 0.18, {
+                    Color = clicking and Theme.Accent or Theme.ElementHover,
+                    Transparency = clicking and 0.22 or hovered and 0.48 or (dashboardMode and 0.91 or 0.62),
                 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                Tween(buttonScale, 0.16, {
-                    Scale = clicking and 0.985 or hovered and 1.018 or 1,
+                buttonScaleTween = Tween(buttonScale, 0.16, {
+                    Scale = clicking and 0.985 or 1,
                 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             end
         end
@@ -3143,13 +3427,28 @@ local function CreateTab(name, icon)
         end)
 
         local function run()
+            if type(callback) ~= "function" then
+                local message = "Button '" .. tostring(text) .. "' has no callback (nil)"
+                warn("[SiriusLoader Callback Guard] " .. message)
+                Notify("Ошибка обработчика", message, 5, true)
+                return false
+            end
             task.spawn(function()
-                local ok, err = pcall(callback)
+                local function traceback(problem)
+                    local message = tostring(problem)
+                    if type(debug) == "table" and type(debug.traceback) == "function" then
+                        local traceOk, trace = pcall(debug.traceback, message, 2)
+                        if traceOk then return tostring(trace) end
+                    end
+                    return message
+                end
+                local ok, err = xpcall(callback, traceback)
                 if not ok then
-                    warn("[ScriptHub Error]: " .. text .. " -> " .. tostring(err))
-                    Notify("Ошибка", text .. ": " .. tostring(err):sub(1, 120), 5, true)
+                    warn("[SiriusLoader Button] " .. tostring(text) .. " -> " .. tostring(err))
+                    Notify("Ошибка", tostring(text) .. ": " .. tostring(err):sub(1, 120), 5, true)
                 end
             end)
+            return true
         end
 
         b.MouseButton1Click:Connect(function()
@@ -3208,10 +3507,18 @@ local function CreateTab(name, icon)
         b.TextYAlignment = Enum.TextYAlignment.Center
         b.TextTruncate = Enum.TextTruncate.None
         b.TextWrapped = true
-        local scriptPadding = b:FindFirstChildOfClass("UIPadding")
-        if not scriptPadding then scriptPadding = New("UIPadding", {}, b) end
-        scriptPadding.PaddingLeft = UDim.new(0, 14)
-        scriptPadding.PaddingRight = UDim.new(0, 98)
+        -- The visible text is a child label; configure that label instead of
+        -- only changing the hidden TextButton's own (transparent) text.
+        b.TextTransparency = 1
+        b.TextStrokeTransparency = 1
+        local scriptLabel = b:FindFirstChild("SiriusButtonText")
+        if scriptLabel and scriptLabel:IsA("TextLabel") then
+            scriptLabel.TextXAlignment = Enum.TextXAlignment.Left
+            scriptLabel.TextYAlignment = Enum.TextYAlignment.Center
+            scriptLabel.TextStrokeTransparency = 1
+            scriptLabel.Position = UDim2.new(0, 14, 0, 3)
+            scriptLabel.Size = UDim2.new(1, -112, 1, -6)
+        end
         b:SetAttribute("SiriusTextLeftReserve", 14)
         b:SetAttribute("SiriusTextRightReserve", 98)
         local refreshScriptButton = ButtonHeightRefreshers[b]
@@ -3222,7 +3529,8 @@ local function CreateTab(name, icon)
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, -10, 0.5, 0),
             Size = UDim2.fromOffset(72, 24),
-            ZIndex = 5,
+            ClipsDescendants = false,
+            ZIndex = 10,
         }, b)
         local bindChip = b:FindFirstChild("SiriusBindChip")
         if bindChip and bindChip:IsA("TextButton") then
@@ -3230,13 +3538,15 @@ local function CreateTab(name, icon)
             bindChip.AnchorPoint = Vector2.new(0, 0.5)
             bindChip.Size = UDim2.fromOffset(40, 20)
             bindChip.Position = UDim2.new(0, 28, 0.5, 0)
+            bindChip.ZIndex = 12
         end
         local pin = New("TextButton", {
             Name = "SiriusScriptPin",
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
             AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
             Size = UDim2.new(0, 20, 0, 20), Text = PinnedWidgets[id] and "★" or "☆",
-            TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
+            TextColor3 = Theme.Accent, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 12,
+            TextStrokeTransparency = 1,
         }, controls)
         Round(pin, 6)
         pin.MouseButton1Click:Connect(function()
@@ -3266,7 +3576,7 @@ local function CreateTab(name, icon)
         Round(f, 10)
         New("UIStroke", {
             Color = dashboardMode and Theme.Accent or Theme.ElementHover,
-            Transparency = dashboardMode and 0.93 or 0.58,
+            Transparency = dashboardMode and 0.78 or 0.58,
             Thickness = 1,
         }, f)
         New("TextLabel", {
@@ -3321,7 +3631,8 @@ local function CreateTab(name, icon)
         local toggleBaseHeight = isMobile and 48 or (dashboardMode and 40 or 42)
         local toggleHeight = math.max(toggleBaseHeight, 14 + toggleLines * 16)
         local f = New("TextButton", {
-            BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.12,
+            BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
+            BackgroundTransparency = dashboardMode and 0 or 0.12,
             BorderSizePixel = 0, AutoButtonColor = false, Text = "",
             Size = UDim2.new(1, 0, 0, toggleHeight), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
@@ -3334,7 +3645,7 @@ local function CreateTab(name, icon)
         New("TextLabel", {
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0, 3),
-            Size = UDim2.new(1, -148, 1, -6),
+            Size = isMobile and UDim2.new(1, -106, 1, -6) or UDim2.new(1, -198, 1, -6),
             Font = Enum.Font.GothamMedium, Text = text,
             TextColor3 = Theme.Text, TextSize = isMobile and 11 or 11,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
@@ -3385,16 +3696,20 @@ local function CreateTab(name, icon)
         function obj:Get() return state end
 
         local tHovered = false
+        local toggleColorTween, toggleStrokeTween
         local function refreshToggleColor()
             if not f or not f.Parent then return end
-            Tween(f, 0.18, {
-                BackgroundColor3 = tHovered and Theme.ElementHover or Theme.Element,
-                -- Dashboard cards must retain a visible surface; transparency 1 erased them.
-                BackgroundTransparency = tHovered and 0.035 or 0.10,
+            if toggleColorTween then pcall(function() toggleColorTween:Cancel() end) end
+            if toggleStrokeTween then pcall(function() toggleStrokeTween:Cancel() end) end
+            local idleToggleColor = dashboardMode and Theme.ElementHover or Theme.Element
+            local hoverToggleColor = dashboardMode and Theme.ElementHover:Lerp(Theme.Accent, 0.12) or Theme.ElementHover
+            toggleColorTween = Tween(f, 0.18, {
+                BackgroundColor3 = tHovered and hoverToggleColor or idleToggleColor,
+                BackgroundTransparency = dashboardMode and 0 or (tHovered and 0.035 or 0.10),
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            Tween(toggleStroke, 0.18, {
+            toggleStrokeTween = Tween(toggleStroke, 0.18, {
                 Color = tHovered and Theme.Accent or Theme.ElementHover,
-                Transparency = tHovered and 0.30 or 0.62,
+                Transparency = tHovered and 0.30 or (dashboardMode and 0.78 or 0.62),
             }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
         f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
@@ -3476,13 +3791,13 @@ local function CreateTab(name, icon)
             trackInputArea = New("Frame", {
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
-                Position = UDim2.new(0, 8, 0, 49),
-                Size = UDim2.new(1, -16, 0, 27),
+                Position = UDim2.new(0, 6, 0, 46),
+                Size = UDim2.new(1, -12, 0, 32),
                 Active = true,
             }, f)
             trackParent = trackInputArea
             trackPosition = UDim2.new(0, 4, 0.5, -3)
-            trackSize = UDim2.new(1, -8, 0, 6)
+            trackSize = UDim2.new(1, -8, 0, 7)
         end
         local track = New("Frame", {
             BackgroundColor3 = dashboardMode and Color3.fromRGB(55, 55, 70) or Color3.fromRGB(58, 65, 80),
@@ -3529,6 +3844,14 @@ local function CreateTab(name, icon)
         end
         function obj:Set(v, silent) setValue(v, silent) end
         function obj:Get() return value end
+        function obj:SetBounds(nextMin, nextMax)
+            nextMin = tonumber(nextMin) or min
+            nextMax = tonumber(nextMax) or max
+            if nextMax < nextMin then nextMin, nextMax = nextMax, nextMin end
+            min, max = nextMin, nextMax
+            obj.Min, obj.Max = min, max
+            setValue(value, true)
+        end
 
         valLabel.Focused:Connect(function()
             Tween(valLabel, 0.12, {BackgroundTransparency = 0}, Enum.EasingStyle.Quad)
@@ -3698,7 +4021,7 @@ local function CreateTab(name, icon)
                 for _, option in ipairs(values) do
                     if option.value == selected then display = option.label break end
                 end
-                chooseButton.Text = display .. "  ▾"
+                chooseButton.Text = display .. "  v"
             end
         end
         local function notifyChange(silent)
@@ -3709,9 +4032,41 @@ local function CreateTab(name, icon)
             end
         end
         local popup, overlay
-        local function closePopup()
-            if popup then pcall(function() popup:Destroy() end) popup = nil end
-            if overlay then pcall(function() overlay:Destroy() end) overlay = nil end
+        local function closePopup(instant)
+            local oldPopup, oldOverlay = popup, overlay
+            popup, overlay = nil, nil
+            if not oldPopup and oldOverlay then
+                pcall(function() oldOverlay:Destroy() end)
+                return
+            end
+            if not oldPopup then return end
+            if instant or not oldPopup.Parent then
+                pcall(function()
+                    if oldOverlay and oldOverlay.Parent then oldOverlay:Destroy()
+                    elseif oldPopup.Parent then oldPopup:Destroy() end
+                end)
+                return
+            end
+
+            local currentSize = oldPopup.Size
+            local scale = oldPopup:FindFirstChildOfClass("UIScale")
+            local stroke = oldPopup:FindFirstChildOfClass("UIStroke")
+            Tween(oldPopup, 0.16, {
+                Size = UDim2.fromOffset(currentSize.X.Offset, math.min(52, currentSize.Y.Offset)),
+                BackgroundTransparency = 1,
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            if scale then
+                Tween(scale, 0.16, {Scale = 0.96}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            end
+            if stroke then
+                Tween(stroke, 0.13, {Transparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            end
+            task.delay(0.18, function()
+                pcall(function()
+                    if oldOverlay and oldOverlay.Parent then oldOverlay:Destroy()
+                    elseif oldPopup.Parent then oldPopup:Destroy() end
+                end)
+            end)
         end
         local function setValue(value, silent)
             if multi then
@@ -3733,6 +4088,7 @@ local function CreateTab(name, icon)
             end
             notifyChange(silent)
         end
+        local choiceRowHeight = isMobile and 42 or 34
         local function renderOptions(list, searchBox, scroll, layout)
             for _, child in ipairs(scroll:GetChildren()) do
                 if child:IsA("TextButton") or child.Name == "SiriusChoiceEmpty" then
@@ -3749,7 +4105,7 @@ local function CreateTab(name, icon)
                     local row = New("TextButton", {
                         Name = "SiriusChoiceOption", BackgroundColor3 = chosen and Theme.Accent or Theme.Element,
                         BackgroundTransparency = chosen and 0.12 or 0.08, BorderSizePixel = 0,
-                        Size = UDim2.new(1, -6, 0, 30), LayoutOrder = order,
+                        Size = UDim2.new(1, -6, 0, choiceRowHeight), LayoutOrder = order,
                         Font = Enum.Font.GothamMedium, Text = (chosen and "✓  " or "    ") .. option.label,
                         TextColor3 = Theme.Text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
                         TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 904,
@@ -3769,7 +4125,7 @@ local function CreateTab(name, icon)
                             renderOptions(values, searchBox, scroll, layout)
                         else
                             setValue(option.value, false)
-                            closePopup()
+                            closePopup(false)
                         end
                     end)
                 end
@@ -3777,7 +4133,7 @@ local function CreateTab(name, icon)
             if order == 0 then
                 local empty = New("TextLabel", {
                     Name = "SiriusChoiceEmpty",
-                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 30),
+                    BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, choiceRowHeight),
                     Font = Enum.Font.Gotham, Text = "Ничего не найдено",
                     TextColor3 = Theme.SubText, TextSize = 10, ZIndex = 904,
                 }, scroll)
@@ -3785,10 +4141,15 @@ local function CreateTab(name, icon)
             scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(layout.AbsoluteContentSize.Y + 4, 0))
         end
         local function openPopup()
-            closePopup()
+            closePopup(true)
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
-            local width = math.min(260, math.max(190, viewport.X - 24))
-            local height = math.min(250, math.max(116, #values * 30 + 56))
+            local popupMargin = isMobile and 10 or 20
+            local width = math.min(isMobile and 420 or 360,
+                math.max(isMobile and 200 or 210, viewport.X - popupMargin))
+            local contentHeight = #values * (choiceRowHeight + 3) + 64
+            local viewportHeight = math.max(128, viewport.Y - (isMobile and 20 or 24))
+            local height = math.min(isMobile and 420 or 380, viewportHeight,
+                math.max(isMobile and 128 or 148, contentHeight))
             local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
             local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
             if y + height > viewport.Y - 8 then
@@ -3798,25 +4159,27 @@ local function CreateTab(name, icon)
                 Name = "SiriusChoiceOverlay", BackgroundTransparency = 1, BorderSizePixel = 0,
                 Text = "", AutoButtonColor = false, Size = UDim2.new(1, 0, 1, 0), ZIndex = 900,
             }, ScreenGui)
-            overlay.MouseButton1Click:Connect(closePopup)
+            overlay.MouseButton1Click:Connect(function() closePopup(false) end)
             popup = New("Frame", {
                 Name = "SiriusChoicePopup", Position = UDim2.fromOffset(x, y),
-                Size = UDim2.fromOffset(width, height), BackgroundColor3 = Theme.Background,
+                Size = UDim2.fromOffset(width, 42), BackgroundColor3 = Theme.Background,
+                BackgroundTransparency = 1,
                 BorderSizePixel = 0, ZIndex = 901, ClipsDescendants = true,
             }, overlay)
             Round(popup, 10)
-            New("UIStroke", {Color = Theme.Accent, Thickness = 1, Transparency = 0.38}, popup)
+            local popupScale = New("UIScale", {Scale = 0.96}, popup)
+            local popupStroke = New("UIStroke", {Color = Theme.Accent, Thickness = 1, Transparency = 1}, popup)
             local searchBox = New("TextBox", {
-                BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 30),
+                BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.08, BorderSizePixel = 0,
+                Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 32),
                 Font = Enum.Font.Gotham, Text = "", PlaceholderText = "Поиск...",
                 TextColor3 = Theme.Text, PlaceholderColor3 = Theme.SubText,
-                TextSize = 10, ClearTextOnFocus = false, ZIndex = 903,
+                TextSize = isMobile and 13 or 10, ClearTextOnFocus = false, ZIndex = 903,
             }, popup)
             Round(searchBox, 6)
             local scroll = New("ScrollingFrame", {
                 BackgroundTransparency = 1, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(5, 43), Size = UDim2.new(1, -10, 1, -48),
+                Position = UDim2.fromOffset(5, 46), Size = UDim2.new(1, -10, 1, -51),
                 ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
                 CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
                 ZIndex = 902,
@@ -3830,7 +4193,15 @@ local function CreateTab(name, icon)
                 renderOptions(values, searchBox, scroll, layout)
             end)
             renderOptions(values, searchBox, scroll, layout)
-            searchBox:CaptureFocus()
+            Tween(popup, 0.24, {
+                Size = UDim2.fromOffset(width, height),
+                BackgroundTransparency = 0,
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween(popupScale, 0.24, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            Tween(popupStroke, 0.24, {Transparency = 0.38}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            -- Do not summon the mobile keyboard immediately: it covers the results.
+            -- The user can still tap the search box when they actually need to search.
+            if not isMobile then searchBox:CaptureFocus() end
         end
 
         chooseButton.MouseButton1Click:Connect(openPopup)
@@ -3843,7 +4214,7 @@ local function CreateTab(name, icon)
         end
         function obj:DestroyPopup() closePopup() end
         setValue(selected, true)
-        OnUnload(closePopup)
+        OnUnload(function() closePopup(true) end)
         register(frame, text)
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
@@ -3934,7 +4305,7 @@ local function CreateTab(name, icon)
         local red, green, blue, alpha = unpackColor(defaultColor)
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 74), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 88 or 74), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(frame, 10)
         New("TextLabel", {
@@ -3951,7 +4322,7 @@ local function CreateTab(name, icon)
         New("UIStroke", {Color = Theme.Text, Transparency = 0.65, Thickness = 1}, swatch)
         local hexBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 31, 0, 7), Size = UDim2.new(0.57, -86, 0, 24),
+            Position = UDim2.new(0.43, 31, 0, 7), Size = UDim2.new(0.57, -86, 0, isMobile and 30 or 24),
             Font = Enum.Font.GothamBold, Text = string.format("#%02X%02X%02X", red, green, blue),
             TextColor3 = Theme.Text, TextSize = 10, ClearTextOnFocus = false,
         }, frame)
@@ -3959,7 +4330,7 @@ local function CreateTab(name, icon)
         local alphaBox = New("TextBox", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
             AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 7),
-            Size = UDim2.fromOffset(46, 24), Font = Enum.Font.GothamBold,
+            Size = UDim2.fromOffset(46, isMobile and 30 or 24), Font = Enum.Font.GothamBold,
             Text = tostring(alpha), TextColor3 = Theme.SubText, TextSize = 10,
             ClearTextOnFocus = false,
         }, frame)
@@ -3967,7 +4338,8 @@ local function CreateTab(name, icon)
         local rgbBox = New("TextBox", {
             Name = "ColorPickerRGB",
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0.43, 0, 0, 39), Size = UDim2.new(0.57, -8, 0, 24),
+            Position = UDim2.new(0.43, 0, 0, isMobile and 45 or 39),
+            Size = UDim2.new(0.57, -8, 0, isMobile and 30 or 24),
             Font = Enum.Font.Gotham, Text = string.format("%d, %d, %d", red, green, blue),
             TextColor3 = Theme.SubText, TextSize = 10, ClearTextOnFocus = false,
             PlaceholderText = "R, G, B",
@@ -4051,7 +4423,7 @@ local function CreateTab(name, icon)
         if not table.find(choices, selected) then selected = choices[1] or "" end
         local frame = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.10,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 72 or 58), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(frame, 10)
         New("TextLabel", {
@@ -4062,7 +4434,8 @@ local function CreateTab(name, icon)
         }, frame)
         local holder = New("Frame", {
             BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
-            Position = UDim2.new(0, 8, 0, 24), Size = UDim2.new(1, -16, 0, 28),
+            Position = UDim2.new(0, 8, 0, isMobile and 28 or 24),
+            Size = UDim2.new(1, -16, 0, isMobile and 38 or 28),
         }, frame)
         Round(holder, 7)
         local buttons = {}
@@ -4090,7 +4463,7 @@ local function CreateTab(name, icon)
                 Position = UDim2.new((index - 1) / math.max(#choices, 1), 2, 0, 2),
                 Size = UDim2.new(1 / math.max(#choices, 1), -4, 1, -4),
                 Font = Enum.Font.GothamBold, Text = choiceLabels[choice] or choice, TextColor3 = Theme.SubText,
-                TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
+                TextSize = isMobile and 11 or 9, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
             }, holder)
             Round(button, 6)
             table.insert(buttons, {Value = choice, Button = button})
@@ -4161,6 +4534,7 @@ local function CreateTab(name, icon)
 
     -- Универсальный биндабл-виджет: Press / Hold / Toggle / Always + Ctrl/Shift/Alt.
     function tab:Keybind(text, defaultKey, defaultMode, callback)
+        if isMobile then return nil end
         local keyName = tostring(defaultKey or "")
         local modes = {"Press", "Hold", "Toggle", "Always"}
         local mode = table.find(modes, tostring(defaultMode)) and tostring(defaultMode) or "Press"
@@ -4418,7 +4792,11 @@ local function SetVisible(v)
     end
     menuAnimationToken += 1
     local token = menuAnimationToken
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     local mode = Config.MenuAnimation or "book"
+    if profileName == "minimal" and mode ~= "none" then mode = "fade" end
     local restingPosition = MainFrame.Position
     local targetHeight = minimized and 38 or frameHeight
     SetMenuBlur(v)
@@ -4473,7 +4851,7 @@ local function SetVisible(v)
             Round(revealSeam, 2)
         end
 
-        local duration = isMobile and 0.38 or 0.46
+        local duration = (isMobile and 0.38 or 0.46) * profileSpeed
         task.delay(duration * 0.20, function()
             if token == menuAnimationToken and uiVisible and MainFrame.Parent and not minimized then
                 Body.Visible = true
@@ -4484,11 +4862,11 @@ local function SetVisible(v)
             Position = restingPosition,
             Rotation = 0,
             BackgroundTransparency = Config.Transparency,
-        }, mode == "book" and Enum.EasingStyle.Back or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        }, mode == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
         Tween(MainScale, duration, {Scale = Config.Scale},
-            mode == "book" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            profileEase, Enum.EasingDirection.Out)
         if not minimized then
-            Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
         end
         if revealSeam then
             Tween(revealSeam, duration * 0.72, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -4516,7 +4894,7 @@ local function SetVisible(v)
             return
         end
 
-        local duration = isMobile and 0.24 or 0.30
+        local duration = (isMobile and 0.24 or 0.30) * profileSpeed
         local targetPosition = restingPosition
         local targetRotation = 0
         local targetScale = Config.Scale * 0.94
@@ -4540,9 +4918,9 @@ local function SetVisible(v)
             Position = targetPosition,
             Rotation = targetRotation,
             BackgroundTransparency = 1,
-        }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        }, profileEase, Enum.EasingDirection.In)
         Tween(MainScale, duration, {Scale = math.max(targetScale, 0.05)},
-            Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            profileEase, Enum.EasingDirection.In)
         task.delay(duration + 0.02, function()
             if token == menuAnimationToken and not uiVisible then
                 MainFrame.Visible = false
@@ -4562,15 +4940,18 @@ MinBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
     minimizeToken += 1
     local token = minimizeToken
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     MinBtn.Text = minimized and "+" or "–"
     if minimized then
         Body.Visible = false
-        Tween(Body, 0.22, {Position = UDim2.new(0, 0, 0, 54)}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-        Tween(MainFrame, 0.30, {
+        Tween(Body, 0.22 * profileSpeed, {Position = UDim2.new(0, 0, 0, 54)}, profileEase, Enum.EasingDirection.In)
+        Tween(MainFrame, 0.30 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, 42),
-            Rotation = Config.MenuAnimation == "book" and 1.5 or 0,
-        }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-        task.delay(0.31, function()
+            Rotation = Config.MenuAnimation == "book" and profileName == "smooth" and 1.5 or 0,
+        }, profileEase, Enum.EasingDirection.In)
+        task.delay(0.31 * profileSpeed, function()
             if minimized and token == minimizeToken then
                 Body.Visible = false
                 MainFrame.Rotation = 0
@@ -4581,12 +4962,12 @@ MinBtn.MouseButton1Click:Connect(function()
         Body.Position = UDim2.new(0, 0, 0, bodyTop)
         MainFrame.Size = UDim2.new(0, frameWidth, 0, 42)
         MainScale.Scale = math.max(Config.Scale * 0.94, 0.05)
-        Tween(MainFrame, 0.36, {
+        Tween(MainFrame, 0.36 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, frameHeight),
             Rotation = 0,
-        }, Config.MenuAnimation == "book" and Enum.EasingStyle.Back or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        Tween(MainScale, 0.36, {Scale = Config.Scale}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        task.delay(0.38, function()
+        }, Config.MenuAnimation == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
+        Tween(MainScale, 0.36 * profileSpeed, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+        task.delay(0.38 * profileSpeed, function()
             if token == minimizeToken and not minimized and uiVisible and MainFrame.Parent then
                 Body.Visible = true
             end
@@ -4910,13 +5291,13 @@ local function UnloadHub()
     end
     UILists.Conns, UILists.Cleanups = {}, {}
     pcall(function() ScreenGui:Destroy() end)
-    if getgenv then getgenv().HubUnload = nil end
+    if type(ExecutorEnv) == "table" then ExecutorEnv.HubUnload = nil end
     print("[SiriusLoader]: интерфейс и зарегистрированные скрипты выгружены!")
 end
 
 -- Автоматический перезапуск вызывает этот hook без модального окна.
 -- Кнопка в интерфейсе использует RequestUnload ниже.
-if getgenv then getgenv().HubUnload = UnloadHub end
+if type(ExecutorEnv) == "table" then ExecutorEnv.HubUnload = UnloadHub end
 
 local function RequestUnload()
     if Unloading or UnloadConfirmOpen or not ScreenGui.Parent then return end
@@ -5026,7 +5407,7 @@ local ESPMinDistance, ESPMaxDistance = 0, math.huge
 local RunBasicTutorial
 local FPSSetMaster
 local ESPLineThickness, ESPBoxThickness = 1.5, 1.5
-local ESPHealthThickness, ESPHeadDotRadius = 3, 4
+local ESPHealthThickness, ESPHeadOutlineThickness = 3, 1.5
 local ESPNameTextSize, ESPDistanceTextSize, ESPHealthTextSize = 13, 12, 10
 local ESPChamsFillTransparency, ESPChamsOutlineTransparency = 0.18, 0.02
 local ESPChamsStyle = "Glow + Fill"
@@ -5467,7 +5848,7 @@ local UI_TABS = {
     UI_TABS.Target:Button("Флингнуть цель", function()
         local p = resolveTarget()
         if not p then error("Сначала выбери игрока", 0) end
-        local flingFunction = getgenv().SiriusSkidFlingOne
+        local flingFunction = ExecutorEnv.SiriusSkidFlingOne
         if type(flingFunction) == "function" then
             pcall(flingFunction, p)
         else
@@ -6158,12 +6539,8 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-UI_TABS.Fling:Section("Скрипты")
-UI_TABS.Fling:Script("Fling GUI", "https://raw.githubusercontent.com/K1LAS1K/Ultimate-Fling-GUI/main/flingscript.lua")
-UI_TABS.Fling:Script("Invisible Fling", "https://raw.githubusercontent.com/Gvobannyyyyy/88.5-invisible-fling-script/refs/heads/main/88.5%25%20accuracy%20invisible%20fling")
-UI_TABS.Fling:Script("DropKick", "https://raw.githubusercontent.com/platinww/CrustyMain/refs/heads/main/universal/DropKick.lua")
-UI_TABS.Fling:Script("Anti Fling", "https://scriptblox.com/raw/Universal-Script-Anti-fling-73205")
-UI_TABS.Fling:Script("FlingTrap", function()
+UI_TABS.Fling:Label("Внешние Fling GUI удалены. Встроенные инструменты Sirius: Touch Fling, Fling All и FlingTrap (защита от чужого флинга).")
+local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
     -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
     -- Обычная гравитация, прыжок и свободное падение не считаются fling.
@@ -6536,7 +6913,7 @@ UI_TABS.Fling:Script("FlingTrap", function()
 
     ExecutorEnv.SiriusFlingTrapCleanup = cleanupFlingTrap
     if childContext then childContext:AddCleanup(cleanupFlingTrap) else OnUnload(cleanupFlingTrap) end
-end)
+end
 UI_TABS.Fling:Script("Touch Fling", function()
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -6642,6 +7019,64 @@ UI_TABS.Fling:Script("Touch Fling", function()
     if childContext then childContext:AddCleanup(cleanupTouchFling) else OnUnload(cleanupTouchFling) end
 end)
 UI_TABS.Fling:Section("Встроенное")
+local flingTrapChild
+local flingTrapToggle
+
+local function setFlingTrapEnabled(enabled)
+    if enabled then
+        if flingTrapChild and not flingTrapChild.Stopped then return end
+        Notify("FlingTrap", "Загрузка защиты...", 1.5, true)
+        local child = CreateChildScript("FlingTrap")
+        flingTrapChild = child
+        child:Spawn(function()
+            local ok, result = pcall(wrapEnv(runFlingTrap, child))
+            if not ok then
+                local message = tostring(result)
+                task.defer(function()
+                    if not child.Stopped then CleanupChild(child) end
+                    if flingTrapChild == child then
+                        flingTrapChild = nil
+                        if flingTrapToggle and flingTrapToggle:Get() then
+                            flingTrapToggle:Set(false, true)
+                        end
+                    end
+                    Notify("Ошибка FlingTrap", message:sub(1, 160), 5, true)
+                end)
+                return
+            end
+            if type(result) == "function" then
+                child:AddCleanup(result)
+            elseif type(result) == "table" then
+                if type(result.Cleanup) == "function" then
+                    child:AddCleanup(function() result:Cleanup() end)
+                end
+                if type(result.Destroy) == "function" then
+                    child:AddCleanup(function() result:Destroy() end)
+                end
+            end
+            if flingTrapChild == child and not child.Stopped then
+                Notify("FlingTrap включён", "Защита отслеживает подозрительные физические импульсы.", 3, true)
+            end
+        end)
+    else
+        local child = flingTrapChild
+        flingTrapChild = nil
+        if child then CleanupChild(child) end
+        Notify("FlingTrap", "Защита выключена", 2)
+    end
+end
+
+flingTrapToggle = UI_TABS.Fling:Toggle(
+    "FlingTrap · защита от флинга",
+    false,
+    setFlingTrapEnabled
+)
+
+OnUnload(function()
+    local child = flingTrapChild
+    flingTrapChild = nil
+    if child then CleanupChild(child) end
+end)
 local flingModuleActive = true
 local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
 local previousFlingOldPos = ExecutorEnv.OldPos
@@ -6657,7 +7092,7 @@ UI_TABS.Fling:Button("Fling All", function()
         local THead = TCharacter:FindFirstChild("Head")
         if not (TRootPart or THead) then return end
 
-        if RootPart.Velocity.Magnitude < 50 then getgenv().OldPos = RootPart.CFrame end
+        if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
 
         local function FPos(BasePart, Pos, Ang)
             RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
@@ -6690,7 +7125,7 @@ UI_TABS.Fling:Button("Fling All", function()
         -- Возврат на место (раньше персонаж оставался в точке финиша)
         pcall(function()
             RootPart.Velocity, RootPart.RotVelocity = Vector3.zero, Vector3.zero
-            if getgenv().OldPos then RootPart.CFrame = getgenv().OldPos end
+            if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
         end)
         workspace.FallenPartsDestroyHeight = oldDestroyHeight
     end
@@ -6713,7 +7148,7 @@ local function SkidFlingOne(TargetPlayer)
     local THead = TCharacter:FindFirstChild("Head")
     if not (TRootPart or THead) then return end
 
-    if RootPart.Velocity.Magnitude < 50 then getgenv().OldPos = RootPart.CFrame end
+    if RootPart.Velocity.Magnitude < 50 then ExecutorEnv.OldPos = RootPart.CFrame end
 
     local function FPos(BasePart, Pos, Ang)
         RootPart.CFrame = CFrame.new(BasePart.Position) * Pos * Ang
@@ -6752,7 +7187,7 @@ local function SkidFlingOne(TargetPlayer)
     pcall(function()
         RootPart.Velocity = Vector3.zero
         RootPart.RotVelocity = Vector3.zero
-        if getgenv().OldPos then RootPart.CFrame = getgenv().OldPos end
+        if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
     end)
     workspace.FallenPartsDestroyHeight = oldDestroyHeight
 end
@@ -6797,7 +7232,7 @@ UI_TABS.Fling:Toggle("Loop Fling All", false, function(on)
         if hrp then
             hrp.Velocity = Vector3.zero
             hrp.RotVelocity = Vector3.zero
-            if getgenv().OldPos then hrp.CFrame = getgenv().OldPos end
+            if ExecutorEnv.OldPos then hrp.CFrame = ExecutorEnv.OldPos end
         end
         loopFlingCfg.thread = nil
     end)
@@ -6844,13 +7279,20 @@ OnUnload(StopAimbot)
 UI_TABS.Combat:Toggle("Aimbot (удерживать Q / ПКМ)", false, function(on)
     StopAimbot()
     if not on then return end
-    if Drawing then
-        aimbot.Circle = Drawing.new("Circle")
-        aimbot.Circle.Radius = aimbot.FOV
-        aimbot.Circle.Color = Color3.fromRGB(255, 255, 0)
-        aimbot.Circle.Thickness = 1
-        aimbot.Circle.Transparency = 0.6
-        aimbot.Circle.Visible = true
+    if type(Drawing) == "table" and type(Drawing.new) == "function" then
+        local drawingOk, circle = pcall(Drawing.new, "Circle")
+        if drawingOk and circle then
+            aimbot.Circle = circle
+            pcall(function()
+                circle.Radius = aimbot.FOV
+                circle.Color = Color3.fromRGB(255, 255, 0)
+                circle.Thickness = 1
+                circle.Transparency = 0.6
+                circle.Visible = true
+            end)
+        else
+            warn("[SiriusLoader Drawing] FOV circle unavailable: " .. tostring(circle))
+        end
     end
     local function getClosest()
         local cam = workspace.CurrentCamera
@@ -8623,6 +9065,7 @@ UI_TABS.Movement:Label(VisualText(
 ))
 
 -- Бинд для спринта (только клавиатура; на мобиле — кнопка выше)
+if not isMobile then
 do
     local bindRow = UI_TABS.Movement:Label("Бинд спринта: —")
     local sprintBindCaptureConn = nil
@@ -8662,6 +9105,7 @@ do
     OnUnload(function()
         if sprintBindCaptureConn then sprintBindCaptureConn:Disconnect() sprintBindCaptureConn = nil end
     end)
+end
 end
 
 -- ==================== CLIMB SPEED ====================
@@ -9652,26 +10096,26 @@ UI_TABS.Movement:Section("Авто-движение")
 -- может перезаписать направление, заданное через Heartbeat.
 -- Store shared identifiers and cleanup callbacks outside the main chunk's
 -- local-register pool. This section is already close to Luau's 200-local limit.
-getgenv().SiriusMoveStepNames = getgenv().SiriusMoveStepNames or {
+ExecutorEnv.SiriusMoveStepNames = ExecutorEnv.SiriusMoveStepNames or {
     autoWalk = "SiriusLoader_AutoWalkStep",
     circleMove = "SiriusLoader_CircleMoveStep"
 }
 
-getgenv().SiriusStopAutoWalk = function()
+ExecutorEnv.SiriusStopAutoWalk = function()
     pcall(function()
-        RunService:UnbindFromRenderStep(getgenv().SiriusMoveStepNames.autoWalk)
+        RunService:UnbindFromRenderStep(ExecutorEnv.SiriusMoveStepNames.autoWalk)
     end)
 end
 
 UI_TABS.Movement:Toggle("Авто-бег (вперёд)", false, function(on)
-    getgenv().SiriusStopAutoWalk()
+    ExecutorEnv.SiriusStopAutoWalk()
     if not on then
         local h = GetHum()
         if h then h:Move(Vector3.zero, false) end
         return
     end
 
-    RunService:BindToRenderStep(getgenv().SiriusMoveStepNames.autoWalk, Enum.RenderPriority.Character.Value + 1, function()
+    RunService:BindToRenderStep(ExecutorEnv.SiriusMoveStepNames.autoWalk, Enum.RenderPriority.Character.Value + 1, function()
         local h = GetHum()
         local cam = workspace.CurrentCamera
         if not (h and cam) then return end
@@ -9687,30 +10131,30 @@ UI_TABS.Movement:Toggle("Авто-бег (вперёд)", false, function(on)
         end
     end)
 end)
-OnUnload(function() getgenv().SiriusStopAutoWalk() end)
+OnUnload(function() ExecutorEnv.SiriusStopAutoWalk() end)
 
 -- Храним параметры кругового движения в окружении executor,
 -- чтобы не занимать дополнительные локальные регистры основного chunk.
-getgenv().SiriusCircleMoveState = getgenv().SiriusCircleMoveState or { angle = 0, radius = 8, speed = 2 }
+ExecutorEnv.SiriusCircleMoveState = ExecutorEnv.SiriusCircleMoveState or { angle = 0, radius = 8, speed = 2 }
 local function StopCircleMove()
-    pcall(function() RunService:UnbindFromRenderStep(getgenv().SiriusMoveStepNames.circleMove) end)
+    pcall(function() RunService:UnbindFromRenderStep(ExecutorEnv.SiriusMoveStepNames.circleMove) end)
     local h = GetHum()
     if h then h:Move(Vector3.zero, false) end
 end
 
 UI_TABS.Movement:Toggle("Круговое движение", false, function(on)
     StopCircleMove()
-    getgenv().SiriusCircleMoveState.angle = 0
+    ExecutorEnv.SiriusCircleMoveState.angle = 0
     if not on then return end
 
     local center = GetRoot() and GetRoot().Position
     if not center then return end
 
-    RunService:BindToRenderStep(getgenv().SiriusMoveStepNames.circleMove, Enum.RenderPriority.Character.Value + 1, function(dt)
+    RunService:BindToRenderStep(ExecutorEnv.SiriusMoveStepNames.circleMove, Enum.RenderPriority.Character.Value + 1, function(dt)
         local h, root = GetHum(), GetRoot()
         if not (h and root and h.Health > 0) then return end
 
-        local state = getgenv().SiriusCircleMoveState
+        local state = ExecutorEnv.SiriusCircleMoveState
         local deltaTime = math.clamp(tonumber(dt) or 0, 0, 0.05)
         local radius = math.max(0.5, tonumber(state.radius) or 8)
         local angularSpeed = math.max(0, tonumber(state.speed) or 2)
@@ -9738,8 +10182,8 @@ UI_TABS.Movement:Toggle("Круговое движение", false, function(on)
         end
     end)
 end)
-UI_TABS.Movement:Slider("Радиус кругового движения", 2, 40, 8, function(v) getgenv().SiriusCircleMoveState.radius = v end)
-UI_TABS.Movement:Slider("Скорость кругового движения", 0.2, 8, 2, function(v) getgenv().SiriusCircleMoveState.speed = v end)
+UI_TABS.Movement:Slider("Радиус кругового движения", 2, 40, 8, function(v) ExecutorEnv.SiriusCircleMoveState.radius = v end)
+UI_TABS.Movement:Slider("Скорость кругового движения", 0.2, 8, 2, function(v) ExecutorEnv.SiriusCircleMoveState.speed = v end)
 OnUnload(StopCircleMove)
 end -- End auto-movement scope
 
@@ -9914,18 +10358,136 @@ OnUnload(StopWarpLoop)
 
 end -- End second Movement scope; release local registers
 
-UI_TABS.Movement:Section("Скрипты")
-UI_TABS.Movement:Script("Fly GUI V3/V4", "https://scriptblox.com/raw/Universal-Script-FLY-GUI-V3-V4-(MOBILE)-230975")
-UI_TABS.Movement:Script("Player TP GUI", "https://pastefy.app/ypGIY08v/raw")
-UI_TABS.Movement:Script("Click To TP", "https://obj.wearedevs.net/2/scripts/Click%20Teleport.lua")
-UI_TABS.Movement:Script("WallHop", "https://scriptblox.com/raw/Universal-Script-WALL-HOP-231737")
+UI_TABS.Movement:Section("Нативные аналоги внешних скриптов")
+UI_TABS.Movement:Label("Fly, телепорт к игроку и Click TP уже реализованы внутри SiriusLoader.")
+local wallHopConnection
+local function setWallHopEnabled(enabled)
+    if wallHopConnection then
+        pcall(function() wallHopConnection:Disconnect() end)
+        wallHopConnection = nil
+    end
+    if not enabled then return end
+
+    wallHopConnection = UIS.JumpRequest:Connect(function()
+        local humanoid, root = GetHum(), GetRoot()
+        if not (humanoid and root) or humanoid.FloorMaterial ~= Enum.Material.Air then return end
+
+        local moveDirection = humanoid.MoveDirection
+        if moveDirection.Magnitude < 0.1 then moveDirection = root.CFrame.LookVector end
+        moveDirection = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+        if moveDirection.Magnitude < 0.1 then return end
+
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {LocalPlayer.Character}
+
+        local directions = {
+            moveDirection.Unit,
+            root.CFrame.RightVector,
+            -root.CFrame.RightVector,
+        }
+        local nearestHit
+        local nearestDistance = 3.5
+        for _, direction in ipairs(directions) do
+            local horizontal = Vector3.new(direction.X, 0, direction.Z)
+            if horizontal.Magnitude > 0.1 then
+                local result = workspace:Raycast(root.Position, horizontal.Unit * 3.5, params)
+                if result and result.Distance < nearestDistance then
+                    nearestHit = result
+                    nearestDistance = result.Distance
+                end
+            end
+        end
+
+        if nearestHit then
+            local normal = nearestHit.Normal
+            local velocity = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(
+                normal.X * 42,
+                math.max(velocity.Y, 48),
+                normal.Z * 42
+            )
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+end
+UI_TABS.Movement:Toggle("WallHop · встроенный", false, setWallHopEnabled)
+OnUnload(function()
+    if wallHopConnection then
+        pcall(function() wallHopConnection:Disconnect() end)
+        wallHopConnection = nil
+    end
+end)
 
 end)()
 -- ==================== VISUALS MODULE ====================
 ;(function()
-UI_TABS.Visuals:Section("Скрипты")
-UI_TABS.Visuals:Script("Celestial Visuals", "https://raw.githubusercontent.com/marianaxx2c-glitch/ceewww/refs/heads/main/xxx")
-UI_TABS.Visuals:Script("PShaders", "https://raw.githubusercontent.com/randomstring0/pshade-ultimate/refs/heads/main/src/cd.lua")
+UI_TABS.Visuals:Section("Встроенные визуальные пресеты")
+local siriusVisualPresets = {}
+
+local function clearSiriusVisualPreset(key)
+    local effects = siriusVisualPresets[key]
+    if effects then
+        for _, effect in ipairs(effects) do
+            pcall(function() effect:Destroy() end)
+        end
+    end
+    siriusVisualPresets[key] = nil
+end
+
+local function setSiriusVisualPreset(key, enabled, definitions)
+    clearSiriusVisualPreset(key)
+    if not enabled then return end
+
+    local created = {}
+    for _, definition in ipairs(definitions) do
+        local ok, effect = pcall(Instance.new, definition.Class)
+        if ok and effect then
+            effect.Name = "SiriusNative_" .. key .. "_" .. definition.Class
+            local propertiesOk = pcall(function()
+                for property, value in pairs(definition.Properties) do
+                    effect[property] = value
+                end
+                effect.Parent = Lighting
+            end)
+            if propertiesOk then
+                table.insert(created, effect)
+            else
+                pcall(function() effect:Destroy() end)
+            end
+        end
+    end
+    siriusVisualPresets[key] = created
+end
+
+UI_TABS.Visuals:Toggle("Celestial · Sirius", false, function(enabled)
+    setSiriusVisualPreset("Celestial", enabled, {
+        {Class = "ColorCorrectionEffect", Properties = {
+            Saturation = 0.18, Contrast = 0.12, Brightness = 0.025,
+            TintColor = Color3.fromRGB(190, 210, 255),
+        }},
+        {Class = "BloomEffect", Properties = {Intensity = 0.28, Size = 24, Threshold = 0.78}},
+        {Class = "SunRaysEffect", Properties = {Intensity = 0.08, Spread = 0.7}},
+    })
+end)
+
+UI_TABS.Visuals:Toggle("Soft Shader · Sirius", false, function(enabled)
+    setSiriusVisualPreset("SoftShader", enabled, {
+        {Class = "ColorCorrectionEffect", Properties = {
+            Saturation = -0.06, Contrast = 0.16, Brightness = 0.015,
+            TintColor = Color3.fromRGB(235, 240, 255),
+        }},
+        {Class = "BloomEffect", Properties = {Intensity = 0.12, Size = 18, Threshold = 0.9}},
+        {Class = "DepthOfFieldEffect", Properties = {
+            FarIntensity = 0.08, FocusDistance = 30, InFocusRadius = 25, NearIntensity = 0.04,
+        }},
+    })
+end)
+
+OnUnload(function()
+    clearSiriusVisualPreset("Celestial")
+    clearSiriusVisualPreset("SoftShader")
+end)
 
 UI_TABS.Visuals:Section("Освещение")
 local fbSaved
@@ -10088,7 +10650,7 @@ end)()
 -- Локализация подписей для этого блока (предыдущая функция находится в отдельной области do...end)
 -- Все эффекты ниже клиентские. Для Drawing-оверлеев нужен executor с Drawing API.
 local VFX = {
-    Tracers = false, Boxes = false, BoxStyle = "Corners", HeadDots = false, Names = false,
+    Tracers = false, TracerOrigin = "Bottom", Boxes = false, BoxStyle = "Corners", Skeleton = false, Names = false,
     HealthBars = false, Distances = false, TeamColors = false,
     Chams = false, LocalAura = false, OrbitRing = false,
     JumpCircle = false, LandingRipple = false, FootstepRings = false,
@@ -10100,23 +10662,105 @@ local VFX = {
     PulseCrosshair = false, CameraFocus = false,
 }
 SharedVFX = VFX
+local VFXSkeletonR15Bones = {
+    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+local VFXSkeletonR6Bones = {
+    {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
 local VFXDrawings = {}
 local VFXHighlights = {}
+-- Some executors expose Drawing only in their shared environment, while others
+-- expose it as a normal global. Resolve both without assuming getgenv exists.
+local VFXDrawingApi
+pcall(function() VFXDrawingApi = Drawing end)
+if not VFXDrawingApi and type(ExecutorEnv) == "table" then
+    VFXDrawingApi = ExecutorEnv.Drawing
+end
 local VFXParts = {}
 local VFXConns = {}
 local VFXGui = {}
 local VFXEffects = {}
 local VFXLastStep = 0
+local VFXOverlayErrorReported = false
 local VFXCharacterConn
 
 local function VFXDrawing(kind)
-    if not Drawing then return nil end
-    local ok, obj = pcall(function() return Drawing.new(kind) end)
-    if ok then
+    if not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function" then return nil end
+    local ok, obj = pcall(function() return VFXDrawingApi.new(kind) end)
+    if ok and obj then
         table.insert(VFXDrawings, obj)
         return obj
     end
     return nil
+end
+
+-- Drawing API has no native rounded-rectangle primitive. A filled square and
+-- two filled circles form a pill close to the rounded labels used in preview.
+local function VFXCreatePill()
+    return {
+        middle = VFXDrawing("Square"),
+        left = VFXDrawing("Circle"),
+        right = VFXDrawing("Circle"),
+    }
+end
+
+local function VFXSetPillPart(object, position, size, radius, visible)
+    if not object then return end
+    pcall(function() object.Position = position end)
+    if size then pcall(function() object.Size = size end) end
+    if radius then pcall(function() object.Radius = radius end) end
+    pcall(function() object.Color = Color3.fromRGB(10, 12, 18) end)
+    pcall(function() object.Transparency = 0.82 end)
+    pcall(function() object.Filled = true end)
+    pcall(function() object.Visible = visible end)
+end
+
+local function VFXSetPill(pill, centerX, top, width, height, visible)
+    if type(pill) ~= "table" then return end
+    local radius = math.max(1, height * 0.5)
+    local middleWidth = math.max(1, width - height)
+    VFXSetPillPart(
+        pill.middle,
+        Vector2.new(centerX - middleWidth * 0.5, top),
+        Vector2.new(middleWidth, height),
+        nil,
+        visible
+    )
+    VFXSetPillPart(
+        pill.left,
+        Vector2.new(centerX - width * 0.5 + radius, top + radius),
+        nil,
+        radius,
+        visible
+    )
+    VFXSetPillPart(
+        pill.right,
+        Vector2.new(centerX + width * 0.5 - radius, top + radius),
+        nil,
+        radius,
+        visible
+    )
+end
+
+local function VFXMeasureLabel(drawing, text, textSize, minWidth, minHeight)
+    text = tostring(text or "")
+    local measuredWidth = #text * textSize * 0.58
+    local measuredHeight = textSize + 2
+    local boundsOk, bounds = pcall(function() return drawing.TextBounds end)
+    if boundsOk and typeof(bounds) == "Vector2" then
+        measuredWidth = math.max(measuredWidth, bounds.X)
+        measuredHeight = math.max(measuredHeight, bounds.Y)
+    end
+    local width = math.max(minWidth, measuredWidth + 18)
+    local height = math.max(minHeight, measuredHeight + 6)
+    return width, height, measuredHeight
 end
 
 local function VFXRemoveDrawings()
@@ -10195,19 +10839,29 @@ local function VFXCreatePlayerDrawings()
     local entry = {
         tracer = VFXDrawing("Line"),
         boxLines = {},
-        head = VFXDrawing("Circle"), name = VFXDrawing("Text"),
+        head = VFXDrawing("Circle"),
+        skeletonLines = {},
         healthBack = VFXDrawing("Line"),
         healthSegments = {},
         healthText = VFXDrawing("Text"),
-        distance = VFXDrawing("Text"),
     }
     for index = 1, 12 do
         entry.boxLines[index] = VFXDrawing("Line")
     end
-    -- A segmented vertical gradient: green at full health, red near zero.
-    for index = 1, 16 do
+    for index = 1, #VFXSkeletonR15Bones do
+        entry.skeletonLines[index] = VFXDrawing("Line")
+    end
+    -- More short lines make the in-game gradient look much closer to preview's
+    -- continuous UIGradient while retaining support for executors with Drawing.
+    for index = 1, 32 do
         entry.healthSegments[index] = VFXDrawing("Line")
     end
+
+    -- Create label plates after the box/skeleton so they render above those lines.
+    entry.nameBack = VFXCreatePill()
+    entry.name = VFXDrawing("Text")
+    entry.distanceBack = VFXCreatePill()
+    entry.distance = VFXDrawing("Text")
     return entry
 end
 
@@ -10238,15 +10892,45 @@ local function VFXRemoveEntry(e)
 end
 
 local function VFXUpdatePlayerOverlay()
-    if not (VFX.Tracers or VFX.Boxes or VFX.HeadDots or VFX.Names or VFX.HealthBars or VFX.Distances) then
+    -- Executor Drawing overlays render above CoreGui/ScreenGui, so DisplayOrder
+    -- cannot make the menu cover them. Hide player overlays while the full menu
+    -- is open; they automatically return after the close animation finishes.
+    if MainFrame and MainFrame.Visible and not minimized then
+        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+        return
+    end
+    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
     end
-    if not Drawing then return end
+    if not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function" then
+        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+        return
+    end
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+    local viewport = cam.ViewportSize
+    local center = Vector2.new(viewport.X / 2, viewport.Y)
     local localRoot = GetRoot()
+    local tracerOrigin = center
+    local tracerOriginMode = VFX.TracerOrigin or "Bottom"
+    if tracerOriginMode == "Center" then
+        tracerOrigin = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
+    elseif tracerOriginMode == "Character" and localRoot then
+        local localPoint = cam:WorldToViewportPoint(localRoot.Position)
+        if localPoint.Z > 0 then
+            tracerOrigin = Vector2.new(localPoint.X, localPoint.Y)
+        end
+    elseif tracerOriginMode == "Cursor" and UIS.MouseEnabled then
+        local cursorOk, cursorPosition = pcall(function()
+            return UIS:GetMouseLocation()
+        end)
+        if cursorOk and typeof(cursorPosition) == "Vector2"
+            and cursorPosition.X == cursorPosition.X and cursorPosition.Y == cursorPosition.Y
+            and math.abs(cursorPosition.X) < 100000 and math.abs(cursorPosition.Y) < 100000 then
+            tracerOrigin = cursorPosition
+        end
+    end
     local active = {}
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
@@ -10257,7 +10941,7 @@ local function VFXUpdatePlayerOverlay()
             if root and head and hum and hum.Health > 0 then
                 active[player] = true
                 local e = VFXHighlights[player]
-                if not e or not e.tracer then
+                if not e then
                     e = VFXCreatePlayerDrawings()
                     VFXHighlights[player] = e
                 end
@@ -10289,15 +10973,16 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                 end
-                local viewport = cam.ViewportSize
                 local hasProjectedBounds = minX < math.huge and maxX > minX and maxY > minY
                 local intersectsViewport = hasProjectedBounds
                     and maxX > 0 and minX < viewport.X and maxY > 0 and minY < viewport.Y
                 local left, topY, right, bottomY
                 if intersectsViewport then
-                    left = math.clamp(minX, 0, viewport.X)
+                    -- Keep the un-clipped horizontal bounds so the 2D box can be
+                    -- recentered around the character even when it touches a screen edge.
+                    left = minX
                     topY = math.clamp(minY, 0, viewport.Y)
-                    right = math.clamp(maxX, 0, viewport.X)
+                    right = maxX
                     bottomY = math.clamp(maxY, 0, viewport.Y)
                 end
                 -- Fallback for unusual rigs whose aggregate bounds cannot be projected.
@@ -10311,6 +10996,16 @@ local function VFXUpdatePlayerOverlay()
                         bottomY = math.max(fallbackTop.Y, fallbackBottom.Y)
                         intersectsViewport = right > 0 and left < viewport.X and bottomY > 0 and topY < viewport.Y
                     end
+                end
+                local rootScreenPoint = cam:WorldToViewportPoint(root.Position)
+                if left and right and rootScreenPoint.Z > 0 then
+                    if VFX.BoxStyle ~= "Box3D" then
+                        local projectedWidth = math.max(8, right - left)
+                        left = rootScreenPoint.X - projectedWidth * 0.5
+                        right = rootScreenPoint.X + projectedWidth * 0.5
+                    end
+                    intersectsViewport = right > 0 and left < viewport.X
+                        and bottomY > 0 and topY < viewport.Y
                 end
                 local headPos = cam:WorldToViewportPoint(head.Position)
                 local distance = localRoot and (localRoot.Position - root.Position).Magnitude or math.huge
@@ -10327,11 +11022,15 @@ local function VFXUpdatePlayerOverlay()
                         or teamColor or colors.Box or Color3.fromRGB(80, 190, 255)
                     local nameColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Name or Color3.new(1, 1, 1)
+                    -- Head outline stays white by default; TeamColors only affects
+                    -- the box/tracer/name layers, not the neutral head marker.
                     local headColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
-                        or teamColor or colors.Head or Color3.fromRGB(255, 220, 90)
+                        or colors.Head or Color3.new(1, 1, 1)
+                    local skeletonColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
+                        or teamColor or colors.Skeleton or Color3.new(1, 1, 1)
                     local h = math.max(8, bottomY - topY)
                     local w = math.max(8, right - left)
-                    local centerX = (left + right) * 0.5
+                    local centerX = rootScreenPoint.Z > 0 and rootScreenPoint.X or (left + right) * 0.5
                     local offsets = ESPLayoutOffsets or {}
                     local function layoutOffset(key)
                         local value = offsets[key]
@@ -10343,7 +11042,7 @@ local function VFXUpdatePlayerOverlay()
                     local x, y = boxBaseX + boxOffset.X, boxBaseY + boxOffset.Y
                     if e.tracer then
                         local tracerOffset = layoutOffset("tracer")
-                        e.tracer.From = center + tracerOffset
+                        e.tracer.From = tracerOrigin + tracerOffset
                         local rp = cam:WorldToViewportPoint(root.Position)
                         e.tracer.To = Vector2.new(rp.X, rp.Y) + tracerOffset
                         e.tracer.Color, e.tracer.Thickness = tracerColor, ESPLineThickness or 1.5
@@ -10395,23 +11094,75 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                     if e.head then
-                        e.head.Position = Vector2.new(headPos.X, headPos.Y) + layoutOffset("head")
-                        e.head.Radius, e.head.Color = ESPHeadDotRadius or 4, headColor
-                        e.head.Filled, e.head.Visible = true, VFX.HeadDots
+                        local headRight = cam:WorldToViewportPoint(head.Position + cam.CFrame.RightVector * (head.Size.X * 0.5))
+                        local headUp = cam:WorldToViewportPoint(head.Position + cam.CFrame.UpVector * (head.Size.Y * 0.5))
+                        local headCenter2D = Vector2.new(headPos.X, headPos.Y) + layoutOffset("head")
+                        local headRadius = 4
+                        if headRight.Z > 0 and headUp.Z > 0 then
+                            headRadius = math.max(3,
+                                (Vector2.new(headRight.X, headRight.Y) - Vector2.new(headPos.X, headPos.Y)).Magnitude,
+                                (Vector2.new(headUp.X, headUp.Y) - Vector2.new(headPos.X, headPos.Y)).Magnitude
+                            ) + 1
+                        end
+                        e.head.Position = headCenter2D
+                        e.head.Radius, e.head.Color = headRadius, headColor
+                        e.head.NumSides = 32
+                        e.head.Thickness = ESPHeadOutlineThickness
+                        e.head.Filled, e.head.Visible = false, VFX.Skeleton
+                    end
+                    local skeletonBones = char:FindFirstChild("UpperTorso")
+                        and VFXSkeletonR15Bones or VFXSkeletonR6Bones
+                    for index, pair in ipairs(skeletonBones) do
+                        local line = e.skeletonLines and e.skeletonLines[index]
+                        local fromPart = char:FindFirstChild(pair[1])
+                        local toPart = char:FindFirstChild(pair[2])
+                        if line and fromPart and toPart and fromPart:IsA("BasePart") and toPart:IsA("BasePart") then
+                            local fromPoint = cam:WorldToViewportPoint(fromPart.Position)
+                            local toPoint = cam:WorldToViewportPoint(toPart.Position)
+                            if fromPoint.Z > 0 and toPoint.Z > 0 then
+                                line.From = Vector2.new(fromPoint.X, fromPoint.Y)
+                                line.To = Vector2.new(toPoint.X, toPoint.Y)
+                                line.Color = skeletonColor
+                                line.Thickness = math.max(1, ESPBoxThickness or 1.5)
+                                line.Visible = VFX.Skeleton
+                            else
+                                line.Visible = false
+                            end
+                        elseif line then
+                            line.Visible = false
+                        end
+                    end
+                    for index = #skeletonBones + 1, #(e.skeletonLines or {}) do
+                        local line = e.skeletonLines[index]
+                        if line then line.Visible = false end
                     end
                     if e.name then
-                        e.name.Position = Vector2.new(centerX, topY - 15) + layoutOffset("name")
-                        e.name.Text = player.DisplayName
+                        local nameText = tostring(player.DisplayName or player.Name)
+                        local nameSize = ESPNameTextSize or 13
+                        e.name.Text = nameText
                         e.name.Center = true
-                        e.name.Size, e.name.Color = ESPNameTextSize or 13, nameColor
-                        e.name.Outline, e.name.Visible = true, VFX.Names
+                        e.name.Size, e.name.Color = nameSize, nameColor
+                        e.name.Outline = true
+                        local nameWidth, nameHeight, nameTextHeight = VFXMeasureLabel(
+                            e.name, nameText, nameSize, 112, nameSize + 10
+                        )
+                        local nameOffset = layoutOffset("name")
+                        local nameCenterX = centerX + nameOffset.X
+                        local nameTop = math.max(2, topY - nameHeight - 5 + nameOffset.Y)
+                        VFXSetPill(e.nameBack, nameCenterX, nameTop, nameWidth, nameHeight, VFX.Names)
+                        e.name.Position = Vector2.new(
+                            nameCenterX,
+                            nameTop + math.max(0, (nameHeight - nameTextHeight) * 0.5)
+                        )
+                        e.name.Visible = VFX.Names
                     end
                     local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
                     local healthOffset = layoutOffset("health")
-                    local healthX = boxBaseX - 6 + healthOffset.X
-                    local healthTop = boxBaseY + healthOffset.Y
-                    local healthBottom = healthTop + h
                     local healthThickness = ESPHealthThickness or 3
+                    local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
+                    local healthTop = boxBaseY + 22 + healthOffset.Y
+                    local healthHeight = math.max(65, h - 42)
+                    local healthBottom = healthTop + healthHeight
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
                         e.healthBack.To = Vector2.new(healthX, healthTop)
@@ -10421,17 +11172,21 @@ local function VFXUpdatePlayerOverlay()
                     end
                     if e.healthSegments then
                         local segmentCount = #e.healthSegments
-                        local filledTop = healthTop + h * (1 - ratio)
+                        local filledTop = healthTop + healthHeight * (1 - ratio)
+                        local visibleHeight = math.max(1, healthBottom - filledTop)
                         for index, segment in ipairs(e.healthSegments) do
                             if segment then
-                                local segmentTop = healthTop + (index - 1) * h / segmentCount
-                                local segmentBottom = healthTop + index * h / segmentCount
+                                local segmentTop = healthTop + (index - 1) * healthHeight / segmentCount
+                                local segmentBottom = healthTop + index * healthHeight / segmentCount
                                 local visibleTop = math.max(segmentTop, filledTop)
                                 local active = ratio > 0 and segmentBottom > filledTop
                                 if active then
                                     segment.From = Vector2.new(healthX, segmentBottom)
                                     segment.To = Vector2.new(healthX, visibleTop)
-                                    local t = 1 - ((index - 0.5) / segmentCount)
+                                    -- Restart the gradient at the top of the filled
+                                    -- portion, matching the preview's green-to-red fill.
+                                    local segmentCenter = (visibleTop + segmentBottom) * 0.5
+                                    local t = 1 - math.clamp((segmentCenter - filledTop) / visibleHeight, 0, 1)
                                     segment.Color = Color3.new(1 - t, 0.08 + t * 0.88, 0.12)
                                     segment.Thickness = healthThickness
                                     segment.Visible = VFX.HealthBars
@@ -10442,9 +11197,13 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                     if e.healthText then
-                        e.healthText.Text = string.format("%d/%d", math.floor(hum.Health + 0.5), math.floor(hum.MaxHealth + 0.5))
-                        e.healthText.Position = Vector2.new(healthX - healthThickness - 10, healthTop + h * 0.5)
-                        e.healthText.Size = ESPHealthTextSize or 10
+                        local healthTextSize = ESPHealthTextSize or 10
+                        e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
+                        e.healthText.Position = Vector2.new(
+                            healthX,
+                            healthTop - healthTextSize - 3
+                        )
+                        e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
                         e.healthText.Center = true
                         e.healthText.Outline = true
@@ -10452,12 +11211,32 @@ local function VFXUpdatePlayerOverlay()
                     end
                     local dist = math.floor(distance)
                     if e.distance then
-                        e.distance.Position = Vector2.new(centerX, bottomY + 2) + layoutOffset("distance")
-                        e.distance.Text, e.distance.Center = tostring(dist) .. " studs", true
-                        e.distance.Size = ESPDistanceTextSize or 12
+                        local distanceText = tostring(dist) .. " studs"
+                        local distanceSize = ESPDistanceTextSize or 12
+                        e.distance.Text, e.distance.Center = distanceText, true
+                        e.distance.Size = distanceSize
                         e.distance.Color = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                             or colors.Distance or Color3.new(1, 1, 1)
-                        e.distance.Outline, e.distance.Visible = true, VFX.Distances
+                        e.distance.Outline = true
+                        local distanceWidth, distanceHeight, distanceTextHeight = VFXMeasureLabel(
+                            e.distance, distanceText, distanceSize, 92, 21
+                        )
+                        local distanceOffset = layoutOffset("distance")
+                        local distanceCenterX = centerX + distanceOffset.X
+                        local distanceTop = math.clamp(
+                            math.min(bottomY + 6, viewport.Y - distanceHeight - 2) + distanceOffset.Y,
+                            0,
+                            math.max(0, viewport.Y - distanceHeight)
+                        )
+                        VFXSetPill(
+                            e.distanceBack, distanceCenterX, distanceTop,
+                            distanceWidth, distanceHeight, VFX.Distances
+                        )
+                        e.distance.Position = Vector2.new(
+                            distanceCenterX,
+                            distanceTop + math.max(0, (distanceHeight - distanceTextHeight) * 0.5)
+                        )
+                        e.distance.Visible = VFX.Distances
                     end
                 else
                     VFXHideEntry(e)
@@ -10492,7 +11271,7 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
 
     if not orbit then
         orbit = {}
-        for i = 1, 24 do
+        for i = 1, (isMobile and 16 or 24) do
             orbit[i] = New("Part", {
                 Name = "SiriusLoader_Orbit", Shape = Enum.PartType.Ball,
                 Size = Vector3.new(0.22, 0.22, 0.22), Material = Enum.Material.Neon,
@@ -10503,6 +11282,14 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
         VFXEffects.OrbitParts = orbit
     end
 
+    if isMobile then
+        local nextUpdate = (VFXEffects.OrbitUpdateClock or 0) + math.min(dt, 0.1)
+        if nextUpdate < (1 / 30) then
+            VFXEffects.OrbitUpdateClock = nextUpdate
+            return
+        end
+        VFXEffects.OrbitUpdateClock = nextUpdate % (1 / 30)
+    end
     orbitClock += math.min(dt, 0.05)
     local center = root.Position
     for i, part in ipairs(orbit) do
@@ -10519,9 +11306,16 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
 end))
 
 table.insert(VFXConns, RunService.RenderStepped:Connect(function()
-    if tick() - VFXLastStep < 0.025 then return end
+    local overlayInterval = isMobile and (1 / 30) or 0.025
+    if tick() - VFXLastStep < overlayInterval then return end
     VFXLastStep = tick()
-    VFXUpdatePlayerOverlay()
+    local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay)
+    if overlayOk then
+        VFXOverlayErrorReported = false
+    elseif not VFXOverlayErrorReported then
+        warn("[SiriusLoader ESP] Overlay update failed: " .. tostring(overlayError))
+        VFXOverlayErrorReported = true
+    end
     local root = GetRoot()
     if root then
         local t = tick()
@@ -10805,13 +11599,16 @@ end)()
         ESPLineThickness = math.clamp(tonumber(Config.ESPLineThickness) or ESPLineThickness, 0.5, 8)
         ESPBoxThickness = math.clamp(tonumber(Config.ESPBoxThickness) or ESPBoxThickness, 0.5, 8)
         ESPHealthThickness = math.clamp(tonumber(Config.ESPHealthThickness) or ESPHealthThickness, 2, 10)
-        ESPHeadDotRadius = math.clamp(tonumber(Config.ESPHeadDotRadius) or ESPHeadDotRadius, 2, 14)
+        ESPHeadOutlineThickness = math.clamp(tonumber(Config.ESPHeadOutlineThickness) or ESPHeadOutlineThickness, 1, 5)
         ESPNameTextSize = math.clamp(tonumber(Config.ESPNameTextSize) or ESPNameTextSize, 10, 22)
         ESPDistanceTextSize = math.clamp(tonumber(Config.ESPDistanceTextSize) or ESPDistanceTextSize, 9, 20)
         ESPHealthTextSize = math.clamp(tonumber(Config.ESPHealthTextSize) or ESPHealthTextSize, 9, 18)
         local validESPBoxStyles = {Corners = true, Box2D = true, Box3D = true}
         Config.ESPBoxStyle = validESPBoxStyles[Config.ESPBoxStyle] and Config.ESPBoxStyle or "Corners"
         VFX.BoxStyle = Config.ESPBoxStyle
+        local validTracerOrigins = {Character = true, Cursor = true, Bottom = true, Center = true}
+        Config.ESPTracerOrigin = validTracerOrigins[Config.ESPTracerOrigin] and Config.ESPTracerOrigin or "Bottom"
+        VFX.TracerOrigin = Config.ESPTracerOrigin
         Config.ESPLayoutOffsets = type(Config.ESPLayoutOffsets) == "table" and Config.ESPLayoutOffsets or {}
         ESPLayoutOffsets = Config.ESPLayoutOffsets
         for _, layoutKey in ipairs({"box", "name", "head", "health", "distance", "tracer"}) do
@@ -10836,7 +11633,8 @@ end)()
         ESPColors = {
             Tracer = Color3.fromRGB(255, 85, 105),
             Box = Color3.fromRGB(85, 190, 255),
-            Head = Color3.fromRGB(255, 220, 95),
+            Head = Color3.new(1, 1, 1),
+            Skeleton = Color3.new(1, 1, 1),
             Name = Color3.fromRGB(245, 245, 250),
             Health = Color3.fromRGB(100, 230, 135),
             Distance = Color3.fromRGB(230, 235, 245),
@@ -10856,10 +11654,10 @@ end)()
             {name = "Синий", color = Color3.fromRGB(75, 115, 255)},
             {name = "Фиолетовый", color = Color3.fromRGB(185, 115, 255)},
             {name = "Розовый", color = Color3.fromRGB(255, 105, 195)},
-            {name = "Белый", color = Color3.fromRGB(245, 245, 250)},
+            {name = "Белый", color = Color3.new(1, 1, 1)},
             {name = "Серый", color = Color3.fromRGB(145, 153, 170)},
         }
-        local paletteIndex = {Tracer = 1, Box = 2, Head = 5, Name = 6, Health = 3, Distance = 6, ChamsFill = 2, ChamsOutline = 6, Suspect = 1}
+        local paletteIndex = {Tracer = 1, Box = 2, Head = 11, Skeleton = 11, Name = 6, Health = 3, Distance = 6, ChamsFill = 2, ChamsOutline = 6, Suspect = 1}
         Config.ESPColors = type(Config.ESPColors) == "table" and Config.ESPColors or {}
         for key, fallbackColor in pairs(ESPColors) do
             local saved = Config.ESPColors[key]
@@ -10986,8 +11784,10 @@ end)()
 
         local ESPChams = {}
         local ESPApplyChams
-        local previewChams, previewGlowInner, previewGlowOuter
+        local previewChamsOutlineFrame, previewChamsGlowFrame
+        local previewChamsOutlineStroke, previewChamsGlowStroke
         local refreshPreview
+        local applyProjectedPreviewLayout
         local function refreshAllESPVisuals()
             for _, player in ipairs(Players:GetPlayers()) do
                 if VFX.Chams then
@@ -11016,9 +11816,42 @@ end)()
             end
         )
         espDistanceRange.OnRelease = SaveConfig
-        UI_TABS.ESP:Toggle("Линии до игроков", false, function(on)
+        UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
         end)
+        local tracerOriginOptions = {
+            {id = "Character", ru = "От персонажа", en = "From character"},
+            {id = "Cursor", ru = "От курсора", en = "From cursor"},
+            {id = "Bottom", ru = "От низа экрана", en = "From screen bottom"},
+            {id = "Center", ru = "От центра экрана", en = "From screen center"},
+        }
+        local function tracerOriginText()
+            for _, option in ipairs(tracerOriginOptions) do
+                if option.id == VFX.TracerOrigin then
+                    return Config.Language == "en" and option.en or option.ru
+                end
+            end
+            return "От низа экрана"
+        end
+        local tracerOriginButton
+        local function refreshTracerOriginButton()
+            tracerOriginButton.Text = VisualText("Начало трейсеров: ", "Tracer origin: ") .. tracerOriginText()
+        end
+        tracerOriginButton = UI_TABS.ESP:Button(
+            VisualText("Начало трейсеров: ", "Tracer origin: ") .. tracerOriginText(),
+            function()
+                local currentIndex = 1
+                for index, option in ipairs(tracerOriginOptions) do
+                    if option.id == VFX.TracerOrigin then currentIndex = index break end
+                end
+                VFX.TracerOrigin = tracerOriginOptions[currentIndex % #tracerOriginOptions + 1].id
+                Config.ESPTracerOrigin = VFX.TracerOrigin
+                refreshTracerOriginButton()
+                if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
+                SaveConfig()
+            end,
+            true
+        )
         UI_TABS.ESP:Toggle("Рамки игроков", false, function(on)
             VFX.Boxes = on
         end)
@@ -11047,10 +11880,12 @@ end)()
             VFX.BoxStyle = boxStyles[currentIndex % #boxStyles + 1].id
             Config.ESPBoxStyle = VFX.BoxStyle
             refreshBoxStyleButton()
+            if refreshPreview then refreshPreview() end
+            if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
             SaveConfig()
         end, true)
-        UI_TABS.ESP:Toggle("Точка над головой", false, function(on)
-            VFX.HeadDots = on
+        UI_TABS.ESP:Toggle(VisualText("Скелет и обводка головы", "Skeleton and head outline"), false, function(on)
+            VFX.Skeleton = on
         end)
         UI_TABS.ESP:Toggle("Имена игроков", false, function(on)
             VFX.Names = on
@@ -11079,7 +11914,7 @@ end)()
 
         local function ESPApplyChamsVisuals(player)
             local layer = ESPChams[player]
-            if not layer then return end
+            if not layer or not layer.base or not layer.base.Parent then return end
             local marked = ESPIsManualMarked(player)
             local suspicious = ESPIsSuspect(player)
             local activeColor = (marked or suspicious) and ESPColors.Suspect or ESPColors.ChamsFill
@@ -11087,19 +11922,47 @@ end)()
             local style = ESPChamsStyle
             local useGlow = ESPChamsGlowEnabled and (style == "Glow" or style == "Glow + Fill")
             local useFill = ESPChamsFillEnabled and style ~= "Outline" and style ~= "Glow"
-            local useOutline = (ESPChamsOutlineEnabled and style ~= "Flat") or useGlow
+            local useOutline = ESPChamsOutlineEnabled and style ~= "Flat"
             local glowStrength = math.clamp(ESPChamsGlowIntensity, 0, 1)
+            local highlight = layer.base
 
-            -- One Highlight per character avoids exhausting Roblox's client Highlight render budget.
-            -- Glow is represented by a brighter outline on that same Highlight instead of stacking 3 instances.
-            if layer.base then
-                layer.base.FillColor = activeColor
-                layer.base.OutlineColor = useGlow and activeColor or ESPColors.ChamsOutline
-                layer.base.FillTransparency = useFill and ESPChamsFillTransparency or 1
-                layer.base.OutlineTransparency = useOutline
-                    and (useGlow and (0.38 - glowStrength * 0.24) or ESPChamsOutlineTransparency) or 1
-                layer.base.DepthMode = ESPChamsDepthMode()
-                layer.base.Enabled = true
+            -- Keep the actual Adornee separate from its Highlight instance. Parenting
+            -- Highlight under Workspace is the stable path used by the previous version.
+            highlight.Adornee = player.Character
+            highlight.FillColor = activeColor
+            highlight.OutlineColor = ESPColors.ChamsOutline
+            highlight.FillTransparency = useFill and ESPChamsFillTransparency or 1
+            highlight.OutlineTransparency = useOutline
+                and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
+            highlight.DepthMode = ESPChamsDepthMode()
+            highlight.Enabled = useFill or useOutline
+
+            -- Glow is a dedicated outline layer, not just a colour change on the
+            -- regular outline. It is allocated only once per player and enabled
+            -- only for Glow / Glow + Fill styles.
+            local glow = layer.glow
+            if useGlow then
+                if not glow or not glow.Parent then
+                    glow = Instance.new("Highlight")
+                    glow.Name = "SiriusLoader_ESPChamsGlow"
+                    glow.Enabled = false
+                    glow.Adornee = player.Character
+                    glow.FillTransparency = 1
+                    glow.OutlineColor = activeColor
+                    glow.OutlineTransparency = 1
+                    glow.DepthMode = ESPChamsDepthMode()
+                    glow.Parent = workspace
+                    layer.glow = glow
+                end
+                glow.Adornee = player.Character
+                glow.FillTransparency = 1
+                glow.OutlineColor = activeColor
+                glow.OutlineTransparency = math.clamp(0.76 - glowStrength * 0.48, 0.18, 0.76)
+                glow.DepthMode = ESPChamsDepthMode()
+                glow.Enabled = true
+            elseif glow then
+                pcall(function() glow:Destroy() end)
+                layer.glow = nil
             end
         end
 
@@ -11107,7 +11970,9 @@ end)()
             local old = ESPChams[player]
             if old then
                 for _, object in pairs(old) do
-                    if object then pcall(function() object:Destroy() end) end
+                    if typeof(object) == "Instance" then
+                        pcall(function() object:Destroy() end)
+                    end
                 end
                 ESPChams[player] = nil
             end
@@ -11133,25 +11998,37 @@ end)()
             end
 
             local layer = ESPChams[player]
-            if not layer or not layer.base or not layer.base.Parent or layer.base.Adornee ~= character then
+            if not layer or not layer.base or not layer.base.Parent
+                or layer.base.Adornee ~= character or layer.base.Parent ~= workspace then
                 ESPRemoveChams(player)
-                -- Remove legacy stacked layers from previous versions before allocating one Highlight.
-                for _, child in ipairs(character:GetChildren()) do
-                    if child:IsA("Highlight") and (child.Name == "SiriusLoader_ESPChamsGlowInner" or child.Name == "SiriusLoader_ESPChamsGlowOuter") then
-                        pcall(function() child:Destroy() end)
+                -- Clear orphaned layers left by older executions before rebuilding
+                -- the pair managed by this ESP instance.
+                local legacyHighlightNames = {
+                    SiriusLoader_ESPChams = true,
+                    SiriusLoader_ESPChamsGlow = true,
+                    SiriusLoader_ESPChamsGlowInner = true,
+                    SiriusLoader_ESPChamsGlowOuter = true,
+                }
+                for _, container in ipairs({workspace, character}) do
+                    for _, object in ipairs(container:GetChildren()) do
+                        if object:IsA("Highlight") and legacyHighlightNames[object.Name]
+                            and object.Adornee == character then
+                            pcall(function() object:Destroy() end)
+                        end
                     end
                 end
-                layer = {
-                    base = New("Highlight", {
-                        Name = "SiriusLoader_ESPChams",
-                        Adornee = character,
-                        FillColor = ESPColors.ChamsFill,
-                        OutlineColor = ESPColors.ChamsOutline,
-                        FillTransparency = ESPChamsFillTransparency,
-                        OutlineTransparency = ESPChamsOutlineTransparency,
-                        DepthMode = ESPChamsDepthMode(),
-                    }, workspace),
-                }
+                local baseHighlight = Instance.new("Highlight")
+                baseHighlight.Name = "SiriusLoader_ESPChams"
+                baseHighlight.Enabled = false
+                baseHighlight.Adornee = character
+                baseHighlight.FillColor = ESPColors.ChamsFill
+                baseHighlight.OutlineColor = ESPColors.ChamsOutline
+                baseHighlight.FillTransparency = 1
+                baseHighlight.OutlineTransparency = 1
+                baseHighlight.DepthMode = ESPChamsDepthMode()
+                baseHighlight.Parent = workspace
+
+                layer = {base = baseHighlight}
                 ESPChams[player] = layer
             end
             ESPApplyChamsVisuals(player)
@@ -11233,13 +12110,35 @@ end)()
         end, 2)
         chamsGlowSlider.OnRelease = SaveConfig
         UI_TABS.ESP:Label(VisualText(
-            "Заливка становится заметнее при меньшей прозрачности. Для чамсов используется один Highlight на игрока, чтобы не упираться в лимит отрисовки Roblox.",
-            "Lower fill transparency makes chams more visible. One Highlight per player avoids Roblox rendering limits."
+            "Заливка становится заметнее при меньшей прозрачности. Дополнительный слой Glow создаётся только для стилей со свечением.",
+            "Lower fill transparency makes chams more visible. The extra Glow layer is only allocated for glow styles."
         ))
 
         -- The right-hand preview uses a real Roblox Bacon avatar in a ViewportFrame.
         UI_TABS.ESP:Section("Пример · Bacon")
         local previewSection = UI_TABS.ESP.Items[#UI_TABS.ESP.Items]
+        local baconModel
+        local baconBasePivot
+        local previewIdleTrack, previewIdleAnimation
+        local previewPoseConnection
+        local previewPoseAccumulator = 0
+        local baconRotation = 0
+        local baconPitch = 0
+        local function rotateBacon(direction)
+            if not baconModel or not baconModel.Parent or not baconBasePivot then
+                Notify("Bacon", VisualText("Модель ещё загружается", "Avatar is still loading"), 2)
+                return
+            end
+            baconRotation = (baconRotation + direction * 45) % 360
+            baconModel:PivotTo(baconBasePivot * CFrame.Angles(math.rad(baconPitch), math.rad(baconRotation), 0))
+            if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
+        end
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon влево ↶", "Rotate Bacon left ↶"), function()
+            rotateBacon(-1)
+        end, true)
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon вправо ↷", "Rotate Bacon right ↷"), function()
+            rotateBacon(1)
+        end, true)
         local previewParent = (previewSection and previewSection.Content) or UI_TABS.ESP.Page
         local preview = New("ViewportFrame", {
             Name = "SiriusESPPreview",
@@ -11261,8 +12160,8 @@ end)()
 
         local previewWorld = Instance.new("WorldModel")
         previewWorld.Parent = preview
-        local baconModel = Instance.new("Model")
-        baconModel.Name = "BaconPreviewLoading"
+        baconModel = Instance.new("Model")
+        baconModel.Name = "BaconLoading"
         baconModel.Parent = previewWorld
 
         local previewCamera = Instance.new("Camera")
@@ -11271,33 +12170,36 @@ end)()
         previewCamera.Parent = preview
         preview.CurrentCamera = previewCamera
 
-        previewChams = Instance.new("Highlight")
-        previewChams.Name = "SiriusESPPreviewChams"
-        previewChams.Adornee = baconModel
-        previewChams.FillColor = ESPColors.ChamsFill
-        previewChams.OutlineColor = ESPColors.ChamsOutline
-        previewChams.FillTransparency = ESPChamsFillTransparency
-        previewChams.OutlineTransparency = ESPChamsOutlineTransparency
-        previewChams.DepthMode = ESPChamsDepthMode()
-        previewChams.Parent = previewWorld
-
-        previewGlowInner = Instance.new("Highlight")
-        previewGlowInner.Name = "SiriusESPPreviewGlowInner"
-        previewGlowInner.Adornee = baconModel
-        previewGlowInner.FillTransparency = 1
-        previewGlowInner.OutlineColor = ESPColors.ChamsFill
-        previewGlowInner.OutlineTransparency = 0.5
-        previewGlowInner.DepthMode = ESPChamsDepthMode()
-        previewGlowInner.Parent = previewWorld
-
-        previewGlowOuter = Instance.new("Highlight")
-        previewGlowOuter.Name = "SiriusESPPreviewGlowOuter"
-        previewGlowOuter.Adornee = baconModel
-        previewGlowOuter.FillTransparency = 1
-        previewGlowOuter.OutlineColor = ESPColors.ChamsFill
-        previewGlowOuter.OutlineTransparency = 0.75
-        previewGlowOuter.DepthMode = ESPChamsDepthMode()
-        previewGlowOuter.Parent = previewWorld
+        -- Roblox Highlight effects do not render inside ViewportFrames.
+        -- Use projected UI strokes as an honest visual approximation for this preview.
+        previewChamsGlowFrame = New("Frame", {
+            Name = "SiriusESPPreviewChamsGlow",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = false,
+            ZIndex = 3,
+        }, preview)
+        previewChamsGlowStroke = New("UIStroke", {
+            Color = ESPColors.ChamsFill,
+            Thickness = 6,
+            Transparency = 0.78,
+            LineJoinMode = Enum.LineJoinMode.Round,
+        }, previewChamsGlowFrame)
+        previewChamsOutlineFrame = New("Frame", {
+            Name = "SiriusESPPreviewChamsOutline",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = false,
+            ZIndex = 4,
+        }, preview)
+        previewChamsOutlineStroke = New("UIStroke", {
+            Color = ESPColors.ChamsOutline,
+            Thickness = 2,
+            Transparency = 0,
+            LineJoinMode = Enum.LineJoinMode.Round,
+        }, previewChamsOutlineFrame)
 
         if tonumber(Config.ESPPreviewLayoutVersion) ~= 6 then
             -- Version 6 fixes ViewportFrame camera projection units (normalized values
@@ -11353,6 +12255,9 @@ end)()
                         startInput = input.Position,
                         startPosition = element.Position,
                         touch = input.UserInputType == Enum.UserInputType.Touch and input or nil,
+                        mode = key == "box" and "rotate" or "layout",
+                        startRotation = key == "box" and baconRotation or nil,
+                        startPitch = key == "box" and baconPitch or nil,
                     }
                 end
             end)
@@ -11364,7 +12269,7 @@ end)()
             BackgroundTransparency = 0.18,
             Size = UDim2.fromOffset(112, 22),
             Font = Enum.Font.GothamBold,
-            Text = "BaconPlayer",
+            Text = "Bacon",
             TextColor3 = ESPColors.Name,
             TextSize = 11,
             TextStrokeTransparency = 0.65,
@@ -11376,14 +12281,66 @@ end)()
             BackgroundTransparency = 1,
             Size = UDim2.fromOffset(84, 178),
         })
-        local previewBoxStroke = New("UIStroke", {Color = ESPColors.Box, Thickness = 2, Transparency = 0.08}, previewBox)
+        local previewBoxStroke = New("UIStroke", {Color = ESPColors.Box, Thickness = ESPBoxThickness, Transparency = 1}, previewBox)
+        local previewCornerLines = {}
+        local preview3DLines = {}
+        local function makePreviewBoxLine(name)
+            return New("Frame", {
+                Name = name,
+                BackgroundColor3 = ESPColors.Box,
+                BorderSizePixel = 0,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(0, 0),
+                Size = UDim2.fromOffset(1, 1),
+                Visible = false,
+                Active = false,
+                ZIndex = 5,
+            }, previewBox)
+        end
+        for index = 1, 8 do
+            previewCornerLines[index] = makePreviewBoxLine("PreviewCornerLine" .. index)
+        end
+        for index = 1, 12 do
+            preview3DLines[index] = makePreviewBoxLine("Preview3DLine" .. index)
+        end
 
         local previewHead = makePreviewElement("head", "Frame", {
             BackgroundColor3 = ESPColors.Head,
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            Size = UDim2.fromOffset(10, 10),
+            Size = UDim2.fromOffset(12, 12),
         })
         Round(previewHead, 7)
+        local previewHeadStroke = New("UIStroke", {
+            Color = ESPColors.Head, Thickness = ESPHeadOutlineThickness, Transparency = 0,
+        }, previewHead)
+        -- This preview is built in a separate IIFE, so it needs its own
+        -- rig maps instead of referencing the visuals module's local tables.
+        local previewSkeletonR15Bones = {
+            {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+            {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+            {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+            {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+            {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+        }
+        local previewSkeletonR6Bones = {
+            {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+            {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+        }
+        local previewSkeletonLines = {}
+        for index = 1, #previewSkeletonR15Bones do
+            previewSkeletonLines[index] = New("Frame", {
+                Name = "BaconSkeletonLine" .. index,
+                BackgroundColor3 = ESPColors.Skeleton,
+                BorderSizePixel = 0,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(0, 0),
+                Size = UDim2.fromOffset(2, 2),
+                Visible = false,
+                Active = false,
+                ZIndex = 7,
+            }, preview)
+        end
 
         local previewHealthBack = makePreviewElement("health", "Frame", {
             BackgroundColor3 = Color3.fromRGB(25, 29, 37),
@@ -11410,10 +12367,11 @@ end)()
         }, previewHealth)
         local previewHealthText = New("TextLabel", {
             BackgroundTransparency = 1,
-            Position = UDim2.new(0, -64, 0.5, -8),
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 0, -4),
             Size = UDim2.fromOffset(58, 16),
             Font = Enum.Font.GothamBold,
-            Text = "82/100",
+            Text = "82",
             TextColor3 = Color3.fromRGB(245, 247, 252),
             TextSize = ESPHealthTextSize,
             TextStrokeTransparency = 0.5,
@@ -11456,19 +12414,23 @@ end)()
             return Vector2.new(x, y), depth
         end
 
-        local function applyProjectedPreviewLayout(forceReset)
+        applyProjectedPreviewLayout = function(forceReset)
             if not baconModel or not baconModel.Parent or #baconModel:GetDescendants() == 0 then return end
             local viewportSize = preview.AbsoluteSize
             if viewportSize.X < 80 or viewportSize.Y < 100 then return end
             local boxCF, boxSize = baconModel:GetBoundingBox()
             local minX, minY = math.huge, math.huge
             local maxX, maxY = -math.huge, -math.huge
+            local projectedPreviewCorners = {}
+            local cornerIndex = 0
             for _, sx in ipairs({-1, 1}) do
                 for _, sy in ipairs({-1, 1}) do
                     for _, sz in ipairs({-1, 1}) do
+                        cornerIndex += 1
                         local corner = (boxCF * CFrame.new(boxSize.X * 0.5 * sx, boxSize.Y * 0.5 * sy, boxSize.Z * 0.5 * sz)).Position
                         local point = projectPreviewPoint(corner, viewportSize)
                         if point then
+                            projectedPreviewCorners[cornerIndex] = point
                             minX = math.min(minX, point.X)
                             minY = math.min(minY, point.Y)
                             maxX = math.max(maxX, point.X)
@@ -11478,28 +12440,51 @@ end)()
                 end
             end
             if minX == math.huge or maxX <= minX or maxY <= minY then return end
+            local previewRootPart = baconModel:FindFirstChild("HumanoidRootPart", true)
+            local previewRootPoint = previewRootPart and projectPreviewPoint(previewRootPart.Position, viewportSize)
+            if previewRootPoint and VFX.BoxStyle ~= "Box3D" then
+                local projectedWidth = math.max(36, maxX - minX)
+                minX = previewRootPoint.X - projectedWidth * 0.5
+                maxX = previewRootPoint.X + projectedWidth * 0.5
+            end
             -- Do not pin a partially visible/behind-camera model to an edge.
             if maxX < 0 or minX > viewportSize.X or maxY < 0 or minY > viewportSize.Y then return end
 
-            local pad = 8
+            local pad = 12
             local left = math.clamp(minX - pad, 0, viewportSize.X - 40)
-            local top = math.clamp(minY - pad, 0, viewportSize.Y - 80)
             local right = math.clamp(maxX + pad, left + 36, viewportSize.X)
-            local bottom = math.clamp(maxY + pad, top + 80, viewportSize.Y - 22)
+            local bottomReserve = math.min(
+                math.max(44, ESPDistanceTextSize + 24),
+                math.max(20, viewportSize.Y - 80)
+            )
+            local bottomLimit = viewportSize.Y - bottomReserve
+            local topLimit = math.max(0, bottomLimit - 80)
+            local top = math.clamp(minY - pad, 0, topLimit)
+            local bottom = math.clamp(maxY + pad, top + 80, bottomLimit)
             local boxWidth = math.max(36, right - left)
             local boxHeight = math.max(80, bottom - top)
             previewBox.Size = UDim2.fromOffset(boxWidth, boxHeight)
+            previewChamsGlowFrame.Position = UDim2.fromOffset(left - 3, top - 3)
+            previewChamsGlowFrame.Size = UDim2.fromOffset(boxWidth + 6, boxHeight + 6)
+            previewChamsOutlineFrame.Position = UDim2.fromOffset(left, top)
+            previewChamsOutlineFrame.Size = UDim2.fromOffset(boxWidth, boxHeight)
+            previewChamsGlowFrame.Visible = VFX.Chams and ESPChamsGlowEnabled
+                and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
+            previewChamsOutlineFrame.Visible = VFX.Chams and (
+                (ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat")
+                or (ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill"))
+            )
             previewHealthBack.Size = UDim2.fromOffset(ESPHealthThickness, math.max(65, boxHeight - 42))
             previewHealth.Size = UDim2.new(1, 0, 0.82, 0)
             previewHealthText.TextSize = ESPHealthTextSize
-            previewHead.Size = UDim2.fromOffset(ESPHeadDotRadius * 2, ESPHeadDotRadius * 2)
             previewBoxStroke.Thickness = ESPBoxThickness
             previewName.TextSize = ESPNameTextSize
             previewDistance.TextSize = ESPDistanceTextSize
             previewTracer.Size = UDim2.fromOffset(ESPLineThickness, math.max(8, previewTracer.AbsoluteSize.Y))
             previewName.Size = UDim2.fromOffset(math.max(112, ESPNameTextSize * 9), ESPNameTextSize + 10)
             previewDistance.Size = UDim2.fromOffset(math.max(92, ESPDistanceTextSize * 7), ESPDistanceTextSize + 9)
-            previewHealthText.Position = UDim2.new(0, -64, 0.5, -8)
+            previewHealthText.AnchorPoint = Vector2.new(0.5, 1)
+            previewHealthText.Position = UDim2.new(0.5, 0, 0, -4)
             previewHealthText.Size = UDim2.fromOffset(58, 16)
 
             local function projectedPosition(worldPosition)
@@ -11508,11 +12493,20 @@ end)()
             end
             local headPart = baconModel:FindFirstChild("Head", true)
             local headPoint = headPart and projectedPosition(headPart.Position) or Vector2.new((left + right) * 0.5, top + 18)
-            local centerX = (left + right) * 0.5
+            local headRadius = 5
+            if headPart and headPart:IsA("BasePart") then
+                local headRight = projectPreviewPoint(headPart.Position + previewCamera.CFrame.RightVector * (headPart.Size.X * 0.5), viewportSize)
+                local headUp = projectPreviewPoint(headPart.Position + previewCamera.CFrame.UpVector * (headPart.Size.Y * 0.5), viewportSize)
+                if headRight and headUp then
+                    headRadius = math.max(4, (headRight - headPoint).Magnitude, (headUp - headPoint).Magnitude) + 1
+                end
+            end
+            previewHead.Size = UDim2.fromOffset(headRadius * 2, headRadius * 2)
+            local centerX = previewRootPoint and previewRootPoint.X or (left + right) * 0.5
             local positions = {
                 name = Vector2.new(centerX - previewName.AbsoluteSize.X * 0.5, math.max(2, top - previewName.AbsoluteSize.Y - 5)),
                 box = Vector2.new(left, top),
-                head = Vector2.new(headPoint.X - ESPHeadDotRadius, headPoint.Y - ESPHeadDotRadius),
+                head = Vector2.new(headPoint.X - headRadius, headPoint.Y - headRadius),
                 health = Vector2.new(math.max(0, left - ESPHealthThickness - 9), top + 22),
                 distance = Vector2.new(centerX - previewDistance.AbsoluteSize.X * 0.5, math.min(viewportSize.Y - 43, bottom + 6)),
             }
@@ -11521,21 +12515,66 @@ end)()
                 defaultLayout[key] = {x = math.floor(point.X), y = math.floor(point.Y)}
                 projectedBaseLayout[key] = {x = point.X, y = point.Y}
                 local element = previewElements[key]
-                if element and element.Parent and not (dragState and dragState.key == key) then
-                    local offset = previewLayoutOffset(key, boxWidth, boxHeight)
+                if element and element.Parent and not (dragState and dragState.key == key and key ~= "box") then
+                    local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
+                    local elementOffset = key == "box" and Vector2.zero or previewLayoutOffset(key, boxWidth, boxHeight)
                     local maxX = math.max(0, viewportSize.X - element.AbsoluteSize.X)
                     local maxY = math.max(0, viewportSize.Y - element.AbsoluteSize.Y)
-                    local x = math.clamp(point.X + offset.X, 0, maxX)
-                    local y = math.clamp(point.Y + offset.Y, 0, maxY)
+                    local x = math.clamp(point.X + groupOffset.X + elementOffset.X, 0, maxX)
+                    local y = math.clamp(point.Y + groupOffset.Y + elementOffset.Y, 0, maxY)
                     element.Position = UDim2.fromOffset(x, y)
                 end
             end
 
+            local previewBones = baconModel:FindFirstChild("UpperTorso", true)
+                and previewSkeletonR15Bones or previewSkeletonR6Bones
+            for index, pair in ipairs(previewBones) do
+                local line = previewSkeletonLines[index]
+                local fromPart = baconModel:FindFirstChild(pair[1], true)
+                local toPart = baconModel:FindFirstChild(pair[2], true)
+                if line and fromPart and toPart and fromPart:IsA("BasePart") and toPart:IsA("BasePart") then
+                    local fromPoint = projectPreviewPoint(fromPart.Position, viewportSize)
+                    local toPoint = projectPreviewPoint(toPart.Position, viewportSize)
+                    if fromPoint and toPoint then
+                        local dx, dy = toPoint.X - fromPoint.X, toPoint.Y - fromPoint.Y
+                        line.Position = UDim2.fromOffset((fromPoint.X + toPoint.X) * 0.5, (fromPoint.Y + toPoint.Y) * 0.5)
+                        line.Size = UDim2.fromOffset(2, math.max(2, math.sqrt(dx * dx + dy * dy)))
+                        line.Rotation = math.deg(math.atan2(-dx, dy))
+                        line.Visible = true
+                    else
+                        line.Visible = false
+                    end
+                elseif line then
+                    line.Visible = false
+                end
+            end
+            for index = #previewBones + 1, #previewSkeletonLines do
+                previewSkeletonLines[index].Visible = false
+            end
+
             -- Tracer is translated as one connected line; both endpoints use pixel-space
             -- coordinates from the same preview projection as the box and other widgets.
-            local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight)
-            local startX, startY = viewportSize.X * 0.5 + tracerOffset.X, viewportSize.Y - 29 + tracerOffset.Y
-            local endX, endY = centerX + tracerOffset.X, math.min(bottom + 3, viewportSize.Y - 26) + tracerOffset.Y
+            local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
+            local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight) + groupOffset
+            -- The preview viewport contains only the target Bacon model, not the local
+            -- player's avatar. Character origin is therefore represented at its lower edge.
+            local tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y - 29)
+            local tracerOriginMode = VFX.TracerOrigin or "Bottom"
+            if tracerOriginMode == "Center" then
+                tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
+            elseif tracerOriginMode == "Cursor" then
+                local cursorOk, cursorPoint = pcall(function()
+                    return UIS:GetMouseLocation() - preview.AbsolutePosition
+                end)
+                if cursorOk and typeof(cursorPoint) == "Vector2"
+                    and cursorPoint.X >= 0 and cursorPoint.X <= viewportSize.X
+                    and cursorPoint.Y >= 0 and cursorPoint.Y <= viewportSize.Y then
+                    tracerStart = cursorPoint
+                end
+            end
+            local endPoint = Vector2.new(centerX, math.min(bottom + 3, viewportSize.Y - 26))
+            local startX, startY = tracerStart.X + tracerOffset.X, tracerStart.Y + tracerOffset.Y
+            local endX, endY = endPoint.X + tracerOffset.X, endPoint.Y + tracerOffset.Y
             local dx, dy = endX - startX, endY - startY
             local length = math.max(8, math.sqrt(dx * dx + dy * dy))
             previewTracer.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -11543,13 +12582,56 @@ end)()
             previewTracer.Rotation = math.deg(math.atan2(-dx, dy))
             local tracerX, tracerY = (startX + endX) * 0.5, (startY + endY) * 0.5
             projectedBaseLayout.tracer = {
-                x = (viewportSize.X * 0.5 + centerX) * 0.5,
-                y = ((viewportSize.Y - 29) + math.min(bottom + 3, viewportSize.Y - 26)) * 0.5,
+                x = (tracerStart.X + endPoint.X) * 0.5,
+                y = (tracerStart.Y + endPoint.Y) * 0.5,
             }
             defaultLayout.tracer = {x = math.floor(projectedBaseLayout.tracer.x), y = math.floor(projectedBaseLayout.tracer.y)}
             if not (dragState and dragState.key == "tracer") then
                 previewTracer.Position = UDim2.fromOffset(tracerX, tracerY)
             end
+
+            local lineThickness = math.max(1, ESPBoxThickness)
+            local cornerWidth = math.max(7, boxWidth * 0.24)
+            local cornerHeight = math.max(7, boxHeight * 0.16)
+            local cornerRects = {
+                {0, 0, cornerWidth, lineThickness},
+                {0, 0, lineThickness, cornerHeight},
+                {boxWidth - cornerWidth, 0, cornerWidth, lineThickness},
+                {boxWidth - lineThickness, 0, lineThickness, cornerHeight},
+                {boxWidth - cornerWidth, boxHeight - lineThickness, cornerWidth, lineThickness},
+                {boxWidth - lineThickness, boxHeight - cornerHeight, lineThickness, cornerHeight},
+                {0, boxHeight - lineThickness, cornerWidth, lineThickness},
+                {0, boxHeight - cornerHeight, lineThickness, cornerHeight},
+            }
+            for index, rect in ipairs(cornerRects) do
+                local line = previewCornerLines[index]
+                line.Position = UDim2.fromOffset(rect[1] + rect[3] * 0.5, rect[2] + rect[4] * 0.5)
+                line.Size = UDim2.fromOffset(math.max(1, rect[3]), math.max(1, rect[4]))
+            end
+
+            local preview3DEdges = {
+                {1, 5}, {2, 6}, {3, 7}, {4, 8},
+                {1, 3}, {2, 4}, {5, 7}, {6, 8},
+                {1, 2}, {3, 4}, {5, 6}, {7, 8},
+            }
+            for index, edge in ipairs(preview3DEdges) do
+                local line = preview3DLines[index]
+                local fromPoint, toPoint = projectedPreviewCorners[edge[1]], projectedPreviewCorners[edge[2]]
+                if fromPoint and toPoint then
+                    local dx, dy = toPoint.X - fromPoint.X, toPoint.Y - fromPoint.Y
+                    local length = math.sqrt(dx * dx + dy * dy)
+                    line.Position = UDim2.fromOffset(
+                        (fromPoint.X + toPoint.X) * 0.5 - left,
+                        (fromPoint.Y + toPoint.Y) * 0.5 - top
+                    )
+                    line.Size = UDim2.fromOffset(lineThickness, math.max(1, length))
+                    line.Rotation = math.deg(math.atan2(-dx, dy))
+                    line.Visible = VFX.BoxStyle == "Box3D"
+                else
+                    line.Visible = false
+                end
+            end
+
             for _, element in pairs(previewElements) do
                 if element and element.Parent then element.Visible = true end
             end
@@ -11583,12 +12665,17 @@ end)()
             description.DepthScale = 1
             description.HeadScale = 1
 
+            local localCharacter = LocalPlayer.Character
+            local localHumanoid = localCharacter and localCharacter:FindFirstChildOfClass("Humanoid")
+            local preferredRigType = localHumanoid and localHumanoid.RigType or Enum.HumanoidRigType.R15
+            local fallbackRigType = preferredRigType == Enum.HumanoidRigType.R15
+                and Enum.HumanoidRigType.R6 or Enum.HumanoidRigType.R15
             local ok, loadedModel = pcall(function()
-                return Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R15)
+                return Players:CreateHumanoidModelFromDescriptionAsync(description, preferredRigType)
             end)
-            if (not ok or not loadedModel) then
+            if not ok or not loadedModel then
                 ok, loadedModel = pcall(function()
-                    return Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R6)
+                    return Players:CreateHumanoidModelFromDescriptionAsync(description, fallbackRigType)
                 end)
             end
             pcall(function() description:Destroy() end)
@@ -11598,7 +12685,7 @@ end)()
                 return
             end
 
-            loadedModel.Name = "BaconPreview"
+            loadedModel.Name = "Bacon"
             loadedModel:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
             -- Rebuild classic hair/hat weld offsets from the matching Head/Handle attachments.
             -- This is idempotent and avoids stale accessory weld offsets in ViewportFrame rigs.
@@ -11637,7 +12724,9 @@ end)()
             end
             for _, object in ipairs(loadedModel:GetDescendants()) do
                 if object:IsA("BasePart") then
-                    object.Anchored = true
+                    -- Anchor only the root. Anchoring every limb freezes the Bacon
+                    -- in its bind pose and makes the preview skeleton unlike live ESP.
+                    object.Anchored = object.Name == "HumanoidRootPart"
                     object.CanCollide = false
                     object.CanTouch = false
                     object.CanQuery = false
@@ -11656,14 +12745,65 @@ end)()
             baconModel:Destroy()
             baconModel = loadedModel
             baconModel.Parent = previewWorld
-            previewChams.Adornee = baconModel
-            previewGlowInner.Adornee = baconModel
-            previewGlowOuter.Adornee = baconModel
+            baconBasePivot = baconModel:GetPivot()
+            baconRotation = 0
+            baconPitch = 0
 
+            -- Match the live character's idle pose when its Animate script exposes
+            -- an idle asset. Fall back to Roblox's standard idle for this rig.
+            local previewHumanoid = baconModel:FindFirstChildOfClass("Humanoid")
+            local previewAnimator = previewHumanoid and previewHumanoid:FindFirstChildOfClass("Animator")
+            if previewHumanoid and not previewAnimator then
+                previewAnimator = Instance.new("Animator")
+                previewAnimator.Parent = previewHumanoid
+            end
+            local liveAnimate = localCharacter and localCharacter:FindFirstChild("Animate")
+            local liveIdleFolder = liveAnimate and liveAnimate:FindFirstChild("idle")
+            local liveIdleId
+            if liveIdleFolder then
+                local idleAssets = {}
+                for _, object in ipairs(liveIdleFolder:GetDescendants()) do
+                    if object:IsA("Animation") and object.AnimationId ~= "" then
+                        table.insert(idleAssets, object)
+                    end
+                end
+                table.sort(idleAssets, function(a, b) return a.Name < b.Name end)
+                if idleAssets[1] then liveIdleId = idleAssets[1].AnimationId end
+            end
+            local fallbackIdleId = previewHumanoid and previewHumanoid.RigType == Enum.HumanoidRigType.R6
+                and "rbxassetid://180435571" or "rbxassetid://507766666"
+            local idleIds = {}
+            if liveIdleId then table.insert(idleIds, liveIdleId) end
+            if not liveIdleId or liveIdleId ~= fallbackIdleId then table.insert(idleIds, fallbackIdleId) end
+            if previewAnimator then
+                for _, animationId in ipairs(idleIds) do
+                    local animation = Instance.new("Animation")
+                    animation.Name = "SiriusESPPreviewIdle"
+                    animation.AnimationId = animationId
+                    animation.Parent = baconModel
+                    local trackOk, track = pcall(function()
+                        return previewAnimator:LoadAnimation(animation)
+                    end)
+                    if trackOk and track then
+                        track.Priority = Enum.AnimationPriority.Idle
+                        track.Looped = true
+                        local playOk = pcall(function() track:Play(0.18, 1, 1) end)
+                        if playOk then
+                            previewIdleAnimation = animation
+                            previewIdleTrack = track
+                            break
+                        end
+                        pcall(function() track:Destroy() end)
+                    end
+                    animation:Destroy()
+                end
+            end
+            -- Let the first idle pose reach Motor6D transforms before framing the avatar.
+            task.wait(0.12)
             local modelCF, modelSize = baconModel:GetBoundingBox()
             local target = modelCF.Position + Vector3.new(0, modelSize.Y * 0.025, 0)
             local fov = math.rad(previewCamera.FieldOfView)
-            local distance = (modelSize.Y * 0.5) / math.max(math.tan(fov * 0.5), 0.1) * 1.28
+            local distance = (modelSize.Y * 0.5) / math.max(math.tan(fov * 0.5), 0.1) * 1.45
             previewCamera.CFrame = CFrame.new(target + Vector3.new(0, 0, distance), target)
             previewCamera.Focus = CFrame.new(target)
             task.wait(0.12)
@@ -11673,40 +12813,74 @@ end)()
             end
         end)
 
+        previewPoseConnection = RunService.RenderStepped:Connect(function(dt)
+            if not previewIdleTrack or not previewIdleTrack.IsPlaying then return end
+            previewPoseAccumulator += math.min(dt or 0, 0.1)
+            if previewPoseAccumulator < (1 / 30) then return end
+            previewPoseAccumulator %= (1 / 30)
+            if preview and preview.Parent and applyProjectedPreviewLayout then
+                -- Keep box, head marker, name and skeleton on the same animated pose.
+                applyProjectedPreviewLayout(false)
+            end
+        end)
+        OnUnload(function()
+            if previewPoseConnection then
+                pcall(function() previewPoseConnection:Disconnect() end)
+                previewPoseConnection = nil
+            end
+            if previewIdleTrack then
+                pcall(function() previewIdleTrack:Stop(0.1) previewIdleTrack:Destroy() end)
+                previewIdleTrack = nil
+            end
+            if previewIdleAnimation then
+                pcall(function() previewIdleAnimation:Destroy() end)
+                previewIdleAnimation = nil
+            end
+        end)
+
         local previewAsSuspect = false
         refreshPreview = function()
             local previewColors = previewAsSuspect and {
-                Box = ESPColors.Suspect, Head = ESPColors.Suspect, Health = ESPColors.Suspect,
-                Distance = ESPColors.Suspect, Tracer = ESPColors.Suspect, Name = ESPColors.Suspect,
+                Box = ESPColors.Suspect, Head = ESPColors.Suspect, Skeleton = ESPColors.Suspect,
+                Health = ESPColors.Suspect, Distance = ESPColors.Suspect,
+                Tracer = ESPColors.Suspect, Name = ESPColors.Suspect,
             } or ESPColors
             previewBoxStroke.Color = previewColors.Box
+            previewBoxStroke.Thickness = ESPBoxThickness
+            previewBoxStroke.Transparency = VFX.BoxStyle == "Box2D" and 0.08 or 1
+            for _, line in ipairs(previewCornerLines) do
+                line.BackgroundColor3 = previewColors.Box
+                line.Visible = VFX.BoxStyle == "Corners"
+            end
+            for _, line in ipairs(preview3DLines) do
+                line.BackgroundColor3 = previewColors.Box
+                -- Geometry visibility is assigned by the projection pass.
+                if VFX.BoxStyle ~= "Box3D" then line.Visible = false end
+            end
             previewHead.BackgroundColor3 = previewColors.Head
+            previewHeadStroke.Color = previewColors.Head
+            previewHeadStroke.Thickness = ESPHeadOutlineThickness
+            for _, line in ipairs(previewSkeletonLines) do
+                line.BackgroundColor3 = previewColors.Skeleton or Color3.new(1, 1, 1)
+            end
             previewHealth.BackgroundColor3 = Color3.new(1, 1, 1)
-            previewHealthText.Text = "82/100"
+            previewHealthText.Text = "82"
             previewHealthText.TextColor3 = Color3.fromRGB(245, 247, 252)
             previewHealthText.Visible = VFX.HealthText ~= false
             previewDistance.TextColor3 = previewColors.Distance
             previewTracer.BackgroundColor3 = previewColors.Tracer
             previewName.TextColor3 = previewColors.Name
-            previewChams.FillColor = ESPColors.ChamsFill
-            previewChams.OutlineColor = ESPColors.ChamsOutline
-            previewChams.FillTransparency = ESPChamsFillEnabled and ESPChamsFillTransparency or 1
-            previewChams.OutlineTransparency = ESPChamsOutlineEnabled and ESPChamsOutlineTransparency or 1
-            local previewFill = ESPChamsFillEnabled and ESPChamsStyle ~= "Outline" and ESPChamsStyle ~= "Glow"
             local previewOutline = ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat"
-            previewChams.FillTransparency = previewFill and ESPChamsFillTransparency or 1
-            previewChams.OutlineTransparency = previewOutline and ESPChamsOutlineTransparency or 1
-            previewChams.DepthMode = ESPChamsDepthMode()
-            previewChams.Enabled = VFX.Chams
             local previewGlow = ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
-            previewGlowInner.Enabled = VFX.Chams and previewGlow
-            previewGlowOuter.Enabled = VFX.Chams and previewGlow
-            previewGlowInner.OutlineColor = ESPColors.ChamsFill
-            previewGlowOuter.OutlineColor = ESPColors.ChamsFill
-            previewGlowInner.OutlineTransparency = 0.68 - ESPChamsGlowIntensity * 0.42
-            previewGlowOuter.OutlineTransparency = 0.88 - ESPChamsGlowIntensity * 0.28
-            previewGlowInner.DepthMode = ESPChamsDepthMode()
-            previewGlowOuter.DepthMode = ESPChamsDepthMode()
+            local previewOutlineColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsOutline
+            local previewGlowColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsFill
+            previewChamsOutlineStroke.Color = previewOutlineColor
+            previewChamsOutlineStroke.Thickness = previewOutline and 2 or 1
+            previewChamsOutlineStroke.Transparency = previewOutline and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
+            previewChamsGlowStroke.Color = previewGlowColor
+            previewChamsGlowStroke.Transparency = previewGlow and (0.88 - ESPChamsGlowIntensity * 0.30) or 1
+            previewChamsOutlineFrame.Visible = VFX.Chams and (previewOutline or previewGlow)
+            previewChamsGlowFrame.Visible = VFX.Chams and previewGlow
         end
 
         UI_TABS.ESP:Toggle("Показать цвет подозрительного игрока (только пример)", false, function(on)
@@ -11715,6 +12889,7 @@ end)()
         end)
 
         local function persistPreviewLayout()
+            if dragState and dragState.mode == "rotate" then return end
             if dragState and dragState.key then
                 local key = dragState.key
                 local current = previewElements[key] and previewElements[key].Position
@@ -11741,6 +12916,18 @@ end)()
             if not isMouse and not isTouch then return end
 
             local delta = input.Position - dragState.startInput
+            if dragState.key == "box" and dragState.mode == "rotate"
+                and dragState.startRotation ~= nil and dragState.startPitch ~= nil
+                and baconBasePivot and baconModel and baconModel.Parent then
+                -- Dragging the Bacon/box rotates the avatar around its fixed pivot.
+                -- It never translates the model through the preview viewport.
+                baconRotation = (dragState.startRotation + delta.X * 0.65) % 360
+                baconPitch = math.clamp(dragState.startPitch + delta.Y * 0.35, -55, 55)
+                baconModel:PivotTo(baconBasePivot
+                    * CFrame.Angles(math.rad(baconPitch), math.rad(baconRotation), 0))
+                applyProjectedPreviewLayout(false)
+                return
+            end
             local maxX = math.max(0, preview.AbsoluteSize.X - dragState.object.AbsoluteSize.X)
             local maxY = math.max(0, preview.AbsoluteSize.Y - dragState.object.AbsoluteSize.Y - 20)
             local x = math.clamp(dragState.startPosition.X.Offset + delta.X, 0, maxX)
@@ -11763,6 +12950,7 @@ end)()
                 or (dragState.touch and input == dragState.touch) then
                 persistPreviewLayout()
                 dragState = nil
+                applyProjectedPreviewLayout(false)
             end
         end))
 
@@ -11781,7 +12969,8 @@ end)()
         local colorTargets = {
             {key = "Tracer", label = "Линии"},
             {key = "Box", label = "Коробки"},
-            {key = "Head", label = "Точки головы"},
+            {key = "Head", label = "Обводка головы"},
+            {key = "Skeleton", label = "Скелет"},
             {key = "Name", label = "Ники"},
             {key = "Health", label = "HP"},
             {key = "Distance", label = "Дистанция"},
@@ -11797,12 +12986,12 @@ end)()
         UI_TABS.ESP.Order += 1
         local targetGrid = New("Frame", {
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            Size = UDim2.new(1, 0, 0, 102), LayoutOrder = UI_TABS.ESP.Order,
+            Size = UDim2.new(1, 0, 0, isMobile and 258 or 138), LayoutOrder = UI_TABS.ESP.Order,
         }, paletteContainer)
         New("UIGridLayout", {
-            CellSize = UDim2.new(0.333, -7, 0, 30),
+            CellSize = isMobile and UDim2.new(0.5, -5, 0, 38) or UDim2.new(0.333, -7, 0, 30),
             CellPadding = UDim2.new(0, 7, 0, 6),
-            FillDirectionMaxCells = 3,
+            FillDirectionMaxCells = isMobile and 2 or 3,
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, targetGrid)
         local function refreshTargetButtons()
@@ -11849,12 +13038,12 @@ end)()
         UI_TABS.ESP.Order += 1
         local paletteGrid = New("Frame", {
             BackgroundTransparency = 1, BorderSizePixel = 0,
-            Size = UDim2.new(1, 0, 0, 66), LayoutOrder = UI_TABS.ESP.Order,
+            Size = UDim2.new(1, 0, 0, isMobile and 132 or 66), LayoutOrder = UI_TABS.ESP.Order,
         }, paletteContainer)
         New("UIGridLayout", {
-            CellSize = UDim2.new(0.166, -7, 0, 28),
+            CellSize = isMobile and UDim2.new(0.25, -7, 0, 38) or UDim2.new(0.166, -7, 0, 28),
             CellPadding = UDim2.new(0, 7, 0, 7),
-            FillDirectionMaxCells = 6,
+            FillDirectionMaxCells = isMobile and 4 or 6,
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, paletteGrid)
         for index, entry in ipairs(palette) do
@@ -11928,12 +13117,12 @@ end)()
             applyProjectedPreviewLayout(false)
         end, 0)
         healthThicknessSlider.OnRelease = SaveConfig
-        local headRadiusSlider = UI_TABS.ESP:Slider("Размер точки над головой", 2, 14, ESPHeadDotRadius, function(v)
-            ESPHeadDotRadius = v
-            Config.ESPHeadDotRadius = v
-            applyProjectedPreviewLayout(false)
+        local headOutlineSlider = UI_TABS.ESP:Slider("Толщина обводки головы", 1, 5, ESPHeadOutlineThickness, function(v)
+            ESPHeadOutlineThickness = v
+            Config.ESPHeadOutlineThickness = v
+            if refreshPreview then refreshPreview() end
         end, 0)
-        headRadiusSlider.OnRelease = SaveConfig
+        headOutlineSlider.OnRelease = SaveConfig
         local nameSizeSlider = UI_TABS.ESP:Slider("Размер ника", 10, 22, ESPNameTextSize, function(v)
             ESPNameTextSize = v
             Config.ESPNameTextSize = v
@@ -12573,19 +13762,104 @@ end)
 end)()
 -- ==================== FUN MODULE ====================
 ;(function()
-UI_TABS.Fun:Section("Скрипты")
-UI_TABS.Fun:Script("Homelander", "https://raw.githubusercontent.com/giobolqv1/homelander-by-GioBolqv1-/refs/heads/main/homelander.lua")
-UI_TABS.Fun:Script("Invincible", "https://raw.githubusercontent.com/giobolqv1/invincible-characters-animations-by-GioBolqv1-/refs/heads/main/universal.lua")
-UI_TABS.Fun:Script("Roblox Egor", "https://scriptblox.com/raw/Universal-Script-FE-Egor-script-can-customize-48846")
-UI_TABS.Fun:Button("C00lGUI (by vtd)", function()
-    local ok, err = pcall(RunUrl, "C00lGUI", "https://scriptblox.com/raw/Universal-Script-C00lgui-by-vtd-beta-231042")
-    if not ok then
-        warn("[ScriptHub] C00lGUI: " .. tostring(err))
-        Notify("C00lGUI недоступен", "Внешний скрипт не загрузился. Открыл встроенные функции (Fly, гравитация, TP).", 5, true)
-        SelectTab("Movement")
-    end
-end)
+UI_TABS.Fun:Section("Собственные локальные эффекты Sirius")
+local heroAuraEnabled = false
+local heroAuraCharacterConnection
 
+local function clearHeroAura(character)
+    local target = character or LocalPlayer.Character
+    if not target then return end
+    for _, object in ipairs(target:GetDescendants()) do
+        if object.Name == "SiriusHeroAuraHighlight"
+            or object.Name == "SiriusHeroAuraTrail"
+            or object.Name == "SiriusHeroAuraTop"
+            or object.Name == "SiriusHeroAuraBottom"
+            or object.Name == "SiriusHeroAuraLight" then
+            pcall(function() object:Destroy() end)
+        end
+    end
+end
+
+local function applyHeroAura(character)
+    if not heroAuraEnabled or not character then return end
+    clearHeroAura(character)
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "SiriusHeroAuraHighlight"
+    highlight.FillColor = Color3.fromRGB(80, 155, 255)
+    highlight.OutlineColor = Color3.fromRGB(190, 225, 255)
+    highlight.FillTransparency = 0.72
+    highlight.OutlineTransparency = 0.08
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = character
+
+    local top = Instance.new("Attachment")
+    top.Name = "SiriusHeroAuraTop"
+    top.Position = Vector3.new(0, 1.2, 0)
+    top.Parent = root
+
+    local bottom = Instance.new("Attachment")
+    bottom.Name = "SiriusHeroAuraBottom"
+    bottom.Position = Vector3.new(0, -1.2, 0)
+    bottom.Parent = root
+
+    local trail = Instance.new("Trail")
+    trail.Name = "SiriusHeroAuraTrail"
+    trail.Attachment0 = top
+    trail.Attachment1 = bottom
+    trail.Color = ColorSequence.new(
+        Color3.fromRGB(85, 165, 255),
+        Color3.fromRGB(190, 225, 255)
+    )
+    trail.Transparency = NumberSequence.new(0.12, 1)
+    trail.Lifetime = 0.45
+    trail.LightEmission = 0.85
+    trail.MinLength = 0.08
+    trail.Parent = root
+
+    local light = Instance.new("PointLight")
+    light.Name = "SiriusHeroAuraLight"
+    light.Color = Color3.fromRGB(105, 175, 255)
+    light.Brightness = 0.7
+    light.Range = 10
+    light.Parent = root
+end
+
+local function setHeroAuraEnabled(enabled)
+    heroAuraEnabled = enabled == true
+    if heroAuraCharacterConnection then
+        pcall(function() heroAuraCharacterConnection:Disconnect() end)
+        heroAuraCharacterConnection = nil
+    end
+
+    if not heroAuraEnabled then
+        clearHeroAura()
+        Notify("Hero Aura", "Локальный эффект выключен", 2)
+        return
+    end
+
+    applyHeroAura(LocalPlayer.Character)
+    heroAuraCharacterConnection = LocalPlayer.CharacterAdded:Connect(function(character)
+        task.defer(function()
+            if heroAuraEnabled then applyHeroAura(character) end
+        end)
+    end)
+    Notify("Hero Aura", "Локальный визуальный эффект включён", 2)
+end
+
+UI_TABS.Fun:Toggle("Hero Aura · локально", false, setHeroAuraEnabled)
+UI_TABS.Fun:Button("Открыть инструменты движения", function() SelectTab("Movement") end, true)
+UI_TABS.Fun:Button("Открыть эмоции и анимации", function() SelectTab("Player") end, true)
+OnUnload(function()
+    heroAuraEnabled = false
+    if heroAuraCharacterConnection then
+        pcall(function() heroAuraCharacterConnection:Disconnect() end)
+        heroAuraCharacterConnection = nil
+    end
+    clearHeroAura()
+end)
 
 -- Локальные развлекательные эффекты (не влияют на других игроков)
 UI_TABS.Fun:Section("Локальные эффекты")
@@ -13158,7 +14432,6 @@ OnUnload(function()
     blockGamePassPrompts = false
 end)
 
-UI_TABS.Misc:Section("Локальные настройки")
 UI_TABS.Misc:Section("Защита от простоя")
 local miscAfkConn = nil
 UI_TABS.Misc:Toggle("Anti-AFK (не отключать за бездействие)", false, function(on)
@@ -13905,7 +15178,7 @@ end)
 
 end)()
 -- ==================== PLAYER: 15 ДОПОЛНИТЕЛЬНЫХ ФУНКЦИЙ ====================
-do
+;(function()
 UI_TABS.Player:Section("Диагностика персонажа")
 UI_TABS.Player:Button("Скопировать текущие координаты", function()
     local root = GetRoot()
@@ -14184,7 +15457,7 @@ UI_TABS.Player:Button("Сбросить локальные визуальные 
 end)
 
 
-end
+end)()
 -- ==================== PLAYER MODULE: ДОПОЛНИТЕЛЬНЫЕ ФУНКЦИИ ====================
 ;(function()
 
@@ -14996,15 +16269,340 @@ end, 1)
 end)()
 -- ==================== UTILITY MODULE ====================
 ;(function()
-UI_TABS.Utility:Section("Скрипты")
+UI_TABS.Utility:Section("Внешние инструменты")
 UI_TABS.Utility:Script("Infinite Yield", "https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
 UI_TABS.Utility:Script("Dex++ Explorer", "https://github.com/AZYsGithub/DexPlusPlus/releases/latest/download/out.lua")
-UI_TABS.Utility:Script("Spectate GUI", "https://raw.githubusercontent.com/puchpi/spectator/refs/heads/main/puchpiSpectator.lua")
-UI_TABS.Utility:Script("Anti-AFK (внешний)", "https://obj.wearedevs.net/69322/scripts/Simple%20Anti-AFK%20Script.lua")
-UI_TABS.Utility:Script("Invisible", "https://scriptblox.com/raw/Universal-Script-FE-INVISIBLE-20021")
-UI_TABS.Utility:Script("Music GUI", "https://pastebin.com/raw/Aje4JLJa")
 
-UI_TABS.Utility:Section("Свой скрипт")
+UI_TABS.Utility:Section("Командная консоль Sirius")
+UI_TABS.Utility:Label("Нативные команды без loadstring и удалённого кода: help, speed, jump, gravity, fov, tp, pos, sit, stand, reset.")
+local siriusCommandText = ""
+local siriusCommandDefaultGravity = workspace.Gravity
+UI_TABS.Utility:Input("Команда", "help / speed 32 / fov 90", function(value)
+    siriusCommandText = tostring(value or "")
+end)
+UI_TABS.Utility:Button("Выполнить команду", function()
+    local arguments = {}
+    for token in string.gmatch(siriusCommandText, "%S+") do
+        table.insert(arguments, token)
+    end
+    local command = string.lower(arguments[1] or "")
+    local humanoid, root = GetHum(), GetRoot()
+    local function readNumber(index, minimum, maximum, label)
+        local number = tonumber(arguments[index])
+        if not number or number < minimum or number > maximum then
+            Notify("Sirius Console", label .. ": допустимо " .. tostring(minimum) .. "–" .. tostring(maximum), 3, true)
+            return nil
+        end
+        return number
+    end
+
+    if command == "help" then
+        Notify("Sirius Console", "speed 16–200 · jump 0–300 · gravity 0–400 · fov 30–120 · tp x y z · pos · sit · stand · reset", 6)
+    elseif command == "speed" then
+        local value = readNumber(2, 16, 200, "WalkSpeed")
+        if value and humanoid then humanoid.WalkSpeed = value end
+    elseif command == "jump" then
+        local value = readNumber(2, 0, 300, "Jump")
+        if value and humanoid then
+            if humanoid.UseJumpPower then humanoid.JumpPower = value else humanoid.JumpHeight = value end
+        end
+    elseif command == "gravity" then
+        local value = readNumber(2, 0, 400, "Gravity")
+        if value then workspace.Gravity = value end
+    elseif command == "fov" then
+        local value = readNumber(2, 30, 120, "FOV")
+        local camera = workspace.CurrentCamera
+        if value and camera then camera.FieldOfView = value end
+    elseif command == "tp" then
+        local x, y, z = tonumber(arguments[2]), tonumber(arguments[3]), tonumber(arguments[4])
+        if root and x and y and z and math.abs(x) <= 100000 and math.abs(y) <= 100000 and math.abs(z) <= 100000 then
+            root.CFrame = CFrame.new(x, y, z)
+        else
+            Notify("Sirius Console", "Формат: tp X Y Z", 3, true)
+        end
+    elseif command == "pos" then
+        if root then
+            local position = root.Position
+            Notify("Координаты", string.format("%.1f, %.1f, %.1f", position.X, position.Y, position.Z), 4)
+        else
+            Notify("Sirius Console", "Персонаж не найден", 3, true)
+        end
+    elseif command == "sit" then
+        if humanoid then humanoid.Sit = true end
+    elseif command == "stand" then
+        if humanoid then humanoid.Sit = false end
+    elseif command == "reset" then
+        if humanoid then
+            humanoid.WalkSpeed = 16
+            if humanoid.UseJumpPower then humanoid.JumpPower = 50 else humanoid.JumpHeight = 7.2 end
+        end
+        workspace.Gravity = siriusCommandDefaultGravity
+        if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = 70 end
+        Notify("Sirius Console", "Базовые параметры восстановлены", 2)
+    elseif command ~= "" then
+        Notify("Sirius Console", "Неизвестная команда. Введи help.", 3, true)
+    end
+end, true)
+
+UI_TABS.Utility:Section("Sirius Explorer · только просмотр")
+UI_TABS.Utility:Label("Встроенный обозреватель объектов: просмотр и поиск по иерархии, без изменения объектов.")
+local siriusExplorerOverlay
+
+local function closeSiriusExplorer()
+    if siriusExplorerOverlay then
+        pcall(function() siriusExplorerOverlay:Destroy() end)
+        siriusExplorerOverlay = nil
+    end
+end
+
+local function openSiriusExplorer()
+    closeSiriusExplorer()
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+    local panelWidth = math.min(560, math.max(270, viewport.X - 18))
+    local panelHeight = math.min(470, math.max(300, viewport.Y - 22))
+    siriusExplorerOverlay = New("Frame", {
+        Name = "SiriusExplorerOverlay",
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.38,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 950,
+    }, ScreenGui)
+
+    local card = New("Frame", {
+        Name = "SiriusExplorer",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(panelWidth, panelHeight),
+        BackgroundColor3 = Theme.Background,
+        BorderSizePixel = 0,
+        ZIndex = 951,
+    }, siriusExplorerOverlay)
+    Round(card, 12)
+
+    New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(12, 7),
+        Size = UDim2.new(1, -92, 0, 28),
+        Font = Enum.Font.GothamBold,
+        Text = "SIRIUS EXPLORER",
+        TextColor3 = Theme.Text,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 952,
+    }, card)
+
+    local closeButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -38, 0, 7),
+        Size = UDim2.fromOffset(28, 25),
+        Text = "×",
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        ZIndex = 953,
+    }, card)
+    Round(closeButton, 7)
+    closeButton.MouseButton1Click:Connect(closeSiriusExplorer)
+
+    local rootBar = New("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(10, 39),
+        Size = UDim2.new(1, -20, 0, 25),
+        ZIndex = 952,
+    }, card)
+    local rootLayout = New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 4),
+    }, rootBar)
+
+    local pathStack = {workspace}
+    local currentObject = workspace
+    local pathLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(12, 68),
+        Size = UDim2.new(1, -24, 0, 18),
+        Font = Enum.Font.Code,
+        Text = "Workspace",
+        TextColor3 = Theme.SubText,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 952,
+    }, card)
+
+    local searchBox = New("TextBox", {
+        BackgroundColor3 = Theme.Top,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(10, 89),
+        Size = UDim2.new(1, -20, 0, 27),
+        Font = Enum.Font.Gotham,
+        Text = "",
+        PlaceholderText = "Поиск среди текущих дочерних объектов...",
+        TextColor3 = Theme.Text,
+        PlaceholderColor3 = Theme.SubText,
+        TextSize = 9,
+        ClearTextOnFocus = false,
+        ZIndex = 952,
+    }, card)
+    Round(searchBox, 6)
+
+    local objectList = New("ScrollingFrame", {
+        BackgroundColor3 = Theme.Top,
+        BackgroundTransparency = 0.12,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(10, 122),
+        Size = UDim2.new(1, -20, 1, -164),
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollBarThickness = 4,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 952,
+    }, card)
+    Round(objectList, 7)
+    local objectLayout = New("UIListLayout", {
+        SortOrder = Enum.SortOrder.Name,
+        Padding = UDim.new(0, 3),
+    }, objectList)
+
+    local infoLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 12, 1, -35),
+        Size = UDim2.new(1, -24, 0, 25),
+        Font = Enum.Font.Code,
+        Text = "Выбери объект для просмотра или открой его дочерние элементы.",
+        TextColor3 = Theme.SubText,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 953,
+    }, card)
+
+    local function refreshExplorer()
+        if not card.Parent then return end
+        for _, child in ipairs(objectList:GetChildren()) do
+            if child:IsA("GuiButton") then child:Destroy() end
+        end
+
+        local success, children = pcall(function() return currentObject:GetChildren() end)
+        if not success or type(children) ~= "table" then children = {} end
+        table.sort(children, function(a, b) return a.Name:lower() < b.Name:lower() end)
+
+        local query = string.lower(searchBox.Text or "")
+        local shown = 0
+        for _, child in ipairs(children) do
+            local name = tostring(child.Name)
+            if query == "" or string.find(string.lower(name), query, 1, true)
+                or string.find(string.lower(child.ClassName), query, 1, true) then
+                shown += 1
+                if shown > 140 then break end
+                local childCount = 0
+                pcall(function() childCount = #child:GetChildren() end)
+                local row = New("TextButton", {
+                    BackgroundColor3 = Theme.Element,
+                    BackgroundTransparency = 0.08,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, -8, 0, 25),
+                    Font = Enum.Font.Gotham,
+                    Text = (childCount > 0 and "› " or "  ") .. name .. "   ·   " .. child.ClassName .. "   [" .. tostring(childCount) .. "]",
+                    TextColor3 = Theme.Text,
+                    TextSize = 9,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    ZIndex = 953,
+                }, objectList)
+                Round(row, 5)
+                row.MouseButton1Click:Connect(function()
+                    if childCount > 0 then
+                        table.insert(pathStack, child)
+                        currentObject = child
+                        refreshExplorer()
+                    else
+                        local fullName = child.Name
+                        pcall(function() fullName = child:GetFullName() end)
+                        infoLabel.Text = fullName .. "  ·  " .. child.ClassName
+                    end
+                end)
+            end
+        end
+        local fullPath = "Instance"
+        pcall(function() fullPath = currentObject:GetFullName() end)
+        pathLabel.Text = fullPath
+        if shown == 0 then
+            infoLabel.Text = "Объекты не найдены."
+        else
+            infoLabel.Text = tostring(shown) .. " объектов · максимум 140 строк отображения"
+        end
+    end
+
+    local backButton = New("TextButton", {
+        BackgroundColor3 = Theme.Element,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -104, 0, 7),
+        Size = UDim2.fromOffset(58, 25),
+        Text = "Назад",
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 9,
+        ZIndex = 953,
+    }, card)
+    Round(backButton, 7)
+    backButton.MouseButton1Click:Connect(function()
+        if #pathStack > 1 then
+            table.remove(pathStack)
+            currentObject = pathStack[#pathStack]
+            refreshExplorer()
+        end
+    end)
+
+    local rootEntries = {
+        {Name = "Workspace", Object = workspace},
+        {Name = "Players", Object = Players},
+        {Name = "Lighting", Object = Lighting},
+        {Name = "Replicated", Object = game:GetService("ReplicatedStorage")},
+    }
+    for index, entry in ipairs(rootEntries) do
+        local rootButton = New("TextButton", {
+            BackgroundColor3 = Theme.Element,
+            BorderSizePixel = 0,
+            Size = UDim2.new(0.25, -4, 1, 0),
+            LayoutOrder = index,
+            Text = entry.Name,
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 8,
+            ZIndex = 953,
+        }, rootBar)
+        Round(rootButton, 5)
+        rootButton.MouseButton1Click:Connect(function()
+            currentObject = entry.Object
+            pathStack = {entry.Object}
+            searchBox.Text = ""
+            refreshExplorer()
+        end)
+    end
+
+    searchBox.FocusLost:Connect(refreshExplorer)
+    objectLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        objectList.CanvasSize = UDim2.new(0, 0, 0, objectLayout.AbsoluteContentSize.Y + 8)
+    end)
+    refreshExplorer()
+end
+
+UI_TABS.Utility:Button("Открыть Sirius Explorer", openSiriusExplorer, true)
+OnUnload(closeSiriusExplorer)
+
+UI_TABS.Utility:Section("Встроенные аналоги других инструментов")
+UI_TABS.Utility:Label("Spectate находится ниже на этой вкладке. Anti-AFK — во вкладке Misc, локальная невидимость — Player, музыка — Extras.")
+UI_TABS.Utility:Button("Открыть инструменты движения", function() SelectTab("Movement") end, true)
+UI_TABS.Utility:Button("Открыть настройки персонажа", function() SelectTab("Player") end, true)
+UI_TABS.Utility:Button("Открыть музыку", function() SelectTab("Extras") end, true)
+UI_TABS.Utility:Button("Открыть защиту от простоя", function() SelectTab("Misc") end, true)
+
+UI_TABS.Utility:Section("Собственные скрипты (опционально)")
 local customUrl = ""
 UI_TABS.Utility:Input("Ссылка (raw)", "https://...", function(t) customUrl = t end)
 UI_TABS.Utility:Button("Запустить по ссылке", function()
@@ -18277,7 +19875,7 @@ end)()
 local hiddenTabToggles = {}
 UI_TABS.Settings:Section("Обновления")
 UI_TABS.Settings:Button("Проверить обновления GitHub", function()
-    local env = (getgenv and getgenv()) or _G
+    local env = (ExecutorEnv) or _G
     local checker = env and env.SiriusCheckUpdates
     if type(checker) == "function" then
         task.spawn(checker)
@@ -18296,7 +19894,7 @@ local updateIntervals = {
     {label = "30 минут", seconds = 1800},
     {label = "1 час", seconds = 3600},
 }
-local updateEnv = (getgenv and getgenv()) or _G
+local updateEnv = (ExecutorEnv) or _G
 local configuredInterval = math.clamp(tonumber(Config.AutoUpdateInterval) or 120, 0, 3600)
 local selectedIntervalIndex = 2
 for i, option in ipairs(updateIntervals) do
@@ -18840,6 +20438,20 @@ local menuAnimationNames = {
     fade = "Плавное появление",
     none = "Без анимации",
 }
+UI_TABS.Settings:Section("Режим анимаций")
+local animationProfileControl = UI_TABS.Settings:SegmentedControl("Профиль анимаций", {
+    {id = "smooth", label = VisualText("Плавный · Smooth", "Smooth")},
+    {id = "snappy", label = VisualText("Чёткий · Snappy", "Snappy")},
+    {id = "minimal", label = VisualText("Минимальный · Minimal", "Minimal")},
+}, Config.MenuAnimationMode, function(value)
+    Config.MenuAnimationMode = value
+    SaveConfig()
+    Notify("Режим анимаций", value == "smooth" and "Плавный" or (value == "snappy" and "Чёткий" or "Минимальный"), 2, true)
+end)
+UI_TABS.Settings:Label(VisualText(
+    "Smooth — плавные переходы. Snappy — быстрые и отзывчивые. Minimal — короткое появление без эффектов раскрытия.",
+    "Smooth — fluid transitions. Snappy — fast and responsive. Minimal — short fade with reduced motion."
+))
 local menuAnimationOrder = {"book", "zoom", "slide", "fade", "none"}
 local menuAnimationControl
 local function updateMenuAnimationButton()
@@ -18894,14 +20506,102 @@ local sW = UI_TABS.Settings:Slider("Ширина меню", menuWidthMinimum,
     Config.MenuWidth = frameWidth
     Tween(MainFrame, 0.18, {Size = UDim2.new(0, frameWidth, 0, MainFrame.Size.Y.Offset)})
 end)
-sW.OnRelease = function() SaveConfig() ClampFrameToScreen(MainFrame) end
+sW.OnRelease = function()
+    if isMobile then
+        mobilePreferredWidth = frameWidth
+        mobileWidthAutoFit = frameWidth >= mobileMaxWidth - 2
+    end
+    SaveConfig()
+    ClampFrameToScreen(MainFrame)
+end
 local sH = UI_TABS.Settings:Slider("Высота меню", isMobile and mobileMinHeight or 340,
     isMobile and mobileMaxHeight or desktopBounds.maxHeight, frameHeight, function(v)
     frameHeight = math.floor(v)
     Config.MenuHeight = frameHeight
     if not minimized then Tween(MainFrame, 0.18, {Size = UDim2.new(0, frameWidth, 0, frameHeight)}) end
 end)
-sH.OnRelease = function() SaveConfig() ClampFrameToScreen(MainFrame) end
+sH.OnRelease = function()
+    if isMobile then
+        local viewportHeight = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or bootViewport.Y
+        mobilePreferredHeightRatio = frameHeight / math.max(viewportHeight, 1)
+    end
+    SaveConfig()
+    ClampFrameToScreen(MainFrame)
+end
+
+if isMobile then
+    local mobileViewportConn
+    local mobileCameraConn
+
+    local function refreshMobileViewport()
+        local camera = workspace.CurrentCamera
+        if not camera or not MainFrame or not MainFrame.Parent then return end
+        local viewport = camera.ViewportSize
+        if viewport.X < 160 or viewport.Y < 160 then return end
+
+        local oldMaxWidth = mobileMaxWidth
+        mobileMaxWidth = math.max(200, viewport.X - 16)
+        mobileMinWidth = math.min(240, mobileMaxWidth)
+        mobileMaxHeight = math.max(160, viewport.Y - 72)
+        mobileMinHeight = math.min(240, mobileMaxHeight)
+        mobileDefaultWidth = mobileMaxWidth
+        mobileDefaultHeight = math.clamp(math.floor(viewport.Y * 0.78), mobileMinHeight, mobileMaxHeight)
+
+        if mobileWidthAutoFit or frameWidth >= oldMaxWidth - 2 then
+            frameWidth = mobileMaxWidth
+            mobileWidthAutoFit = true
+        else
+            frameWidth = math.clamp(mobilePreferredWidth, mobileMinWidth, mobileMaxWidth)
+        end
+        frameHeight = math.clamp(
+            math.floor(mobilePreferredHeightRatio * viewport.Y),
+            mobileMinHeight,
+            mobileMaxHeight
+        )
+
+        bootViewport = viewport
+        Config.MenuWidth, Config.MenuHeight = frameWidth, frameHeight
+        sW:SetBounds(mobileMinWidth, mobileMaxWidth)
+        sH:SetBounds(mobileMinHeight, mobileMaxHeight)
+        sW:Set(frameWidth, true)
+        sH:Set(frameHeight, true)
+
+        local fitScale = math.min(
+            1,
+            (viewport.X - 16) / math.max(frameWidth, 1),
+            (viewport.Y - 72) / math.max(frameHeight, 1)
+        )
+        MainScale.Scale = math.min(Config.Scale or 1, fitScale)
+        local targetHeight = minimized and MainFrame.Size.Y.Offset or frameHeight
+        MainFrame.Size = UDim2.fromOffset(frameWidth, targetHeight)
+        MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+        NotifyHolder.Size = UDim2.new(0, math.max(180, math.min(300, viewport.X - 24)), 1, -70)
+        task.defer(function()
+            if MainFrame and MainFrame.Parent then ClampFrameToScreen(MainFrame) end
+        end)
+    end
+
+    local function bindMobileCamera(camera)
+        if mobileViewportConn then
+            pcall(function() mobileViewportConn:Disconnect() end)
+            mobileViewportConn = nil
+        end
+        if camera then
+            mobileViewportConn = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshMobileViewport)
+        end
+        refreshMobileViewport()
+    end
+
+    bindMobileCamera(workspace.CurrentCamera)
+    mobileCameraConn = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindMobileCamera(workspace.CurrentCamera)
+    end)
+    OnUnload(function()
+        if mobileViewportConn then mobileViewportConn:Disconnect() mobileViewportConn = nil end
+        if mobileCameraConn then mobileCameraConn:Disconnect() mobileCameraConn = nil end
+    end)
+end
+
 local notificationsToggle = UI_TABS.Settings:Toggle("Уведомления", Config.Notifications, function(v) Config.Notifications = v SaveConfig() end)
 
 UI_TABS.Settings:Section("Обои и фон")
@@ -18970,70 +20670,32 @@ local keyBtn
 local function MenuKeyDisplay()
     return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or "не назначена")
 end
-keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
-    if Listening then return end
-    keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
-    local started = BeginBindCapture(function(keyName)
-        Config.ToggleKey = keyName or ""
-        keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
-        SaveConfig()
-    end, function()
-        keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
-        Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
-    end)
-    if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
-end, true)
-UI_TABS.Settings:Section("Расширенные бинды")
-UI_TABS.Settings:Label("Press — действие при нажатии. Hold — включено, пока держишь клавишу. Toggle — переключение. Always — постоянно включено.")
-local bindChoices = {}
-for id in pairs(Actions) do table.insert(bindChoices, id) end
-table.sort(bindChoices)
-local selectedBindId = bindChoices[1] or ""
-local bindChoice
-local bindModeChoice
-local function refreshBindModeChoices()
-    local options = BindToggleObjects[selectedBindId]
-        and {"Press", "Hold", "Toggle", "Always"} or {"Press"}
-    if bindModeChoice then
-        bindModeChoice:SetOptions(options)
-        bindModeChoice:Set(Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"), true)
-    end
+if not isMobile then
+    keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
+        if Listening then return end
+        keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
+        local started = BeginBindCapture(function(keyName)
+            Config.ToggleKey = keyName or ""
+            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            SaveConfig()
+        end, function()
+            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
+        end)
+        if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
+    end, true)
+else
+    UI_TABS.Settings:Label("На телефоне меню открывается плавающей кнопкой.")
 end
-bindModeChoice = UI_TABS.Settings:Dropdown("Режим бинда", {"Press", "Hold", "Toggle", "Always"},
-    Config.BindModes[selectedBindId] or (BindToggleObjects[selectedBindId] and "Toggle" or "Press"),
-    function(value)
-        if selectedBindId == "" then return end
-        local oldMode = Config.BindModes[selectedBindId]
-        local object = BindToggleObjects[selectedBindId]
-        if object and (oldMode == "Always" or oldMode == "Hold") and value ~= oldMode then
-            object:Set(false)
-        end
-        Config.BindModes[selectedBindId] = value
-        if object and value == "Always" then object:Set(true) end
-        HeldBinds[selectedBindId] = nil
-        SaveConfig()
-    end)
-bindChoice = UI_TABS.Settings:Dropdown("Функция", bindChoices, selectedBindId, function(value)
-    selectedBindId = value
-    refreshBindModeChoices()
-end)
-UI_TABS.Settings:Button("Сбросить режим бинда", function()
-    if selectedBindId == "" then return end
-    local defaultMode = BindToggleObjects[selectedBindId] and "Toggle" or "Press"
-    local object = BindToggleObjects[selectedBindId]
-    if object and (Config.BindModes[selectedBindId] == "Always" or Config.BindModes[selectedBindId] == "Hold") then
-        object:Set(false)
-    end
-    Config.BindModes[selectedBindId] = defaultMode
-    HeldBinds[selectedBindId] = nil
-    bindModeChoice:Set(defaultMode, true)
-    SaveConfig()
-end, true)
+local StopBindHUD = function() end
+if not isMobile then
+UI_TABS.Settings:Section("Режимы биндов")
+UI_TABS.Settings:Label("Режим Toggle / Hold / Always меняется кнопкой рядом с биндом каждой функции.")
 
 UI_TABS.Settings:Section("HUD активных биндов")
 local bindHudGui, bindHudConn
 local bindHudDragConnections = {}
-local function StopBindHUD()
+StopBindHUD = function()
     if bindHudConn then
         pcall(function() bindHudConn:Disconnect() end)
         bindHudConn = nil
@@ -19190,6 +20852,8 @@ UI_TABS.Settings:Toggle("Показывать HUD биндов", Config.BindHUDE
 end)
 OnUnload(StopBindHUD)
 
+end
+
 do
     local detectedSourcePath = type(ExecutorEnv.SiriusLoaderSourcePath) == "string" and ExecutorEnv.SiriusLoaderSourcePath or Config.SourceFilePath or ""
     local sourcePathBox = UI_TABS.Settings:Input("Исходный файл SiriusLoader", "Например: SiriusLoader.txt или полный путь", function(value)
@@ -19332,7 +20996,7 @@ do
 end
 
 UI_TABS.Settings:Button("Перезагрузить SiriusLoader с GitHub", function()
-    local env = (getgenv and getgenv()) or _G
+    local env = (ExecutorEnv) or _G
     local reloadFunction = env.SiriusReload
     if type(reloadFunction) ~= "function" then
         Notify("Перезагрузка", "Функция перезагрузки ещё не зарегистрирована.", 4, true)
@@ -19352,7 +21016,10 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Dashboard · нужен перезапуск" end
     Config.MenuAnimation = "book"
     updateMenuAnimationButton()
+    Config.MenuAnimationMode = "smooth"
+    if animationProfileControl then animationProfileControl:Set("smooth", true) end
     Config.MenuBlurEnabled, Config.MenuBlurSize = true, 16
+    Config.MenuBlurDefaultsVersion = 2
     Config.AutoUpdateInterval = 120
     Config.BindHUDEnabled = false
     StopBindHUD()
@@ -19413,8 +21080,10 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
 end, true)
 UI_TABS.Settings:Button("Выгрузить хаб (Unload)", UnloadHub, true)
 
-UI_TABS.Settings:Label("Бинды: нажми [—] рядом с функцией и клавишу.")
-UI_TABS.Settings:Label("Esc или Backspace — убрать бинд.")
+if not isMobile then
+    UI_TABS.Settings:Label("Бинды: нажми [—] рядом с функцией и клавишу.")
+    UI_TABS.Settings:Label("Esc или Backspace — убрать бинд.")
+end
 
 UI_TABS.Settings:Section("Язык / Language")
 UI_TABS.Settings:Button("Русский интерфейс", function()
@@ -20268,7 +21937,7 @@ end)()
         local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
         local source = FetchSource(UPDATE_RAW .. "?v=" .. cacheBust)
         -- Последний резервный источник: jsDelivr CDN (ветки могут кешироваться до 12 часов).
-        if not source or #source < 1000 or source:sub(1, 1) == "<" then
+        if not source or #source < 1000 or not IsUsableSource(source) then
             local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?nocache=" .. cacheBust
             local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
             if type(req) == "function" then
@@ -20279,11 +21948,11 @@ end)()
                 if ok and type(response) == "table" and tonumber(response.StatusCode or response.Status) == 200
                     and type(response.Body) == "string" then source = response.Body end
             end
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 source = FetchSource(cdnUrl)
             end
         end
-        if not source or #source < 1000 or source:sub(1, 1) == "<" then
+        if not source or #source < 1000 or not IsUsableSource(source) then
             updateBusy = false
             Notify("Обновление", "Не удалось скачать новую версию ни с GitHub, ни с jsDelivr CDN.", 5, true)
             return
@@ -20298,11 +21967,11 @@ end)()
             Notify("Обновление", "Не удалось сохранить включённые функции.", 5, true)
             return
         end
-        local compiled, compileError = loadstring(source)
+        local compiled, compileError = CompileSource(source)
         if type(compiled) ~= "function" then
             updateBusy = false
-            pcall(function() delfile(UPDATE_PENDING_FILE) end)
-            Notify("Обновление", "Ошибка компиляции новой версии: " .. tostring(compileError), 5, true)
+            pcall(function() if delfile then delfile(UPDATE_PENDING_FILE) end end)
+            Notify("Обновление", "Ошибка проверки/компиляции новой версии: " .. tostring(compileError), 5, true)
             return
         end
         Notify("Sirius Update", "Сохраняю настройки и перезапускаю скрипт...", 2, true)
@@ -20340,7 +22009,7 @@ end)()
 
     -- Регистрируем проверку в том же окружении, из которого её вызывает кнопка.
     -- Не требуем getgenv: некоторые executors предоставляют только _G.
-    local checkerEnv = (getgenv and getgenv()) or _G
+    local checkerEnv = (ExecutorEnv) or _G
     checkerEnv.SiriusCheckUpdates = function()
         task.spawn(function()
             local ok, err = pcall(checkForUpdates, true)
@@ -20370,7 +22039,7 @@ end)()
 
             local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
             local source = FetchSource(UPDATE_RAW .. "?reload=" .. cacheBust)
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 local cdnUrl = "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua?reload=" .. cacheBust
                 local req = (ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request
                 if type(req) == "function" then
@@ -20385,21 +22054,21 @@ end)()
                         source = response.Body
                     end
                 end
-                if not source or #source < 1000 or source:sub(1, 1) == "<" then
+                if not source or #source < 1000 or not IsUsableSource(source) then
                     source = FetchSource(cdnUrl)
                 end
             end
 
-            if not source or #source < 1000 or source:sub(1, 1) == "<" then
+            if not source or #source < 1000 or not IsUsableSource(source) then
                 updateBusy = false
                 Notify("Перезагрузка", "Не удалось получить исходник с GitHub/CDN. Текущий скрипт не затронут.", 5, true)
                 return
             end
 
-            local compiled, compileError = loadstring(source)
+            local compiled, compileError = CompileSource(source)
             if type(compiled) ~= "function" then
                 updateBusy = false
-                Notify("Перезагрузка", "Ошибка компиляции: " .. tostring(compileError), 5, true)
+                Notify("Перезагрузка", "Ошибка проверки/компиляции: " .. tostring(compileError), 5, true)
                 return
             end
 
@@ -20425,15 +22094,15 @@ end)()
     end
 
     -- Если getgenv существует, дополнительно публикуем туда явно.
-    if getgenv then
+    if type(ExecutorEnv) == "table" then
         pcall(function()
-            getgenv().SiriusCheckUpdates = checkerEnv.SiriusCheckUpdates
+            ExecutorEnv.SiriusCheckUpdates = checkerEnv.SiriusCheckUpdates
         end)
     end
     task.spawn(function()
         local elapsed = 0
         task.wait(3)
-        local env = (getgenv and getgenv()) or _G
+        local env = (ExecutorEnv) or _G
         local initialInterval = math.clamp(tonumber(env.SiriusUpdateInterval) or 120, 0, 3600)
         if initialInterval > 0 then checkForUpdates(false) end
         while ScreenGui.Parent do
@@ -20480,6 +22149,9 @@ local function PlayInitialMenuEntrance()
     local originalAccentTransparency = AccentLine.BackgroundTransparency
     local titleText = TitleLabel.Text
     local titleSize = TitleLabel.TextSize
+    local profileName = Config.MenuAnimationMode or "smooth"
+    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
 
     uiVisible = true
     local entranceToken = menuAnimationToken
@@ -20489,6 +22161,53 @@ local function PlayInitialMenuEntrance()
     end
     SetMenuBlur(true)
     MainFrame.Visible = true
+
+    if Config.MenuAnimation == "none" then
+        MainFrame.Position = restingPosition
+        MainFrame.Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight)
+        MainFrame.Rotation = 0
+        MainFrame.BackgroundTransparency = Config.Transparency
+        MainScale.Scale = Config.Scale
+        TopBar.BackgroundTransparency = originalTopTransparency
+        AccentLine.BackgroundTransparency = originalAccentTransparency
+        TitleLabel.TextTransparency = 0
+        Body.Visible = not minimized
+        Body.Position = UDim2.new(0, 0, 0, bodyTop)
+        ClampFrameToScreen(MainFrame)
+        return
+    end
+
+    if profileName == "minimal" then
+        MainFrame.Position = restingPosition
+        MainFrame.Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight)
+        MainFrame.Rotation = 0
+        MainFrame.BackgroundTransparency = 1
+        MainScale.Scale = Config.Scale
+        Body.Visible = not minimized
+        Body.Position = UDim2.new(0, 0, 0, bodyTop + 4)
+        TopBar.BackgroundTransparency = 1
+        AccentLine.BackgroundTransparency = 1
+        TitleLabel.TextTransparency = 1
+        Tween(MainFrame, 0.18, {BackgroundTransparency = Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(TopBar, 0.18, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(AccentLine, 0.18, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        Tween(TitleLabel, 0.18, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        if not minimized then
+            Tween(Body, 0.18, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        end
+        task.wait(0.20)
+        if entranceStillActive() then
+            TitleLabel.TextTransparency = 0
+            MainFrame.BackgroundTransparency = Config.Transparency
+            TopBar.BackgroundTransparency = originalTopTransparency
+            AccentLine.BackgroundTransparency = originalAccentTransparency
+            MainScale.Scale = Config.Scale
+            if not minimized then Body.Visible = true end
+            ClampFrameToScreen(MainFrame)
+        end
+        return
+    end
+
     MainFrame.Position = UDim2.new(
         restingPosition.X.Scale, restingPosition.X.Offset,
         restingPosition.Y.Scale, restingPosition.Y.Offset
@@ -20537,7 +22256,7 @@ local function PlayInitialMenuEntrance()
         ZIndex = 20,
     }, TopBar)
 
-    local moveDuration = isMobile and 0.62 or 0.72
+    local moveDuration = (isMobile and 0.62 or 0.72) * profileSpeed
     task.delay(moveDuration * 0.18, function()
         if entranceStillActive() and not minimized and Body.Parent then
             Body.Visible = true
@@ -20546,23 +22265,23 @@ local function PlayInitialMenuEntrance()
     Tween(MainFrame, moveDuration, {
         Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight),
         BackgroundTransparency = Config.Transparency,
-    }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(MainScale, moveDuration, {Scale = Config.Scale}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(introTitle, 0.48, {
+    }, profileEase, Enum.EasingDirection.Out)
+    Tween(MainScale, moveDuration, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+    Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, profileEase, Enum.EasingDirection.Out)
+    Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, profileEase, Enum.EasingDirection.Out)
+    Tween(introTitle, 0.48 * profileSpeed, {
         Position = TitleLabel.Position,
         TextTransparency = 0,
-    }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    }, profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
     if not minimized then
-        Tween(Body, 0.42, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        Tween(Body, 0.42 * profileSpeed, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
     end
-    Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, profileEase, Enum.EasingDirection.Out)
     task.delay(moveDuration * 0.68, function()
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
     end)
 
-    task.wait(0.42)
+    task.wait(0.42 * profileSpeed)
     if not entranceStillActive() or not introTitle.Parent then
         if introTitle.Parent then introTitle:Destroy() end
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
@@ -20575,12 +22294,12 @@ local function PlayInitialMenuEntrance()
     -- Короткая метка SL расширяется на месте до полного названия.
     introTitle.Text = titleText
     introTitle.TextSize = isMobile and 18 or 18
-    Tween(introTitle, 0.42, {
+    Tween(introTitle, 0.42 * profileSpeed, {
         Size = TitleLabel.Size,
         TextSize = titleSize,
-    }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    }, profileEase, Enum.EasingDirection.Out)
 
-    task.wait(0.30)
+    task.wait(0.30 * profileSpeed)
     if not entranceStillActive() then
         if introTitle.Parent then introTitle:Destroy() end
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
@@ -20590,9 +22309,9 @@ local function PlayInitialMenuEntrance()
         return
     end
     if introTitle.Parent and TitleLabel.Parent then
-        Tween(introTitle, 0.20, {TextTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        Tween(TitleLabel, 0.22, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        task.wait(0.24)
+        Tween(introTitle, 0.20 * profileSpeed, {TextTransparency = 1}, profileEase, Enum.EasingDirection.Out)
+        Tween(TitleLabel, 0.22 * profileSpeed, {TextTransparency = 0}, profileEase, Enum.EasingDirection.Out)
+        task.wait(0.24 * profileSpeed)
         if introTitle.Parent then introTitle:Destroy() end
     end
 
