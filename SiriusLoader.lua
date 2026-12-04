@@ -6986,8 +6986,8 @@ end
 flingTrapToggle = UI_TABS.Fling:Toggle(
     "FlingTrap · защита от флинга",
     false,
-    setFlingTrapEnabled
-, true)
+    setFlingTrapEnabled,
+    true)
 
 OnUnload(function()
     local child = flingTrapChild
