@@ -4851,11 +4851,17 @@ local function WarnMissingMenuBind()
 end
 
 local menuAnimationToken = 0
+-- The tutorial lives at ScreenGui level so its spotlight can cover the full
+-- interface. Keep it synchronized with menu visibility/minimize state.
+local tutorialOverlay = nil
 local function SetVisible(v)
     if not initialEntranceStarted then initialEntranceSkipped = true end
     if not v and not HasValidMenuToggleKey() then
         WarnMissingMenuBind()
         return false
+    end
+    if tutorialOverlay then
+        tutorialOverlay.Visible = v and not minimized
     end
     -- Если ScreenGui отключили (например, режимом скриншота), сначала возвращаем оболочку.
     if v and ScreenGui and not ScreenGui.Enabled then
@@ -5009,6 +5015,9 @@ local minimizeToken = 0
 MinBtn.MouseButton1Click:Connect(function()
     if not uiVisible or not MainFrame.Visible then return end
     minimized = not minimized
+    if tutorialOverlay then
+        tutorialOverlay.Visible = not minimized
+    end
     minimizeToken += 1
     local token = minimizeToken
     local profileName = Config.MenuAnimationMode or "smooth"
@@ -21246,6 +21255,8 @@ RunBasicTutorial = function()
         Size = UDim2.new(1, 0, 1, 0),
         ZIndex = 900,
     }, ScreenGui)
+    tutorialOverlay = overlay
+    overlay.Visible = uiVisible and not minimized
 
     local cardWidth = isMobile and math.max(220, math.min(340, bootViewport.X - 20)) or 430
     local cardHeight = isMobile and 330 or 330
@@ -21466,6 +21477,7 @@ RunBasicTutorial = function()
         Config.TutorialCompleted = true
         SaveConfig()
         tutorialActive = false
+        if tutorialOverlay == overlay then tutorialOverlay = nil end
         targetUpdateToken += 1
         targetHighlight.Visible = false
         targetCaption.Visible = false
