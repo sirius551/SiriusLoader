@@ -12351,10 +12351,10 @@ end)()
             baconModel:PivotTo(baconBasePivot * CFrame.Angles(math.rad(baconPitch), math.rad(baconRotation), 0))
             if applyProjectedPreviewLayout then applyProjectedPreviewLayout(false) end
         end
-        UI_TABS.ESP:Button(VisualText("Повернуть Bacon влево ↶", "Rotate Bacon left ↶"), function()
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon влево", "Rotate Bacon left"), function()
             rotateBacon(-1)
         end, true)
-        UI_TABS.ESP:Button(VisualText("Повернуть Bacon вправо ↷", "Rotate Bacon right ↷"), function()
+        UI_TABS.ESP:Button(VisualText("Повернуть Bacon вправо", "Rotate Bacon right"), function()
             rotateBacon(1)
         end, true)
         local previewParent = (previewSection and previewSection.Content) or UI_TABS.ESP.Page
