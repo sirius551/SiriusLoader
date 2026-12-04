@@ -21423,10 +21423,12 @@ RunBasicTutorial = function()
     end
 
     -- Подсветка конкретного элемента и линия от карточки туториала к нему.
+    -- The spotlight is an outline only. Filling a large target like Pages
+    -- tints the entire content area and obscures the interface being explained.
     local targetHighlight = New("Frame", {
         Name = "TutorialTargetHighlight",
         BackgroundColor3 = Theme.Accent,
-        BackgroundTransparency = 0.68,
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Visible = false,
         ZIndex = 906,
@@ -21434,31 +21436,9 @@ RunBasicTutorial = function()
     Round(targetHighlight, 9)
     local targetStroke = New("UIStroke", {
         Color = Theme.Accent,
-        Transparency = 0.04,
-        Thickness = 3,
+        Transparency = 0.18,
+        Thickness = 1.5,
     }, targetHighlight)
-
-    local targetLine = New("Frame", {
-        Name = "TutorialPointerLine",
-        BackgroundColor3 = Theme.Accent,
-        BackgroundTransparency = 0.04,
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Size = UDim2.fromOffset(0, 3),
-        Visible = false,
-        ZIndex = 907,
-    }, overlay)
-    Round(targetLine, 2)
-
-    local targetDot = New("Frame", {
-        Name = "TutorialPointerDot",
-        BackgroundColor3 = Theme.Accent,
-        BorderSizePixel = 0,
-        Size = UDim2.fromOffset(9, 9),
-        Visible = false,
-        ZIndex = 908,
-    }, overlay)
-    Round(targetDot, 99)
 
     local targetCaption = New("TextLabel", {
         Name = "TutorialTargetCaption",
@@ -21488,8 +21468,6 @@ RunBasicTutorial = function()
         tutorialActive = false
         targetUpdateToken += 1
         targetHighlight.Visible = false
-        targetLine.Visible = false
-        targetDot.Visible = false
         targetCaption.Visible = false
         local fade = Tween(dimTop, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         Tween(dimBottom, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -21519,8 +21497,6 @@ RunBasicTutorial = function()
         if not target or not target.Parent then
             setSpotlight(nil, nil)
             targetHighlight.Visible = false
-            targetLine.Visible = false
-            targetDot.Visible = false
             targetCaption.Visible = false
             return
         end
@@ -21566,26 +21542,8 @@ RunBasicTutorial = function()
             -- над элементом не показываем: на узких вкладках она перекрывала соседние кнопки.
             targetCaption.Visible = false
 
-            -- Находим ближайшие края карточки и подсвеченного элемента.
-            local cardCenter = cardPos + cardSize * 0.5
-            local targetCenter = targetPos + targetSize * 0.5
-            local dx, dy = targetCenter.X - cardCenter.X, targetCenter.Y - cardCenter.Y
-            local absX, absY = math.max(math.abs(dx), 0.001), math.max(math.abs(dy), 0.001)
-            local cardScale = math.min((cardSize.X * 0.5) / absX, (cardSize.Y * 0.5) / absY)
-            local targetScale = math.min((targetSize.X * 0.5 + pad) / absX, (targetSize.Y * 0.5 + pad) / absY)
-            local startPoint = cardCenter + Vector2.new(dx, dy) * cardScale
-            local endPoint = targetCenter - Vector2.new(dx, dy) * targetScale
-            local lineStart = Vector2.new(startPoint.X - overlayPos.X, startPoint.Y - overlayPos.Y)
-            local lineEnd = Vector2.new(endPoint.X - overlayPos.X, endPoint.Y - overlayPos.Y)
-            local delta = lineEnd - lineStart
-            local lineLength = delta.Magnitude
-            local lineMiddle = (lineStart + lineEnd) * 0.5
-            targetLine.Position = UDim2.fromOffset(lineMiddle.X, lineMiddle.Y)
-            targetLine.Size = UDim2.fromOffset(lineLength, 3)
-            targetLine.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-            targetLine.Visible = lineLength > 8
-            targetDot.Position = UDim2.fromOffset(lineEnd.X - 4.5, lineEnd.Y - 4.5)
-            targetDot.Visible = true
+            -- The subtle outline identifies the target; no connector is drawn
+            -- across the tutorial card or the content it is describing.
         end)
     end
 
@@ -21600,10 +21558,10 @@ RunBasicTutorial = function()
     end)
 
     renderPage()
-    Tween(dimTop, 0.26, {BackgroundTransparency = 0.34}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimBottom, 0.26, {BackgroundTransparency = 0.34}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimLeft, 0.26, {BackgroundTransparency = 0.34}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(dimRight, 0.26, {BackgroundTransparency = 0.34}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    Tween(dimTop, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    Tween(dimBottom, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    Tween(dimLeft, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    Tween(dimRight, 0.26, {BackgroundTransparency = 0.42}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     Tween(card, 0.34, {Position = UDim2.new(0.5, 0, 0.5, 0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     Tween(cardScale, 0.34, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 end
