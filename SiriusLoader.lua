@@ -350,6 +350,7 @@ local function LocalizeText(value)
         ["Не найден: "] = "Not found: ",
         ["Удалён: "] = "Deleted: ",
         ["Введи имя профиля"] = "Enter a profile name",
+        ["♻ Выключить все переключатели"] = "♻ Turn off all toggles",
         ["Активный: нет"] = "Active: none",
         ["(нет сохранённых профилей)"] = "(no saved profiles)",
         ["Буфер не поддерживается"] = "Clipboard is not supported",
@@ -6378,7 +6379,7 @@ end)()
         end
     end, true)
 
-    UI_TABS.Configs:Button("♻ Сбросить всё к дефолту", function()
+    UI_TABS.Configs:Button("♻ Выключить все переключатели", function()
         -- Пересоздаём UI: перезапускаем хаб (если есть unload)
         -- Или просто применяем пустой снапшот (все виджеты вернутся к default при следующем Set)
         -- Реальный сброс: устанавливаем все toggle в false, slider в min
