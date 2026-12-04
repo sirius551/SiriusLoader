@@ -5613,7 +5613,7 @@ local UI_TABS = {
         renderTranscript()
     end
 
-    local function requestFunction()
+    local function requestFunctions()
         local candidates = {}
         local function add(candidate)
             if type(candidate) == "function" then
@@ -5631,7 +5631,7 @@ local UI_TABS = {
         add(globalHttp and globalHttp.request)
         add(http_request)
         add(request)
-        return candidates[1]
+        return candidates
     end
 
     local function encodeJson(value)
@@ -5783,8 +5783,8 @@ local UI_TABS = {
     end
 
     local function performRequest(providerName, modelName, messages, token)
-        local req = requestFunction()
-        if not req then
+        local requestList = requestFunctions()
+        if #requestList == 0 then
             error(VisualText("Executor не предоставляет HTTP request. Нужен executor с поддержкой POST-запросов.",
                 "This executor does not expose HTTP request. A POST-capable executor is required."))
         end
@@ -5795,14 +5795,36 @@ local UI_TABS = {
         local url, headers, payload = buildRequest(providerName, modelName, messages, token)
         local okEncode, body = pcall(encodeJson, payload)
         if not okEncode then error(body) end
-        local ok, response = pcall(req, {
+
+        local requestOptions = {
             Url = url,
             Method = "POST",
             Headers = headers,
             Body = body,
-        })
-        if not ok then error("HTTP transport failed. Check the executor and network connection.") end
-        if type(response) ~= "table" then error("Executor returned an invalid HTTP response.") end
+        }
+        local response, transportNotes = nil, {}
+        for index, req in ipairs(requestList) do
+            local ok, result = pcall(req, requestOptions)
+            if ok and type(result) == "table" then
+                local resultStatus = tonumber(result.StatusCode or result.Status or result.status_code)
+                local resultBody = result.Body or result.body or result.ResponseBody or ""
+                if type(resultBody) ~= "string" then resultBody = tostring(resultBody) end
+                if (resultStatus and resultStatus > 0) or resultBody ~= "" then
+                    response = result
+                    break
+                end
+                table.insert(transportNotes, "request #" .. tostring(index) .. " returned status 0 and an empty body")
+            elseif ok then
+                table.insert(transportNotes, "request #" .. tostring(index) .. " returned an invalid response")
+            else
+                table.insert(transportNotes, "request #" .. tostring(index) .. " failed: " .. tostring(result):sub(1, 140))
+            end
+        end
+        if not response then
+            error("No HTTP response from the executor. All available request methods failed or returned status 0 with an empty body. Check executor HTTP permissions, network access and the endpoint. Details: "
+                .. table.concat(transportNotes, "; "))
+        end
+
         local status = tonumber(response.StatusCode or response.Status or response.status_code)
         local responseBody = response.Body or response.body or response.ResponseBody or ""
         if type(responseBody) ~= "string" then responseBody = tostring(responseBody) end
@@ -5821,7 +5843,9 @@ local UI_TABS = {
     local function changeProvider(nextProvider)
         if not getProvider(nextProvider) then return end
         selectedProvider = nextProvider
-        modelByProvider[nextProvider] = modelByProvider[nextProvider] or providers[nextProvider].model
+        local providerData = getProvider(nextProvider)
+        if not providerData then return end
+        modelByProvider[nextProvider] = modelByProvider[nextProvider] or providerData.model
         modelInput.Text = modelByProvider[nextProvider]
         endpointLabel.Text = VisualText("API endpoint: ", "API endpoint: ") .. endpointFor(nextProvider, modelByProvider[nextProvider])
         keyStatusLabel.Text = providerKeys[nextProvider]
