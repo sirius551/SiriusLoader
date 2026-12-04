@@ -7033,9 +7033,26 @@ local touchFlingEnabled = false
 local touchFlingGeneration = 0
 local touchFlingThread = nil
 
+local touchFlingRestore = nil
+
+local function restoreTouchFlingVelocity()
+    local saved = touchFlingRestore
+    touchFlingRestore = nil
+    if not saved then return end
+
+    local root = saved.root
+    if root and root.Parent then
+        pcall(function()
+            root.Velocity = saved.velocity
+        end)
+    end
+end
+
 local function stopTouchFling()
     touchFlingEnabled = false
     touchFlingGeneration += 1
+    -- Restore synchronously: the worker may be suspended inside a frame wait.
+    restoreTouchFlingVelocity()
     if _G.selfFlingStop then pcall(_G.selfFlingStop) end
 end
 
@@ -7055,15 +7072,29 @@ local function startTouchFling()
             local root = character and character:FindFirstChild("HumanoidRootPart")
             if root then
                 local velocity = root.Velocity
+                -- Keep a recovery snapshot until this iteration has fully restored
+                -- the character's original velocity.
+                touchFlingRestore = {root = root, velocity = velocity}
                 root.Velocity = velocity * 10000 + Vector3.new(0, 10000, 0)
                 RunService.RenderStepped:Wait()
-                if not touchFlingEnabled or touchFlingGeneration ~= generation then break end
+                if not touchFlingEnabled or touchFlingGeneration ~= generation then
+                    restoreTouchFlingVelocity()
+                    break
+                end
                 root.Velocity = velocity
                 RunService.Stepped:Wait()
-                if not touchFlingEnabled or touchFlingGeneration ~= generation then break end
+                if not touchFlingEnabled or touchFlingGeneration ~= generation then
+                    restoreTouchFlingVelocity()
+                    break
+                end
                 root.Velocity = velocity + Vector3.new(0, moveY, 0)
                 moveY = -moveY
+                -- Keep the snapshot until the next cycle replaces it. If Stop is
+                -- called during the next wait, it still removes the residual impulse.
             end
+        end
+        if generation == touchFlingGeneration then
+            restoreTouchFlingVelocity()
         end
     end)
 end
