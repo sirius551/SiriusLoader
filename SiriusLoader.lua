@@ -21395,7 +21395,7 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     sW:Set(math.max(frameWidth, menuWidthMinimum)) sH:Set(frameHeight)
     Tween(MainFrame, 0.2, {Size = UDim2.new(0, frameWidth, 0, frameHeight)})
     task.defer(function() ClampFrameToScreen(MainFrame) end)
-    keyBtn.Text = "Клавиша меню: RightShift (нажми, чтобы сменить)"
+    if keyBtn then keyBtn.Text = MenuKeyButtonText() end
     SaveConfig()
     Notify("Настройки", "Сброшено. Перезапусти скрипт, чтобы применить стиль Dashboard.", 4, true)
 end, true)
