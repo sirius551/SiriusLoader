@@ -2371,28 +2371,39 @@ local function BeginBindCapture(onKey, onTimeout)
     return true
 end
 
-local function AttachBind(parent, id, action, pos, toggleObject, displayName)
+local function AttachBind(parent, id, action, pos, toggleObject, displayName, noHotkey)
     local desktop = not isMobile
-    if desktop then
+    local bindEnabled = desktop and noHotkey ~= true
+    if bindEnabled then
         Actions[id] = action
         BindToggleObjects[id] = toggleObject
+    else
+        Actions[id] = nil
+        BindToggleObjects[id] = nil
+        HeldBinds[id] = nil
     end
 
-    local saved = Config.Binds[id]
-    if desktop and not ParseBindName(saved) then
+    if noHotkey == true and (Config.Binds[id] ~= nil or Config.BindModes[id] ~= nil) then
+        Config.Binds[id] = nil
+        Config.BindModes[id] = nil
+        task.defer(SaveConfig)
+    end
+    local saved = bindEnabled and Config.Binds[id] or nil
+    if bindEnabled and not ParseBindName(saved) then
         saved = nil
         Config.Binds[id] = nil
     end
 
-    local mode = validBindModes[Config.BindModes[id]] and Config.BindModes[id]
-        or (toggleObject and "Toggle" or "Press")
-    if desktop and toggleObject and mode == "Press" then
+    local mode = bindEnabled and (validBindModes[Config.BindModes[id]] and Config.BindModes[id]
+        or (toggleObject and "Toggle" or "Press")) or nil
+    if bindEnabled and toggleObject and mode == "Press" then
         -- Toggle rows expose only the three useful state modes inline.
         mode = "Toggle"
     end
-    if desktop then Config.BindModes[id] = mode end
+    if bindEnabled then Config.BindModes[id] = mode end
+    if toggleObject then toggleObject.BindMode = mode end
 
-    if desktop and toggleObject and mode == "Always" then
+    if bindEnabled and toggleObject and mode == "Always" then
         task.defer(function()
             if not Unloading and toggleObject:Get() ~= true then
                 pcall(function() toggleObject:Set(true) end)
@@ -2401,7 +2412,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
     end
 
     local chip
-    if desktop then
+    if bindEnabled then
         local chipPosition = toggleObject and UDim2.new(1, -132, 0.5, 0) or pos
         chip = New("TextButton", {
             Name = "SiriusBindChip",
@@ -2436,7 +2447,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
             RefreshPinnedPanel()
         end)
 
-        if desktop then
+        if bindEnabled then
             local modeButton = New("TextButton", {
                 Name = "SiriusBindMode",
                 BackgroundColor3 = Theme.Top, BorderSizePixel = 0, AutoButtonColor = false,
@@ -2458,6 +2469,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
                     pcall(function() toggleObject:Set(false) end)
                 end
                 Config.BindModes[id] = mode
+                toggleObject.BindMode = mode
                 if mode == "Always" then
                     pcall(function() toggleObject:Set(true) end)
                 end
@@ -2472,7 +2484,7 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName)
         end
     end
 
-    if desktop and chip then
+    if bindEnabled and chip then
         chip.MouseButton1Click:Connect(function()
             if Listening then return end
             chip.Text = "..."
@@ -3622,7 +3634,7 @@ local function CreateTab(name, icon)
         return box
     end
 
-    function tab:Toggle(text, default, callback)
+    function tab:Toggle(text, default, callback, noBind)
         local state = default and true or false
         local toggleChars = #tostring(text or "")
         pcall(function() toggleChars = utf8.len(tostring(text or "")) or toggleChars end)
@@ -3714,12 +3726,18 @@ local function CreateTab(name, icon)
         end
         f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
         f.MouseLeave:Connect(function() tHovered = false refreshToggleColor() end)
-        f.MouseButton1Click:Connect(function() obj:Set(not state) end)
+        f.MouseButton1Click:Connect(function()
+            if obj.BindMode == "Always" then
+                Notify(text, "Режим Always закрепляет функцию. Сначала смени режим бинда.", 2)
+                return
+            end
+            obj:Set(not state)
+        end)
 
         AttachBind(f, name .. "/" .. text, function()
             obj:Set(not state)
             Notify(text, state and "ВКЛ" or "ВЫКЛ", 1.2)
-        end, UDim2.new(1, -58, 0.5, 0), obj, text)
+        end, UDim2.new(1, -58, 0.5, 0), obj, text, noBind == true)
 
         render(false)
         if state then task.spawn(function() pcall(callback, state) end) end
@@ -7257,6 +7275,10 @@ end)()
 UI_TABS.Combat:Section("Aimbot")
 aimbot = {Conns = {}, FOV = 150, Smooth = 0.35, TeamCheck = true, WallCheck = false, Circle = nil, Pred = 0}
 local aiming = false
+local aimbotInputHeld = {Q = false, Mouse2 = false}
+local function refreshAimbotInput()
+    aiming = aimbotInputHeld.Q or aimbotInputHeld.Mouse2
+end
 local function aimbotVisibleCheck(part)
     local cam = workspace.CurrentCamera
     if not cam or not part or not part.Parent then return false end
@@ -7271,6 +7293,8 @@ end
 local function StopAimbot()
     for _, c in ipairs(aimbot.Conns) do pcall(function() c:Disconnect() end) end
     aimbot.Conns = {}
+    aimbotInputHeld.Q = false
+    aimbotInputHeld.Mouse2 = false
     aiming = false
     if aimbot.Circle then pcall(function() aimbot.Circle:Remove() end) aimbot.Circle = nil end
 end
@@ -7320,10 +7344,25 @@ UI_TABS.Combat:Toggle("Aimbot (удерживать Q / ПКМ)", false, functio
     end
     table.insert(aimbot.Conns, UIS.InputBegan:Connect(function(i, gpe)
         if gpe then return end
-        if i.KeyCode == Enum.KeyCode.Q or i.UserInputType == Enum.UserInputType.MouseButton2 then aiming = true end
+        if i.KeyCode == Enum.KeyCode.Q then
+            aimbotInputHeld.Q = true
+        elseif i.UserInputType == Enum.UserInputType.MouseButton2 then
+            aimbotInputHeld.Mouse2 = true
+        end
+        refreshAimbotInput()
     end))
     table.insert(aimbot.Conns, UIS.InputEnded:Connect(function(i)
-        if i.KeyCode == Enum.KeyCode.Q or i.UserInputType == Enum.UserInputType.MouseButton2 then aiming = false end
+        if i.KeyCode == Enum.KeyCode.Q then
+            aimbotInputHeld.Q = false
+        elseif i.UserInputType == Enum.UserInputType.MouseButton2 then
+            aimbotInputHeld.Mouse2 = false
+        end
+        refreshAimbotInput()
+    end))
+    table.insert(aimbot.Conns, UIS.WindowFocusReleased:Connect(function()
+        aimbotInputHeld.Q = false
+        aimbotInputHeld.Mouse2 = false
+        refreshAimbotInput()
     end))
     table.insert(aimbot.Conns, RunService.RenderStepped:Connect(function()
         local cam = workspace.CurrentCamera
@@ -7343,8 +7382,8 @@ end)
 UI_TABS.Combat:Slider("FOV радиус", 50, 500, 150, function(v) aimbot.FOV = v end)
 UI_TABS.Combat:Slider("Плавность наводки", 0, 0.95, 0.35, function(v) aimbot.Smooth = v end, 2)
 UI_TABS.Combat:Slider("Упреждение движения цели", 0, 0.4, 0, function(v) aimbot.Pred = v end, 2)
-UI_TABS.Combat:Toggle("Игнорировать свою команду", true, function(v) aimbot.TeamCheck = v end)
-UI_TABS.Combat:Toggle("Wall Check (только видимые цели)", false, function(v) aimbot.WallCheck = v end)
+UI_TABS.Combat:Toggle("Игнорировать свою команду", true, function(v) aimbot.TeamCheck = v end, true)
+UI_TABS.Combat:Toggle("Wall Check (только видимые цели)", false, function(v) aimbot.WallCheck = v end, true)
 
 local trigConn
 local trig = {
@@ -7537,7 +7576,7 @@ end)
 
 UI_TABS.Combat:Toggle("TB · Режим: Сфера (вкл) / Рейкаст (выкл)", false, function(v)
     trig.mode = v and "sphere" or "ray"
-end)
+end, true)
 UI_TABS.Combat:Slider("TB · Задержка перед выстрелом (сек)", 0, 30, 5, function(v)
     trig.delay = v / 100
 end, 2)
@@ -7591,8 +7630,8 @@ end)
 OnUnload(function() ka.on = false end)
 UI_TABS.Combat:Slider("Радиус Kill Aura", 5, 60, 15, function(v) ka.range = v end)
 UI_TABS.Combat:Slider("Задержка между ударами (сек)", 0.03, 1, 0.1, function(v) ka.rate = v end, 2)
-UI_TABS.Combat:Toggle("Kill Aura: поворачиваться к цели", true, function(v) ka.face = v end)
-UI_TABS.Combat:Toggle("Kill Aura: игнорировать свою команду", true, function(v) ka.team = v end)
+UI_TABS.Combat:Toggle("Kill Aura: поворачиваться к цели", true, function(v) ka.face = v end, true)
+UI_TABS.Combat:Toggle("Kill Aura: игнорировать свою команду", true, function(v) ka.team = v end, true)
 
 local reach = {on = false, size = 12, saved = {}}
 local function RestoreReach()
@@ -7977,13 +8016,13 @@ OnUnload(function()
     if bh.conn then bh.conn:Disconnect() bh.conn = nil end
     if bh.respawnConn then bh.respawnConn:Disconnect() bh.respawnConn = nil end
 end)
-UI_TABS.Rage:Toggle("Прогрессивная скорость (как в CS 2)", true, function(v) bh.progressive = v end)
+UI_TABS.Rage:Toggle("Прогрессивная скорость (как в CS 2)", true, function(v) bh.progressive = v end, true)
 UI_TABS.Rage:Slider("Прирост за прыжок", 1, 12, 4, function(v) bh.step = v end)
 UI_TABS.Rage:Slider("Лимит скорости (прогрессивная)", 30, 120, 70, function(v) bh.limit = v end)
 UI_TABS.Rage:Slider("Фикс. скорость (без прогрессии)", 16, 120, 32, function(v) bh.fixed = v end)
 UI_TABS.Rage:Slider("Окно между прыжками (сек)", 0.05, 0.5, 0.15, function(v) bh.grace = v end, 2)
-UI_TABS.Rage:Toggle("Контроль в воздухе (auto-strafe)", true, function(v) bh.strafe = v end)
-UI_TABS.Rage:Toggle("Принудительный авто-прыжок", false, function(v) bh.forceJump = v end)
+UI_TABS.Rage:Toggle("Контроль в воздухе (auto-strafe)", true, function(v) bh.strafe = v end, true)
+UI_TABS.Rage:Toggle("Принудительный авто-прыжок", false, function(v) bh.forceJump = v end, true)
 
 UI_TABS.Rage:Section("Anti-Aim")
 local aa = {mode = 1, speed = 30, jitter = 60, conn = nil}
@@ -8071,7 +8110,7 @@ UI_TABS.Rage:Toggle("Fake Lag", false, function(on)
     end)
 end)
 OnUnload(StopFL)
-UI_TABS.Rage:Toggle("Случайное время Fake Lag", false, function(v) fl.random = v end)
+UI_TABS.Rage:Toggle("Случайное время Fake Lag", false, function(v) fl.random = v end, true)
 UI_TABS.Rage:Slider("Интервал (сек)", 0.1, 2, 0.4, function(v) fl.interval = v end, 2)
 UI_TABS.Rage:Slider("Длительность заморозки (сек)", 0.05, 0.6, 0.15, function(v) fl.duration = v end, 2)
 UI_TABS.Rage:Slider("Мин. интервал (сек)", 0.1, 2, 0.25, function(v) fl.intervalMin = math.min(v, fl.intervalMax) end, 2)
@@ -8128,9 +8167,9 @@ partBtn = UI_TABS.Rage:Button("Цель: Голова (нажми для сме�
     rage.part = rage.part % #ragePartNames + 1
     partBtn.Text = "Цель: " .. ragePartLabels[rage.part] .. " (нажми для смены)"
 end, true)
-UI_TABS.Rage:Toggle("Авто-стрельба", false, function(v) rage.auto = v end)
-UI_TABS.Rage:Toggle("Только видимые цели (wall check)", false, function(v) rage.wall = v end)
-UI_TABS.Rage:Toggle("Игнорировать свою команду", true, function(v) rage.team = v end)
+UI_TABS.Rage:Toggle("Авто-стрельба", false, function(v) rage.auto = v end, true)
+UI_TABS.Rage:Toggle("Только видимые цели (wall check)", false, function(v) rage.wall = v end, true)
+UI_TABS.Rage:Toggle("Игнорировать свою команду", true, function(v) rage.team = v end, true)
 
 UI_TABS.Rage:Section("Hitbox Expander")
 
@@ -8253,11 +8292,11 @@ UI_TABS.Rage:Toggle("Не расширять союзников", true, function
             end
         end
     end
-end)
+end, true)
 
 UI_TABS.Rage:Toggle("Расширять все части (аксессуары, R6/R15)", false, function(v)
     hb.allParts = v
-end)
+end, true)
 
 -- ===== HITBOX VISUALIZER =====
 UI_TABS.Rage:Section("Визуализация хитбоксов")
@@ -8434,7 +8473,7 @@ UI_TABS.Rage:Toggle("Режим: 2D Box (Billboard)", false, function(on)
     if hbVis.enabled then
         hbVisRemoveAll()  -- пересоздаём с новым режимом
     end
-end)
+end, true)
 
 UI_TABS.Rage:Toggle("Угловой стиль (Corners)", false, function(on)
     -- Corners — то же что 3D, но с толстыми линиями по углам (SelectionBox уже так выглядит)
@@ -8445,7 +8484,7 @@ UI_TABS.Rage:Toggle("Угловой стиль (Corners)", false, function(on)
             entry.box.LineThickness = on and 0.1 or 0.05
         end
     end
-end)
+end, true)
 
 UI_TABS.Rage:Toggle("Заливка хитбокса", false, function(on)
     hbVis.filled = on
@@ -8457,7 +8496,7 @@ UI_TABS.Rage:Toggle("Заливка хитбокса", false, function(on)
             entry.frame.BackgroundTransparency = on and (1 - hbVis.fillAlpha) or 1
         end
     end
-end)
+end, true)
 
 UI_TABS.Rage:Slider("Прозрачность заливки", 0, 100, 85, function(v)
     hbVis.fillAlpha = 1 - (v / 100)
@@ -8529,7 +8568,7 @@ UI_TABS.Rage:Toggle(VisualText("Бросок персонажа (V / кнопк�
         if gpe then return end
         if i.KeyCode == Enum.KeyCode.V then doVelAbuse() end
     end)
-end)
+end, true)
 OnUnload(function() if velAbuse.conn then velAbuse.conn:Disconnect() end end)
 UI_TABS.Rage:Button(VisualText("💥 Бросить персонажа (тап / клик)", "💥 Velocity Abuse (tap / click)"), function() doVelAbuse() end)
 UI_TABS.Rage:Slider(VisualText("Сила броска", "Throw force"), 50, 1000, 200, function(v) velAbuse.force = v end)
@@ -9041,7 +9080,7 @@ UI_TABS.Movement:Toggle("Спринт", false, function(on)
         return
     end
     if UIS.TouchEnabled then createMobileSprintButton() end
-end)
+end, true)
 UI_TABS.Movement:Keybind("Клавиша удержания спринта", Config.Binds[sprint.bindId] or "LeftShift", "Hold", function(isHeld)
     sprint.keyHeld = isHeld == true and sprint.enabled
 end)
@@ -9061,7 +9100,7 @@ UI_TABS.Movement:Slider("Скорость спринта", 20, 200, 28, function
 end)
 UI_TABS.Movement:Label(VisualText(
     "Зажми LeftShift (или назначенный бинд), чтобы бежать. На телефоне удерживай кнопку SPRINT.",
-    "Hold LeftShift (or your custom bind) to sprint. On mobile, hold the SPRINT button."
+    "Hold LeftShift (or your custom bind) to sprint. On mobile, hold the SPRINT button.", true
 ))
 
 -- Бинд для спринта (только клавиатура; на мобиле — кнопка выше)
@@ -10526,7 +10565,7 @@ local rainConn, rainFolder, rainSound, rainSaved
 local rainIndoorOnly = true
 UI_TABS.Visuals:Toggle(VisualText("Отключать дождь в помещении", "Disable rain indoors"), true, function(on)
     rainIndoorOnly = on
-end)
+end, true)
 UI_TABS.Visuals:Toggle(VisualText("Дождевая атмосфера", "Rain Atmosphere"), false, function(on)
     if rainConn then rainConn:Disconnect() rainConn = nil end
     if rainFolder then rainFolder:Destroy() rainFolder = nil end
@@ -11804,7 +11843,7 @@ end)()
             Config.ESPUnlimitedDistance = on
             ESPMaxDistance = on and math.huge or Config.ESPMaxDistance
             SaveConfig()
-        end)
+        end, true)
         local espDistanceRange = UI_TABS.ESP:RangeSlider(
             VisualText("Диапазон ESP (studs)", "ESP distance range (studs)"),
             0, 10000, Config.ESPMinDistance, Config.ESPMaxDistance,
@@ -11899,13 +11938,13 @@ end)()
             Config.ESPHealthText = on
             if refreshPreview then refreshPreview() end
             SaveConfig()
-        end)
+        end, true)
         UI_TABS.ESP:Toggle("Дистанция до игрока", false, function(on)
             VFX.Distances = on
         end)
         UI_TABS.ESP:Toggle("Цвета команд", false, function(on)
             VFX.TeamColors = on
-        end)
+        end, true)
 
         local function ESPChamsDepthMode()
             return ESPChamsThroughWalls and Enum.HighlightDepthMode.AlwaysOnTop
@@ -12084,25 +12123,25 @@ end)()
             Config.ESPChamsFillEnabled = on
             refreshChamsSettings()
             SaveConfig()
-        end)
+        end, true)
         UI_TABS.ESP:Toggle(VisualText("Контур", "Outline"), ESPChamsOutlineEnabled, function(on)
             ESPChamsOutlineEnabled = on
             Config.ESPChamsOutlineEnabled = on
             refreshChamsSettings()
             SaveConfig()
-        end)
+        end, true)
         UI_TABS.ESP:Toggle(VisualText("Glow · мягкое свечение", "Glow · soft halo"), ESPChamsGlowEnabled, function(on)
             ESPChamsGlowEnabled = on
             Config.ESPChamsGlowEnabled = on
             refreshChamsSettings()
             SaveConfig()
-        end)
+        end, true)
         UI_TABS.ESP:Toggle(VisualText("Видеть сквозь стены", "Visible through walls"), ESPChamsThroughWalls, function(on)
             ESPChamsThroughWalls = on
             Config.ESPChamsThroughWalls = on
             refreshChamsSettings()
             SaveConfig()
-        end)
+        end, true)
         local chamsGlowSlider = UI_TABS.ESP:Slider(VisualText("Сила свечения", "Glow intensity"), 0, 1, ESPChamsGlowIntensity, function(v)
             ESPChamsGlowIntensity = v
             Config.ESPChamsGlowIntensity = v
@@ -12886,7 +12925,7 @@ end)()
         UI_TABS.ESP:Toggle("Показать цвет подозрительного игрока (только пример)", false, function(on)
             previewAsSuspect = on
             if refreshPreview then refreshPreview() end
-        end)
+        end, true)
 
         local function persistPreviewLayout()
             if dragState and dragState.mode == "rotate" then return end
@@ -19330,7 +19369,7 @@ local function fpsOptionToggle(key, title)
         Config.FPSOptions[key] = on
         SaveConfig()
         if fpsFilterEnabled then applyFPSFilter(true) end
-    end)
+    end, true)
 end
 
 fpsOptionToggle("Decals", "Скрывать Decal")
@@ -19359,7 +19398,7 @@ UI_TABS.Client:Toggle("Низкое качество рендеринга", fals
         pcall(function() rendering.QualityLevel = savedQualityLevel end)
         savedQualityLevel = nil
     end
-end)
+end, true)
 
 UI_TABS.Client:Button("Восстановить графику и фильтры", function()
     applyFPSFilter(false)
@@ -19926,7 +19965,7 @@ local lightThemeToggle = UI_TABS.Settings:Toggle("☀ Светлая тема", 
     SaveConfig()
     Notify(on and "Светлая ☀" or "Тёмная 🌙",
            on and "Светлая тема включена" or "Тёмная тема включена", 2)
-end)
+end, true)
 
 UI_TABS.Settings:Section("Тема акцента")
 local accentModeButton
@@ -20477,7 +20516,7 @@ local menuBlurToggle = UI_TABS.Settings:Toggle(VisualText("Размытие за
     Config.MenuBlurEnabled = on
     SetMenuBlur(uiVisible)
     SaveConfig()
-end)
+end, true)
 local menuBlurSlider = UI_TABS.Settings:Slider(VisualText("Сила размытия", "Blur strength"), 0, 56, Config.MenuBlurSize, function(v)
     Config.MenuBlurSize = v
     if uiVisible and Config.MenuBlurEnabled then SetMenuBlur(true) end
@@ -20602,7 +20641,7 @@ if isMobile then
     end)
 end
 
-local notificationsToggle = UI_TABS.Settings:Toggle("Уведомления", Config.Notifications, function(v) Config.Notifications = v SaveConfig() end)
+local notificationsToggle = UI_TABS.Settings:Toggle("Уведомления", Config.Notifications, function(v) Config.Notifications = v SaveConfig() end, true)
 
 UI_TABS.Settings:Section("Обои и фон")
 local wallpaperFileBox = UI_TABS.Settings:Input("Файл обоев", "Путь к PNG/JPG в папке executor", function(value)
@@ -20615,7 +20654,7 @@ local wallpaperAnimatedToggle = UI_TABS.Settings:Toggle("Файл — аними
     Config.WallpaperFileAnimated = v
     ApplyWallpaper()
     SaveConfig()
-end)
+end, true)
 UI_TABS.Settings:Button("Применить файл обоев", function()
     Config.WallpaperFilePath = wallpaperFileBox.Text
     Config.WallpaperId, Config.WallpaperSpriteId = "", ""
@@ -20849,7 +20888,7 @@ UI_TABS.Settings:Toggle("Показывать HUD биндов", Config.BindHUDE
     Config.BindHUDEnabled = on
     if on then StartBindHUD() else StopBindHUD() end
     SaveConfig()
-end)
+end, true)
 OnUnload(StopBindHUD)
 
 end
@@ -21110,7 +21149,7 @@ for _, tabName in ipairs(UIState.TabOrder) do
             if tabButton then tabButton.Visible = show end
             if not show and UIState.ActiveTab == tabName then SelectTab("Home") end
             SaveConfig()
-        end)
+        end, true)
     end
 end
 
