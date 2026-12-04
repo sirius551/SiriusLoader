@@ -1,7 +1,7 @@
 # SiriusLoader QA journal
 
-Updated: 2026-12-04  
-Branch: `codex/ui-settings-qa`  
+Updated: 2026-12-04
+Branch: `codex/ui-settings-qa`
 PR: [#10](https://github.com/sirius551/SiriusLoader/pull/10) (open, not merged)
 
 This journal records observed checks only. PASS means the stated output was observed; source inspection alone is not a functional PASS.
