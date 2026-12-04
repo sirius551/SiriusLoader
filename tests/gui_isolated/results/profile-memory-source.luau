@@ -93,7 +93,6 @@ local function ApplySnapshot(snap, silent)
         suppressSnapshotNotifications = wasSuppressingNotifications
     end
 end
-
 local function SaveProfile(name)
     name = tostring(name or ""):match("^%s*(.-)%s*$")
     if name == "" then
@@ -137,7 +136,6 @@ local function SaveProfile(name)
     Notify("Конфиги", "Сохранено: " .. name, 2)
     return true
 end
-
 local function LoadProfile(name)
     local path = ProfilePath(name)
     local ok, data = pcall(function()
@@ -157,13 +155,16 @@ local function LoadProfile(name)
         return false
     end
 end
-
 local saved = SnapshotState()
 assert(saved["Settings/Enabled"] == true and saved["Settings/Scale"] == 0.75, "snapshot missed widget values")
 assert(saved["Settings/BrokenGet"] == nil, "snapshot retained a value from a failed getter")
 local beforeWrites = writeCount
 assert(SaveProfile("qa-smoke"), "in-memory profile save failed")
 assert(writeCount == beforeWrites + 1 and #ProfileList == 1 and ActiveProfile == "qa-smoke", "save did not write/update profile metadata")
+local firstSavedPayload = files[ProfilePath("qa-smoke")]
+assert(SaveProfile("qa-smoke") and writeCount == beforeWrites + 2, "repeated save did not write the updated profile")
+assert(#ProfileList == 1 and ActiveProfile == "qa-smoke" and files[ProfilePath("qa-smoke")] ~= firstSavedPayload, "repeated save duplicated metadata or failed to replace saved data")
+print("PASS repeated save replaces profile data without duplicate index entries")
 enabled:Set(false, true)
 scale:Set(1.25, true)
 HeldBinds.temporary = true

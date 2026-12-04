@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests link to current source by exact marker-delimited block extraction; guarded fixtures fail on drift.
-Tests run: 16 of 16; failed: 0
-Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; createChoiceWidget notifyChange/setValue and popup geometry; guarded LocalizeText, ParseBindName, ProfilePath, color parseHex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile
+Tests run: 18 of 18; failed: 0
+Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; dropdown state/placement; RGB/alpha input; ApplyAccent; LocalizeText; ParseBindName; SnapshotState; ApplySnapshot; SaveProfile; LoadProfile
 TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
@@ -11,43 +11,21 @@ TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcal
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget local notifyChange/setValue [fresh extracts]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
-TRACE guarded copies: LocalizeText, ParseBindName, parseHex, ProfilePath, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [exact-body match required]
+TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]
+TRACE results/alpha-input-source.luau <- SiriusLoader.lua: alphaBox.FocusLost callback through before color widget registration [fresh extract]
+TRACE results/bind-parser-source.luau <- SiriusLoader.lua: ParseBindName function body [fresh extract]
+TRACE results/localization-source.luau <- SiriusLoader.lua: LocalizeText function body [fresh extract]
+TRACE results/profile-memory-source.luau <- SiriusLoader.lua: SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]
+TRACE guarded copies: parseHex, ProfilePath [exact-body match required]
 TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop
-PASS bind-parser-smoke.luau
-PASS valid combined modifiers
-PASS valid single modifier
-PASS standalone modifier key
-PASS reject self-modifying Shift
-PASS reject self-modifying Control
-PASS reject duplicate modifier
-PASS reject empty modifier
-PASS reject unknown key
-PASS reject empty bind
-
 PASS color-input-smoke.luau
 PASS HEX input parses RGB and alpha
 PASS invalid HEX is rejected without mutation
 PASS short HEX input is rejected
 PASS optional prefix and alpha clamping
 
-PASS localization-smoke.luau
-PASS RU→EN exact Settings label
-PASS RU→EN dynamic status prefix
-PASS EN→RU exact Settings label
-PASS EN→RU dynamic status prefix
-PASS unknown string preserved
-PASS unset language preserves source
-
 PASS mobile-layout-smoke.luau
 PASS mobile sizing and fit across 6 viewport cases
-
-PASS profile-memory-smoke.luau
-PASS profile snapshot/restore, Always bind, and widget callback failure isolation
-PASS missing profile leaves state unchanged
-PASS repeated profile load is stable
-PASS empty name, encode/write failures, and missing writer are contained
-PASS profile read/decode/type errors preserve widget state
-PASS profile-index failure reports error after data file write
 
 PASS profile-path-smoke.luau
 PASS ASCII profile path
@@ -105,3 +83,31 @@ PASS results\rgb-input-source.luau
 PASS RGB field valid values round, clamp, and refresh
 PASS RGB field out-of-range values clamp
 PASS RGB field invalid and repeated events preserve state and notify
+
+PASS results\accent-source.luau
+PASS accent update contains callback failures and completes refresh/save
+PASS repeated accent update is stable and honors save flag
+
+PASS results\alpha-input-source.luau
+PASS alpha input valid, clamped, invalid, empty, and repeated events
+
+PASS results\bind-parser-source.luau
+PASS valid combined modifiers
+PASS valid single modifier
+PASS standalone modifier key
+PASS invalid, empty, duplicate, unknown, and self-modifying binds
+PASS repeated parse does not share mutable state
+
+PASS results\localization-source.luau
+PASS English exact, word-level, and unknown translation
+PASS Russian translations and empty/non-string input
+PASS invalid-language fallback and repeated calls
+
+PASS results\profile-memory-source.luau
+PASS repeated save replaces profile data without duplicate index entries
+PASS profile snapshot/restore, Always bind, and widget callback failure isolation
+PASS missing profile leaves state unchanged
+PASS repeated profile load is stable
+PASS empty name, encode/write failures, and missing writer are contained
+PASS profile read/decode/type errors preserve widget state
+PASS profile-index failure reports error after data file write

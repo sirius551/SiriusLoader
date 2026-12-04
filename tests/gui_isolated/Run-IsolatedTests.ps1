@@ -24,9 +24,7 @@ function Get-SourceBlock([string]$Text, [string]$Start, [string]$End) {
 }
 
 $sourceLinkedFixtures = @(
-    @{ File="localization-smoke.luau"; Start="local function LocalizeText(value)"; End="local function SaveConfig()" },
     @{ File="color-input-smoke.luau"; Start="local function parseHex()"; End="hexBox.FocusLost:Connect(function()" },
-    @{ File="bind-parser-smoke.luau"; Start="local function ParseBindName(value)"; End="Config.HiddenTabs =" },
     @{ File="profile-path-smoke.luau"; Start="local function ProfilePath(name)"; End="local function EnsureProfilesDir()" }
 )
 foreach ($fixture in $sourceLinkedFixtures) {
@@ -34,6 +32,68 @@ foreach ($fixture in $sourceLinkedFixtures) {
     $fixtureText = [System.IO.File]::ReadAllText((Join-Path $testDir $fixture.File), [System.Text.Encoding]::UTF8)
     if (-not $fixtureText.Contains($snippet)) { throw "Fixture is stale relative to source: $($fixture.File)" }
 }
+$parseBindSource = Get-SourceBlock $source "local function ParseBindName(value)" "Config.HiddenTabs ="
+$parseBindTest = @"
+local Enum={KeyCode={Q=true,E=true,LeftControl=true,RightControl=true,LeftShift=true,RightShift=true,LeftAlt=true,RightAlt=true}}
+"@ + $newline + $parseBindSource + @"
+
+local key,mods=ParseBindName("Ctrl+Shift+Q")
+assert(key=="Q" and mods.Ctrl and mods.Shift and not mods.Alt,"valid combined modifiers failed")
+print("PASS valid combined modifiers")
+key,mods=ParseBindName("Alt+E")
+assert(key=="E" and mods.Alt and not mods.Ctrl and not mods.Shift,"single modifier failed")
+print("PASS valid single modifier")
+key,mods=ParseBindName("LeftShift")
+assert(key=="LeftShift" and not mods.Shift,"standalone modifier key should be allowed")
+print("PASS standalone modifier key")
+for _,bad in ipairs({"", "Unknown", "Shift+LeftShift", "Ctrl+LeftControl", "Alt+RightAlt", "Shift+Q+Q", "Ctrl++Q", "Meta+Q", "Q+Shift", 42, false}) do
+ assert(ParseBindName(bad)==nil,"invalid bind should be rejected: "..tostring(bad))
+end
+print("PASS invalid, empty, duplicate, unknown, and self-modifying binds")
+local firstKey,firstMods=ParseBindName("Ctrl+Q")
+local secondKey,secondMods=ParseBindName("Ctrl+Q")
+assert(firstKey==secondKey and firstMods.Ctrl and secondMods.Ctrl and firstMods~=secondMods,"repeated parse should be stable and return fresh modifier state")
+print("PASS repeated parse does not share mutable state")
+"@
+
+$localizeSource = Get-SourceBlock $source "local function LocalizeText(value)" "local function SaveConfig()"
+$englishPhraseMatch = [regex]::Match($localizeSource, '(?m)^\s*\["([^"]+)"\]\s*=\s*"Selected player",?')
+$onWordMatch = [regex]::Match($localizeSource, '(?m)^\s*\["([^"]+)"\]\s*=\s*"ON",?')
+$russianPhraseMatch = [regex]::Match($localizeSource, '(?m)^\s*\["Selected player"\]\s*=\s*("[^"]+"),?')
+$russianWordKeyMatch = $onWordMatch
+if (-not $englishPhraseMatch.Success -or -not $onWordMatch.Success -or -not $russianPhraseMatch.Success) { throw "Localization fixture phrases are missing from current LocalizeText source" }
+$localizationTest = @"
+local Config={Language="en"}
+"@ + $newline + $localizeSource + @"
+
+local englishPhraseKey="$($englishPhraseMatch.Groups[1].Value)"
+local englishWordKey="$($onWordMatch.Groups[1].Value)"
+local russianWordKey=englishWordKey
+assert(LocalizeText(englishPhraseKey)=="Selected player","exact English phrase translation failed")
+assert(LocalizeText(englishWordKey)=="ON","word-level English translation failed")
+assert(LocalizeText("unmapped QA phrase")=="unmapped QA phrase","unknown English text should remain unchanged")
+print("PASS English exact, word-level, and unknown translation")
+Config.Language="ru"
+assert(LocalizeText("Selected player")==$($russianPhraseMatch.Groups[1].Value),"exact Russian phrase translation failed")
+assert(LocalizeText("ON")==russianWordKey,"word-level Russian translation failed")
+assert(LocalizeText("")=="" and LocalizeText(nil)==nil and LocalizeText(7)==7,"empty or non-string input should pass through")
+print("PASS Russian translations and empty/non-string input")
+Config.Language="unsupported"
+assert(LocalizeText(englishPhraseKey)==englishPhraseKey,"unsupported language should preserve source text")
+Config.Language="en"
+assert(LocalizeText(englishPhraseKey)=="Selected player","repeated localization should be stable")
+print("PASS invalid-language fallback and repeated calls")
+"@
+$profileTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\profile-memory.template"), [System.Text.Encoding]::UTF8)
+$profileBlocks = @{
+    "__SNAPSHOT_STATE__" = Get-SourceBlock $source "local function SnapshotState()" "local function ApplySnapshot(snap, silent)"
+    "__APPLY_SNAPSHOT__" = Get-SourceBlock $source "local function ApplySnapshot(snap, silent)" "local function SaveProfile(name)"
+    "__SAVE_PROFILE__" = Get-SourceBlock $source "local function SaveProfile(name)" "local function LoadProfile(name)"
+    "__LOAD_PROFILE__" = Get-SourceBlock $source "local function LoadProfile(name)" "local function DeleteProfile(name)"
+}
+foreach ($marker in $profileBlocks.Keys) { $profileTemplate = $profileTemplate.Replace($marker, $profileBlocks[$marker]) }
+if ($profileTemplate -match "__[A-Z_]+__") { throw "Profile test template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "profile-memory-source.luau"), $profileTemplate, [System.Text.UTF8Encoding]::new($false))
 $navigationSource = Get-SourceBlock $source "SelectTab = function(name)" "local function CreateTab(name, icon)"
 $navigationTest = @"
 local SelectTab
@@ -307,9 +367,76 @@ assert(red==0 and green==255 and blue==9 and refreshCalls==4 and #notifyCalls==2
 print("PASS RGB field invalid and repeated events preserve state and notify")
 "@
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "rgb-input-source.luau"),$rgbTest,$encoding)
+$accentSource = Get-SourceBlock $source "local function ApplyAccent(color, save)" "local minimized = false"
+$accentTest = @"
+local Theme={Accent="old"}
+local Config={Accent={0,0,0}}
+local liveAccent={Parent=true,TextColor3="old"}
+local deadAccent={Parent=false,TextColor3="stale"}
+local UILists={AccentObjects={{liveAccent,"TextColor3"},{deadAccent,"TextColor3"}}}
+local UIState={Tabs={First={Page={ScrollBarImageColor3="old"}},Second={Page={ScrollBarImageColor3="old"}}}}
+local renderCalls,refreshCalls,saveCalls,hookCalls=0,0,0,0
+local warnings={}
+local Toggles={
+ {Render=function() renderCalls+=1 end},
+ {Render=function() renderCalls+=1; error("controlled toggle render failure") end},
+ {Render=function() renderCalls+=1 end},
+}
+local function warn(message) table.insert(warnings,message) end
+local function RefreshTabs() refreshCalls+=1 end
+local function SaveConfig() saveCalls+=1 end
+local SiriusThemeHooks={RefreshSystemMonitorTheme=function() hookCalls+=1; error("controlled theme hook failure") end}
+"@ + $newline + $accentSource + @"
+
+local accent={R=0.5,G=0.25,B=1}
+local ok=pcall(function() ApplyAccent(accent,true) end)
+assert(ok,"ApplyAccent propagated a toggle callback failure")
+assert(Theme.Accent==accent and Config.Accent[1]==128 and Config.Accent[2]==64 and Config.Accent[3]==255,"accent/config state was not updated")
+assert(liveAccent.TextColor3==accent and #UILists.AccentObjects==1,"accent properties or stale object cleanup failed")
+assert(UIState.Tabs.First.Page.ScrollBarImageColor3==accent and UIState.Tabs.Second.Page.ScrollBarImageColor3==accent,"tab scrollbars were not refreshed")
+assert(renderCalls==3 and refreshCalls==1 and saveCalls==1 and hookCalls==1,"callback failure prevented later refresh/save work")
+assert(#warnings==1,"failed toggle render was not reported")
+print("PASS accent update contains callback failures and completes refresh/save")
+
+ApplyAccent(accent,false)
+assert(renderCalls==6 and refreshCalls==2 and saveCalls==1 and hookCalls==2,"repeated accent update had incorrect side effects")
+assert(#UILists.AccentObjects==1 and Config.Accent[1]==128,"repeated update changed stable state")
+print("PASS repeated accent update is stable and honors save flag")
+"@
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "accent-source.luau"),$accentTest,$encoding)
+$alphaCallbackSource = Get-SourceBlock $source "alphaBox.FocusLost:Connect(function()" "local obj = {Kind = "color"}"
+$alphaTest = @"
+local alphaBox={Text=""}
+local alpha=0.4
+local refreshCalls,refreshSilent=0,nil
+local callback=nil
+local function refreshColor(silent) refreshCalls+=1; refreshSilent=silent end
+alphaBox.FocusLost={Connect=function(_,fn) callback=fn end}
+"@ + $newline + $alphaCallbackSource + @"
+
+alphaBox.Text="0.25"
+callback()
+assert(alpha==0.25 and refreshCalls==1 and refreshSilent==false,"valid alpha input was not applied")
+alphaBox.Text="2"
+callback()
+assert(alpha==1 and refreshCalls==2,"alpha above range was not clamped")
+alphaBox.Text="-0.2"
+callback()
+assert(alpha==0 and refreshCalls==3,"alpha below range was not clamped")
+alphaBox.Text="invalid"
+callback()
+assert(alpha==0 and refreshCalls==4 and refreshSilent==false,"invalid alpha should preserve prior value and refresh")
+alphaBox.Text=""
+callback()
+assert(alpha==0 and refreshCalls==5,"empty alpha should preserve prior value")
+print("PASS alpha input valid, clamped, invalid, empty, and repeated events")
+"@
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "alpha-input-source.luau"),$alphaTest,$encoding)
 $encoding = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "navigation-source.luau"),$navigationTest,$encoding)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "theme-source.luau"),$themeTest,$encoding)
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "bind-parser-source.luau"),$parseBindTest,$encoding)
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "localization-source.luau"),$localizationTest,$encoding)
 
 Push-Location $testDir
 try {
@@ -318,7 +445,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests link to current source by exact marker-delimited block extraction; guarded fixtures fail on drift.")
- $lines.Add("Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; createChoiceWidget notifyChange/setValue and popup geometry; guarded LocalizeText, ParseBindName, ProfilePath, color parseHex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile")
+ $lines.Add("Source blocks: SelectTab; ApplyFullTheme; SaveConfig; startup config load; dropdown state/placement; RGB/alpha input; ApplyAccent; LocalizeText; ParseBindName; SnapshotState; ApplySnapshot; SaveProfile; LoadProfile")
   $lines.Add("TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]")
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
@@ -326,11 +453,16 @@ $lines.Add("Generated tests link to current source by exact marker-delimited blo
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget local notifyChange/setValue [fresh extracts]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
- $lines.Add("TRACE guarded copies: LocalizeText, ParseBindName, parseHex, ProfilePath, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [exact-body match required]")
+ $lines.Add("TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]")
+ $lines.Add("TRACE results/alpha-input-source.luau <- SiriusLoader.lua: alphaBox.FocusLost callback through before color widget registration [fresh extract]")
+ $lines.Add("TRACE results/bind-parser-source.luau <- SiriusLoader.lua: ParseBindName function body [fresh extract]")
+ $lines.Add("TRACE results/localization-source.luau <- SiriusLoader.lua: LocalizeText function body [fresh extract]")
+ $lines.Add("TRACE results/profile-memory-source.luau <- SiriusLoader.lua: SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]")
+ $lines.Add("TRACE guarded copies: parseHex, ProfilePath [exact-body match required]")
  $lines.Add("TRACE model-only: mobile-layout, safe-config reset model, toggle-theme refresher, unload cleanup loop")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\profile-memory-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

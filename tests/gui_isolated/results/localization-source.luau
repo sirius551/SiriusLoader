@@ -1,4 +1,5 @@
-local Config = {Language = "en"}local function LocalizeText(value)
+local Config={Language="en"}
+local function LocalizeText(value)
     if (Config.Language ~= "en" and Config.Language ~= "ru") or type(value) ~= "string" or value == "" then
         return value
     end
@@ -425,17 +426,20 @@ local Config = {Language = "en"}local function LocalizeText(value)
     end
     return result
 end
-
-
-local function eq(actual, expected, label)
-    assert(actual == expected, label .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual))
-    print("PASS " .. label)
-end
-eq(LocalizeText("Сброшено по умолчанию"), "Reset to defaults", "RU→EN exact Settings label")
-eq(LocalizeText("Сохранено: demo"), "Saved: demo", "RU→EN dynamic status prefix")
-Config.Language = "ru"
-eq(LocalizeText("Reset to defaults"), "Сброшено по умолчанию", "EN→RU exact Settings label")
-eq(LocalizeText("Saved: demo"), "Сохранено: demo", "EN→RU dynamic status prefix")
-eq(LocalizeText("plain text"), "plain text", "unknown string preserved")
-Config.Language = nil
-eq(LocalizeText("Сохранено"), "Сохранено", "unset language preserves source")
+local englishPhraseKey="Выбраный игрок"
+local englishWordKey="ВКЛ"
+local russianWordKey=englishWordKey
+assert(LocalizeText(englishPhraseKey)=="Selected player","exact English phrase translation failed")
+assert(LocalizeText(englishWordKey)=="ON","word-level English translation failed")
+assert(LocalizeText("unmapped QA phrase")=="unmapped QA phrase","unknown English text should remain unchanged")
+print("PASS English exact, word-level, and unknown translation")
+Config.Language="ru"
+assert(LocalizeText("Selected player")=="Выбранный игрок","exact Russian phrase translation failed")
+assert(LocalizeText("ON")==russianWordKey,"word-level Russian translation failed")
+assert(LocalizeText("")=="" and LocalizeText(nil)==nil and LocalizeText(7)==7,"empty or non-string input should pass through")
+print("PASS Russian translations and empty/non-string input")
+Config.Language="unsupported"
+assert(LocalizeText(englishPhraseKey)==englishPhraseKey,"unsupported language should preserve source text")
+Config.Language="en"
+assert(LocalizeText(englishPhraseKey)=="Selected player","repeated localization should be stable")
+print("PASS invalid-language fallback and repeated calls")

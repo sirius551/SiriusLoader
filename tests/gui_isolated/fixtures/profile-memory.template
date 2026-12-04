@@ -1,0 +1,121 @@
+local files, payloads = {}, {}
+local serial, writeCount, waitCount = 0, 0, 0
+local encodeFails, decodeFails, writeFails, readFails, indexFails, nonTableDecode = false, false, false, false, false, false
+local HttpService = {}
+function HttpService:JSONEncode(value)
+    if encodeFails then error("controlled encode failure") end
+    serial += 1
+    local key = "payload-" .. tostring(serial)
+    payloads[key] = value
+    return key
+end
+function HttpService:JSONDecode(key)
+    if decodeFails then error("controlled decode failure") end
+    if nonTableDecode then return 42 end
+    if payloads[key] == nil then error("invalid test payload") end
+    return payloads[key]
+end
+local ProfileList, ActiveProfile = {}, nil
+local Config = {BindModes = {forceOn = "Always"}}
+local notifications = {}
+local WidgetRegistry, HeldBinds, BindToggleObjects = {}, {}, {}
+local suppressSnapshotNotifications = false
+local task = {wait = function() waitCount += 1 end}
+local function ProfilePath(name) return "SiriusLoader_Profiles/" .. name .. ".json" end
+local function EnsureProfilesDir() return true end
+local function SaveProfileIndex()
+    if indexFails then return false, "controlled index failure" end
+    return true
+end
+local function Notify(...) table.insert(notifications, {...}) end
+local function writefile(path, payload)
+    if writeFails then error("controlled write failure") end
+    files[path] = payload
+    writeCount += 1
+end
+local function readfile(path)
+    if readFails or not files[path] then error("controlled read failure") end
+    return files[path]
+end
+local function isfile(path) return files[path] ~= nil end
+local function widget(value)
+    return {
+        value = value,
+        Get = function(self) return self.value end,
+        Set = function(self, nextValue, silent) self.value = nextValue; self.lastSilent = silent end,
+    }
+end
+local enabled, scale, always = widget(true), widget(0.75), widget(false)
+local brokenGet = {Get = function() error("controlled getter failure") end}
+local brokenSet = {Get = function() return "sentinel" end, Set = function() error("controlled setter failure") end}
+WidgetRegistry["Settings/Enabled"] = enabled
+WidgetRegistry["Settings/Scale"] = scale
+WidgetRegistry["Settings/Always"] = always
+WidgetRegistry["Settings/BrokenGet"] = brokenGet
+WidgetRegistry["Settings/BrokenSet"] = brokenSet
+BindToggleObjects.forceOn = always
+__SNAPSHOT_STATE__
+__APPLY_SNAPSHOT__
+__SAVE_PROFILE__
+__LOAD_PROFILE__
+local saved = SnapshotState()
+assert(saved["Settings/Enabled"] == true and saved["Settings/Scale"] == 0.75, "snapshot missed widget values")
+assert(saved["Settings/BrokenGet"] == nil, "snapshot retained a value from a failed getter")
+local beforeWrites = writeCount
+assert(SaveProfile("qa-smoke"), "in-memory profile save failed")
+assert(writeCount == beforeWrites + 1 and #ProfileList == 1 and ActiveProfile == "qa-smoke", "save did not write/update profile metadata")
+local firstSavedPayload = files[ProfilePath("qa-smoke")]
+assert(SaveProfile("qa-smoke") and writeCount == beforeWrites + 2, "repeated save did not write the updated profile")
+assert(#ProfileList == 1 and ActiveProfile == "qa-smoke" and files[ProfilePath("qa-smoke")] ~= firstSavedPayload, "repeated save duplicated metadata or failed to replace saved data")
+print("PASS repeated save replaces profile data without duplicate index entries")
+enabled:Set(false, true)
+scale:Set(1.25, true)
+HeldBinds.temporary = true
+assert(LoadProfile("qa-smoke"), "in-memory profile load failed")
+assert(enabled:Get() == true and scale:Get() == 0.75, "load did not restore widget values")
+assert(always:Get() == true and brokenSet:Get() == "sentinel", "Always mode or setter error isolation regressed")
+assert(next(HeldBinds) == nil and suppressSnapshotNotifications == false and waitCount == 1, "load left transient state or suppression changed")
+print("PASS profile snapshot/restore, Always bind, and widget callback failure isolation")
+
+local priorEnabled, priorScale = enabled:Get(), scale:Get()
+assert(not LoadProfile("missing") and enabled:Get() == priorEnabled and scale:Get() == priorScale, "missing profile changed widget state")
+print("PASS missing profile leaves state unchanged")
+assert(LoadProfile("qa-smoke") and #ProfileList == 1, "repeated load failed or duplicated profile metadata")
+assert(enabled:Get() == priorEnabled and scale:Get() == priorScale and waitCount == 2, "repeated load changed restored values")
+print("PASS repeated profile load is stable")
+
+local writesBeforeInvalid = writeCount
+assert(not SaveProfile("   ") and writeCount == writesBeforeInvalid and #ProfileList == 1, "empty name caused a profile write")
+encodeFails = true
+assert(not SaveProfile("encode-fails") and writeCount == writesBeforeInvalid and #ProfileList == 1, "encode failure changed persistent state")
+encodeFails = false
+writeFails = true
+assert(not SaveProfile("write-fails") and writeCount == writesBeforeInvalid and #ProfileList == 1, "write failure changed profile metadata")
+writeFails = false
+local originalWriter = writefile
+writefile = nil
+assert(not SaveProfile("no-writer") and #ProfileList == 1, "missing writer changed profile metadata")
+writefile = originalWriter
+print("PASS empty name, encode/write failures, and missing writer are contained")
+
+local loadedPath, savedPayload = ProfilePath("qa-smoke"), files[ProfilePath("qa-smoke")]
+local beforeFailEnabled, beforeFailScale = enabled:Get(), scale:Get()
+decodeFails = true
+assert(not LoadProfile("qa-smoke") and enabled:Get() == beforeFailEnabled and scale:Get() == beforeFailScale, "decode failure changed widget state")
+decodeFails = false
+readFails = true
+assert(not LoadProfile("qa-smoke") and enabled:Get() == beforeFailEnabled and scale:Get() == beforeFailScale, "read failure changed widget state")
+readFails = false
+nonTableDecode = true
+assert(not LoadProfile("qa-smoke") and enabled:Get() == beforeFailEnabled and scale:Get() == beforeFailScale, "non-table payload changed widget state")
+nonTableDecode = false
+payloads[savedPayload] = nil
+assert(not LoadProfile("qa-smoke") and enabled:Get() == beforeFailEnabled and scale:Get() == beforeFailScale, "invalid payload changed widget state")
+print("PASS profile read/decode/type errors preserve widget state")
+
+indexFails = true
+assert(not SaveProfile("index-fails"), "profile index error should be reported")
+assert(files[ProfilePath("index-fails")] ~= nil and #ProfileList == 2 and ActiveProfile == "index-fails", "index error should leave written profile and report exact state")
+indexFails = false
+assert(#notifications > 0, "error paths did not report notifications")
+print("PASS profile-index failure reports error after data file write")
