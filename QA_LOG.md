@@ -353,3 +353,12 @@ Traceability is now 38 source-linked programs, 0 guarded-copy, 0 model-only. Act
 | Full regression | `Run-IsolatedTests.ps1` | 39/39 generated programs passed. | PASS |
 
 Traceability is now 39 source-linked programs, 0 guarded-copy, 0 model-only. The runtime update scheduler, real click delivery and file persistence remain unverified.
+
+## Iteration AI - Menu-key Settings callback
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Menu-key button and bind capture | Full isolated runner; freshly slices production `MenuKeyDisplay`, button text, and desktop Settings button callback. Uses fake capture queue, local Config/Listening state, memory SaveConfig recorder and Notify sink. | Saved key was displayed; click entered capture state; a second click did not start overlapping capture; successful key selection updated Config, label and save; timeout restored the label and notified without saving; failed capture start restored the label; clearing the key showed unassigned and persisted empty value. | PASS (source-linked callback; keyboard delivery/rendering unverified) |
+| Full regression | `Run-IsolatedTests.ps1` with `luau.exe` | 40/40 generated programs passed; latest.txt updated by this run. | PASS |
+
+Traceability is now 40 source-linked programs, 0 guarded-copy, 0 model-only. Real keyboard delivery, rendered Settings behavior and persisted disk output remain unverified.

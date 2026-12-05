@@ -1261,6 +1261,59 @@ print("PASS update interval callback cycles all source options, persists runtime
 if ($updateIntervalTest -match "__[A-Z_]+__") { throw "Update interval test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "update-interval-ui-source.luau"),$updateIntervalTest,$encoding)
 
+$menuKeyStartAt = $source.IndexOf('local keyBtn', [System.StringComparison]::Ordinal)
+$menuKeyEndMarker = 'local StopBindHUD = function() end'
+$menuKeyEndAt = $source.IndexOf($menuKeyEndMarker, $menuKeyStartAt, [System.StringComparison]::Ordinal)
+if ($menuKeyStartAt -lt 0 -or $menuKeyEndAt -lt 0) { throw "Menu-key button callback source boundaries were not found" }
+$menuKeySource = $source.Substring($menuKeyStartAt, $menuKeyEndAt - $menuKeyStartAt)
+$menuKeyTest = @"
+local Config={ToggleKey="RightShift"}
+local Listening=false
+local nextCaptureStarts=true
+local captures,notifications,saved,buttons,labels={},{},{},{},{}
+local function HasValidMenuToggleKey() return type(Config.ToggleKey)=="string" and Config.ToggleKey~="" end
+local function VisualText(_,english) return english end
+local function SaveConfig() table.insert(saved,Config.ToggleKey) end
+local function Notify(...) table.insert(notifications,{...}) end
+local function BeginBindCapture(onKey,onTimeout)
+ table.insert(captures,{onKey=onKey,onTimeout=onTimeout})
+ if not nextCaptureStarts then Listening=false; return false end
+ Listening=true
+ return true
+end
+local UI_TABS={Settings={}}
+function UI_TABS.Settings:Button(text,callback) local button={Text=text,Callback=callback,Parent=true}; table.insert(buttons,button); return button end
+function UI_TABS.Settings:Label(text) table.insert(labels,{Text=text}) end
+local isMobile=false
+"@ + $newline + $menuKeySource + @"
+
+assert(#buttons==1 and #labels==0 and keyBtn==buttons[1] and keyBtn.Text:find("RightShift",1,true),"desktop menu-key button did not use saved key text")
+keyBtn.Callback()
+assert(Listening==true and #captures==1 and keyBtn.Text~=MenuKeyButtonText(),"button click did not begin capture and show listening text")
+local waitingText=keyBtn.Text
+keyBtn.Callback()
+assert(#captures==1 and keyBtn.Text==waitingText,"overlapping button click started a second capture")
+Listening=false
+captures[1].onKey("K")
+assert(Config.ToggleKey=="K" and keyBtn.Text==MenuKeyButtonText() and keyBtn.Text:find("K",1,true) and saved[1]=="K","captured key did not update display and save config")
+keyBtn.Callback()
+assert(Listening==true and #captures==2,"timeout scenario did not start capture")
+Listening=false
+captures[2].onTimeout()
+assert(keyBtn.Text==MenuKeyButtonText() and keyBtn.Text:find("K",1,true) and #notifications==1 and #saved==1,"timeout did not restore prior display and notify without saving")
+nextCaptureStarts=false
+keyBtn.Callback()
+assert(Listening==false and keyBtn.Text==MenuKeyButtonText() and #captures==3,"failed capture start did not restore the current button label")
+nextCaptureStarts=true
+keyBtn.Callback()
+Listening=false
+captures[4].onKey(nil)
+assert(Config.ToggleKey=="" and keyBtn.Text:find("unassigned",1,true) and saved[2]=="" and #notifications==1,"clearing the key did not persist and show unassigned state")
+print("PASS menu-key button capture wiring, overlap guard, key display, timeout, failed start, clear, and persistence")
+"@
+if ($menuKeyTest -match "__[A-Z_]+__") { throw "Menu-key test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "menu-key-ui-source.luau"),$menuKeyTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1616,7 +1669,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; menu-key Settings button/capture callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
@@ -1645,6 +1698,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/reset-settings-ui-source.luau <- SiriusLoader.lua: complete Settings Reset button callback [fresh source slice; fake controls, config, UI effects, memory SaveConfig, no gameplay callbacks]")
  $lines.Add("TRACE results/light-theme-ui-source.luau <- SiriusLoader.lua: lightThemeToggle registration and callback [fresh source slice; fake ApplyFullTheme, SaveConfig, and Notify]")
  $lines.Add("TRACE results/update-interval-ui-source.luau <- SiriusLoader.lua: update interval option table, config-based selected index, initial environment assignment, label updater, and button callback [fresh extracts; local fake state only]")
+ $lines.Add("TRACE results/menu-key-ui-source.luau <- SiriusLoader.lua: MenuKeyDisplay/MenuKeyButtonText and desktop Settings button with BeginBindCapture callbacks [fresh source slice; fake capture/state/save/notify]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1658,7 +1712,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\light-theme-ui-source.luau","results\update-interval-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\light-theme-ui-source.luau","results\update-interval-ui-source.luau","results\menu-key-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

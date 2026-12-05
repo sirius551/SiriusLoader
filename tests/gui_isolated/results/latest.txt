@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 39 of 39; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 40 of 40; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; menu-key Settings button/capture callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]
@@ -32,6 +32,7 @@ TRACE results/hidden-tabs-ui-source.luau <- SiriusLoader.lua: hiddenTabToggles i
 TRACE results/reset-settings-ui-source.luau <- SiriusLoader.lua: complete Settings Reset button callback [fresh source slice; fake controls, config, UI effects, memory SaveConfig, no gameplay callbacks]
 TRACE results/light-theme-ui-source.luau <- SiriusLoader.lua: lightThemeToggle registration and callback [fresh source slice; fake ApplyFullTheme, SaveConfig, and Notify]
 TRACE results/update-interval-ui-source.luau <- SiriusLoader.lua: update interval option table, config-based selected index, initial environment assignment, label updater, and button callback [fresh extracts; local fake state only]
+TRACE results/menu-key-ui-source.luau <- SiriusLoader.lua: MenuKeyDisplay/MenuKeyButtonText and desktop Settings button with BeginBindCapture callbacks [fresh source slice; fake capture/state/save/notify]
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
@@ -120,6 +121,9 @@ PASS light theme Settings callback applies, persists, notifies, and repeats both
 
 PASS results\update-interval-ui-source.luau
 PASS update interval callback cycles all source options, persists runtime state, refreshes label, and notifies
+
+PASS results\menu-key-ui-source.luau
+PASS menu-key button capture wiring, overlap guard, key display, timeout, failed start, clear, and persistence
 
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates
