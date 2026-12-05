@@ -316,3 +316,12 @@ Traceability is now 34 source-linked programs, 0 guarded-copy, 0 model-only. Liv
 | Full regression | `Run-IsolatedTests.ps1` | 35/35 programs passed. | PASS |
 
 Traceability is now 35 source-linked programs, 0 guarded-copy, 0 model-only. Actual blur rendering/tween behavior and file persistence still need Roblox runtime verification.
+
+## Iteration AE - Hidden-tab settings
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Category visibility toggles | Full runner; freshly extracts the production `hiddenTabToggles` initialization and per-tab callback loop with fake Settings toggles and navigation state | Home/Settings had no toggles; persisted Movement=false initialized hidden; hiding active Visuals updated config/button and navigated to Home before save; showing restored it; hiding/showing background Movement did not disturb Home. Repeated state writes remained isolated by tab. | PASS (source-linked callbacks) |
+| Full regression | `Run-IsolatedTests.ps1` | 36/36 generated programs passed. | PASS |
+
+Traceability is now 36 source-linked programs, 0 guarded-copy, 0 model-only. Live navigation rendering and config-file startup restoration remain unverified.
