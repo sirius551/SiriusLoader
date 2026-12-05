@@ -335,3 +335,12 @@ Traceability is now 36 source-linked programs, 0 guarded-copy, 0 model-only. Liv
 | Full regression | `Run-IsolatedTests.ps1` | 37/37 programs passed. | PASS |
 
 Traceability is now 37 source-linked programs, 0 guarded-copy, 0 model-only. Real reset-button input/rendering and persisted-disk output remain unverified.
+
+## Iteration AG - Light theme toggle callback
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Light/dark theme setting | Full runner; freshly extracts the production `lightThemeToggle` registration/callback with fake toggle, theme applier, memory save and notifications | Default false initialized correctly; switching to light then dark then light called the theme applier with matching values, persisted each resulting config state and emitted one notification per action. | PASS (source-linked callback) |
+| Full regression | `Run-IsolatedTests.ps1` | 38/38 generated programs passed. | PASS |
+
+Traceability is now 38 source-linked programs, 0 guarded-copy, 0 model-only. Actual theme repaint and click delivery still need an active Roblox session.

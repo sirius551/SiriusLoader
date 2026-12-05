@@ -1190,6 +1190,37 @@ print("PASS Reset Settings callback restores config, controls, labels, tabs, saf
 if ($resetConfigTest -match "__[A-Z_]+__") { throw "Reset Settings test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "reset-settings-ui-source.luau"),$resetConfigTest,$encoding)
 
+$lightThemeStartAt = $source.IndexOf('local lightThemeToggle = UI_TABS.Settings:Toggle(', [System.StringComparison]::Ordinal)
+$lightThemeEndAt = $source.IndexOf('UI_TABS.Settings:Section("', $lightThemeStartAt, [System.StringComparison]::Ordinal)
+if ($lightThemeStartAt -lt 0 -or $lightThemeEndAt -lt 0) { throw "Light theme Settings callback source boundaries were not found" }
+$lightThemeSource = $source.Substring($lightThemeStartAt, $lightThemeEndAt - $lightThemeStartAt)
+$lightThemeTest = @"
+local Config={LightTheme=false}
+local themeCalls,saved,notifications={},{},{}
+local function ApplyFullTheme(enabled) table.insert(themeCalls,enabled) end
+local function SaveConfig() table.insert(saved,{LightTheme=Config.LightTheme}) end
+local function Notify(...) table.insert(notifications,{...}) end
+local toggle
+local UI_TABS={Settings={}}
+function UI_TABS.Settings:Toggle(label,default,callback)
+ toggle={Label=label,Value=default,Callback=callback}
+ return toggle
+end
+"@ + $newline + $lightThemeSource + @"
+
+assert(toggle and toggle.Value==false and type(toggle.Callback)=="function","light theme toggle did not use saved default or register callback")
+toggle.Callback(true)
+assert(themeCalls[1]==true and Config.LightTheme==true and saved[1].LightTheme==true and #notifications==1,"enabling light theme did not apply, persist, and notify")
+toggle.Callback(false)
+assert(themeCalls[2]==false and Config.LightTheme==false and saved[2].LightTheme==false and #notifications==2,"disabling light theme did not restore, persist, and notify")
+toggle.Callback(true)
+assert(themeCalls[3]==true and saved[3].LightTheme==true and #notifications==3,"repeated theme switching did not preserve the selected state")
+assert(#themeCalls==3 and #saved==3,"theme callback caused unexpected extra apply or save")
+print("PASS light theme Settings callback applies, persists, notifies, and repeats both directions")
+"@
+if ($lightThemeTest -match "__[A-Z_]+__") { throw "Light theme UI test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "light-theme-ui-source.luau"),$lightThemeTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1545,7 +1576,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
@@ -1572,6 +1603,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/menu-blur-settings-source.luau <- SiriusLoader.lua: menuBlurToggle/menuBlurSlider callbacks and slider OnRelease assignment [fresh source slice; fake controls, SetMenuBlur, SaveConfig]")
  $lines.Add("TRACE results/hidden-tabs-ui-source.luau <- SiriusLoader.lua: hiddenTabToggles initialization and per-tab toggle callback loop [fresh source slice; fake UI state, SaveConfig, and SelectTab]")
  $lines.Add("TRACE results/reset-settings-ui-source.luau <- SiriusLoader.lua: complete Settings Reset button callback [fresh source slice; fake controls, config, UI effects, memory SaveConfig, no gameplay callbacks]")
+ $lines.Add("TRACE results/light-theme-ui-source.luau <- SiriusLoader.lua: lightThemeToggle registration and callback [fresh source slice; fake ApplyFullTheme, SaveConfig, and Notify]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1585,7 +1617,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\light-theme-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++
