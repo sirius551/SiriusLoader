@@ -1,6 +1,6 @@
 # GUI isolated-test traceability
 
-The runner now defines **41** Luau programs. The last recorded `latest.txt` run still reflects the previous 40-program run; rerun the runner to confirm the new health-bar regression. Each program includes at least one fresh extraction of current production code; no test is classified as guarded-copy or model-only. Each program includes at least one fresh extraction of current production code; no test is classified as guarded-copy or model-only. Missing source markers or unexpanded template markers fail the run. The harnesses use fake dependencies and do not load the full script.
+The runner now defines **41** Luau programs. The last recorded `latest.txt` run still reflects the previous 40-program run; rerun the runner to confirm the new health-bar regression. Each program includes at least one fresh extraction of current production code; no test is classified as guarded-copy or model-only. Missing source markers or unexpanded template markers fail the run. The harnesses use fake dependencies and do not load the full script.
 
 | Test | Production source relationship | Fakes and test data | Defects it can detect | It cannot detect | Current result |
 | --- | --- | --- | --- | --- | --- |
