@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 33 of 33; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 34 of 34; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]
@@ -26,6 +26,7 @@ TRACE results/profile-ui-source.luau <- SiriusLoader.lua: Configs profile save b
 TRACE results/segmented-control-source.luau <- SiriusLoader.lua: tab:SegmentedControl method [fresh extract; fake GUI, signals, callbacks, and colors]
 TRACE results/language-ui-source.luau <- SiriusLoader.lua: RU and EN Settings button callbacks through second callback end [fresh exact source slice; in-memory writer/codec and notification fakes]
 TRACE results/animation-settings-ui-source.luau <- SiriusLoader.lua: menuAnimationNames, animation-profile/menu-animation controls, callbacks, and updateMenuAnimationButton [fresh source slice; fake Settings controls, save and notify sinks]
+TRACE results/interface-style-ui-source.luau <- SiriusLoader.lua: Dashboard/Classic Settings button callbacks and style-status label [fresh source slice; fake buttons, status labels, save and notify sinks]
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
@@ -96,6 +97,9 @@ PASS RU/EN Settings callbacks, in-memory persistence, write error containment, a
 
 PASS results\animation-settings-ui-source.luau
 PASS animation profile/menu animation callbacks persist every option; silent UI sync has no side effects
+
+PASS results\interface-style-ui-source.luau
+PASS Dashboard/Classic buttons update style version, status label, persistence, notification, and repeat
 
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates

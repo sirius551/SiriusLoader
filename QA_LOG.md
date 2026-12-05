@@ -298,3 +298,12 @@ Traceability is now 32 source-linked programs, 0 guarded-copy, 0 model-only. The
 | Full regression | `Run-IsolatedTests.ps1` | 33/33 programs passed. | PASS |
 
 Traceability is now 33 source-linked programs, 0 guarded-copy, 0 model-only. Roblox clicks, disk persistence, and visual animation behavior remain unverified.
+
+## Iteration AC - Dashboard/Classic style buttons
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Interface style buttons | Full runner; freshly extracts Dashboard/Classic callbacks and status label with fake Settings buttons, persistence sink and notifications | Both buttons set the expected `Config.InterfaceStyle`, upgraded `InterfaceStyleVersion` to 4, stored the updated snapshot, refreshed the status label, and notified. Repeating Classic stayed stable. | PASS (source-linked callbacks) |
+| Full regression | `Run-IsolatedTests.ps1` | 34/34 generated programs passed. | PASS |
+
+Traceability is now 34 source-linked programs, 0 guarded-copy, 0 model-only. Live UI click delivery and applying the saved style after a Roblox restart remain unverified.
