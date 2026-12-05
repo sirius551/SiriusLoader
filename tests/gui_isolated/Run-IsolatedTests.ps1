@@ -402,6 +402,42 @@ print("PASS invalid and legacy config defaults and repeated normalization are st
 if ($configNormalizeTest -match "__[A-Z_]+__") { throw "Config normalization test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "config-normalization-source.luau"),$configNormalizeTest,$encoding)
 
+$fpsOptionsSource = Get-SourceBlock $source 'local fpsOptions = Config.FPSOptions' 'local fpsFilterEnabled ='
+$fpsSavePropertySource = Get-SourceBlock $source 'local function fpsSaveProperty(object, property, replacement)' 'local function fpsRestoreAll()'
+$fpsApplyObjectSource = Get-SourceBlock $source 'local function fpsApplyObject(object)' 'local function fpsDisconnectWatchers()'
+$fpsOptionsTest = @"
+local function runFakePointLight(savedOptions)
+ local Enum={Material={SmoothPlastic="SmoothPlastic"}}
+ local Config={FPSOptions=savedOptions}
+ local function initializeOptions()
+"@ + $newline + $fpsOptionsSource + @"
+  return fpsOptions
+ end
+ local fpsOptions=initializeOptions()
+ local fpsOriginals={}
+ local fpsChangedCount=0
+"@ + $newline + $fpsSavePropertySource + $newline + $fpsApplyObjectSource + @"
+
+ local pointLight={Parent=true,Enabled=true}
+ function pointLight:IsA(className) return className=="PointLight" end
+ fpsApplyObject(pointLight)
+ return fpsOptions,pointLight,fpsChangedCount
+end
+
+local options,light,changed=runFakePointLight({Decals=false,Lights="false",MeshTextures=true})
+assert(light.Enabled==true,"expected a malformed Lights setting to leave the isolated PointLight enabled; actual Enabled="..tostring(light.Enabled)..", FPSOptions.Lights="..tostring(options.Lights).." ("..type(options.Lights)..")")
+assert(type(options.Lights)=="boolean" and options.Lights==false,"malformed persisted Lights value was not normalized to its safe default")
+assert(options.Decals==false and options.MeshTextures==true and options.Textures==true and options.Shadows==true and changed==0,"valid false/true options or missing defaults changed unexpectedly")
+print("PASS malformed FPS option types cannot activate the isolated filter; valid booleans and defaults are preserved")
+
+local defaults,defaultLight,defaultChanges=runFakePointLight({})
+assert(defaults.Decals==true and defaults.Textures==true and defaults.MeshTextures==false and defaults.Particles==false and defaults.Lights==false and defaults.Shadows==true and defaults.Materials==false and defaults.PostEffects==false,"empty persisted option map did not receive the production defaults")
+assert(defaultLight.Enabled==true and defaultChanges==0,"default false options changed the isolated PointLight")
+print("PASS absent FPS options receive current defaults without changing fake objects")
+"@
+if ($fpsOptionsTest -match "__[A-Z_]+__") { throw "FPS option test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "fps-options-source.luau"),$fpsOptionsTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -757,7 +793,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -771,6 +807,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
  $lines.Add("TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]")
  $lines.Add("TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]")
+ $lines.Add("TRACE results/fps-options-source.luau <- SiriusLoader.lua: FPSOptions default seeding, fpsSaveProperty, fpsApplyObject [fresh extracts; only an isolated fake PointLight is used]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -784,7 +821,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

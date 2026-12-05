@@ -19516,7 +19516,7 @@ local fpsDefaults = {
     PostEffects = false,
 }
 for key, defaultValue in pairs(fpsDefaults) do
-    if fpsOptions[key] == nil then fpsOptions[key] = defaultValue end
+    if type(fpsOptions[key]) ~= "boolean" then fpsOptions[key] = defaultValue end
 end
 Config.FPSOptions = fpsOptions
 

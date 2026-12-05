@@ -188,3 +188,13 @@ Traceability is now 24 source-linked programs, 0 guarded-copy, 0 model-only. The
 | Regression | Full runner | 24/24 programs passed; no production defect reproduced. Updated `TRACEABILITY.md` now distinguishes the verified fake event wiring from unverified Roblox rendering/timing/touch delivery. | PASS |
 
 This iteration used no Real MCP tools and tested no real Roblox client. UI timing, visual hit regions and touch input remain runtime-only checks.
+
+## Iteration R - Malformed FPS setting regression
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| FPSOptions malformed value reproduction | Before the production fix, full runner extracted current FPS option initialization, `fpsSaveProperty`, and `fpsApplyObject`; invoked only with a fake PointLight table and `{Lights="false"}` | Failed assertion expected fake `Enabled=true`; actual was `Enabled=false`. The default loop only replaced nil values, and the production condition `if fpsOptions.Lights then` treats a non-empty string as true. This confirmed a config bug without touching Roblox objects. | FAIL reproduced; fixed |
+| FPSOptions normalization | Changed the default seeding loop to replace every non-boolean option with its existing default; retained valid true/false values | Same source-linked regression now passes: malformed `"false"` falls back to `Lights=false`, fake PointLight remains enabled, valid values stay intact, and empty saved options receive defaults. | PASS (isolated fake object) |
+| Full regression | `Run-IsolatedTests.ps1` | 25 of 25 programs passed after the fix. | PASS |
+
+Traceability is now 25 source-linked programs, 0 guarded-copy, 0 model-only. The isolated FPS test does not exercise the real master toggle or any Workspace/Lighting object. Next priority: continue auditing settings/config initialization with the same fake-only boundary; live Roblox visuals and real filesystem integration remain unverified.
