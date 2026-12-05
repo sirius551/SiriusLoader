@@ -168,3 +168,13 @@ Popup creation from the anchor button, real outside-overlay click delivery, Robl
 | Patch hygiene | `git diff --check`; `git diff --cached --check` | Both returned exit code 0. | PASS |
 
 Traceability remains 23 source-linked generated programs, 0 guarded-copy, 0 model-only. Roblox rendering, actual runtime callbacks and filesystem integration remain unverified. Next priority: source-link any still model-only cases found during the broader inventory, then arrange a safe local Roblox Studio verification for rendering/input and real persistence without invoking gameplay features.
+
+## Iteration P - Config sanitization edge cases
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Safe startup-config normalization | `Run-IsolatedTests.ps1`; extracts Accent/scalar, bind, collection, interface/blur/tutorial/animation blocks directly from the current source | Valid, malformed, out-of-range, sparse, legacy, and repeated values passed. Checked key validation, default bind mode, recent/favorite filtering, strict UI booleans, and clamping. The `ExecutorEnv` assignment and gameplay/ESP/FPS settings were excluded. No new production defect was confirmed. | PASS (source-linked isolated blocks) |
+| Harness assembly diagnostics | Official Luau CLI reported two syntax errors from missing newlines at extracted-block boundaries; after fixing those, an Accent assertion exposed an incorrect test expectation (invalid third component uses source default 218), and a TutorialCompleted assertion showed that field was outside the selected source slice. Corrected the boundaries/expectation and included only the exact safe production line. No assertion was weakened to pass. | Harness-only issues fixed; no product defect | PASS after rerun |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 24 of 24 programs passed; `latest.txt` includes the new normalization trace and both edge-case scenarios. | PASS |
+
+Traceability is now 24 source-linked programs, 0 guarded-copy, 0 model-only. The new normalization tests do not validate the excluded executor/gameplay settings, real Roblox UI rendering, or disk persistence. Next priority: audit any remaining config/UI source that lacks a source-linked behavioral check, then preserve live Roblox tests as unverified under the read-only Real MCP boundary.

@@ -354,6 +354,54 @@ print("PASS malformed config, non-table payload, and read errors are contained")
 "@
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "config-load-source.luau"),$configLoadTest,$encoding)
 
+$accentNormalizeSource = Get-SourceBlock $source 'if type(Config.Accent) ~= "table" then' 'Config.Scale ='
+$scalarNormalizeSource = Get-SourceBlock $source 'Config.Scale =' 'if Config.SourceFilePath ~= "" then'
+$bindNormalizeSource = Get-SourceBlock $source 'Config.LightTheme =' 'Config.HiddenTabs ='
+$collectionNormalizeSource = Get-SourceBlock $source 'Config.HiddenTabs =' 'if tonumber(Config.InterfaceStyleVersion)'
+$uiStyleNormalizeSource = Get-SourceBlock $source 'if tonumber(Config.InterfaceStyleVersion)' 'Config.JumpBehindMaxDistance ='
+$tutorialNormalizeSource = Get-SourceBlock $source 'Config.TutorialCompleted =' 'Config.BlockGamePassPrompts ='
+$animationNormalizeSource = Get-SourceBlock $source 'local validMenuAnimations =' 'local dashboardMode = Config.InterfaceStyle == "dashboard"'
+$configNormalizeTest = @"
+local function clamp(value, minimum, maximum)
+ if value < minimum then return minimum end
+ if value > maximum then return maximum end
+ return value
+end
+local math={floor=math.floor,clamp=clamp}
+local Enum={KeyCode={K=true,LeftShift=true,RightControl=true,E=true}}
+local function normalize()
+ do
+"@ + $newline + $accentNormalizeSource + $newline + $scalarNormalizeSource + $newline + $bindNormalizeSource + $newline + $collectionNormalizeSource + $newline + $uiStyleNormalizeSource + $newline + $tutorialNormalizeSource + $newline + $animationNormalizeSource + $newline + @"
+end
+
+Config={Accent={"256","-3",false},Scale=9,Transparency=-2,WallpaperTransparency=4,Notifications=nil,SourceFilePath=42,LightTheme="true",Language="xx",Binds={open="Ctrl+K",invalid="Ctrl+Ctrl+K",wrong=42,modifier="Shift+LeftShift",fallback="E"},BindModes={open="Hold",invalid="Always",wrong="Toggle",modifier="Toggle",fallback="invalid"},BindHUDEnabled=1,HiddenTabs="bad",SectionOrder=false,AutoGameProfiles=false,GameProfileBindings=1,FavoriteServers={["keep"]=true,["false"]=false,[9]=true},RecentServers={"one","one","",false,"two"},InterfaceStyleVersion=4,InterfaceStyle="classic",MenuAnimationMode="snappy",MenuBlurEnabled=false,MenuBlurSize=200,MenuAnimation="slide"}
+normalize()
+assert(Config.Accent[1]==255 and Config.Accent[2]==0 and Config.Accent[3]==218,"accent values were not converted, floored, clamped, and defaulted")
+assert(Config.Scale==1.4 and Config.Transparency==0 and Config.WallpaperTransparency==0.9 and Config.Notifications==true,"numeric ranges or notification default are incorrect")
+assert(Config.SourceFilePath=="" and Config.LightTheme==false and Config.Language==nil and Config.BindHUDEnabled==false,"invalid scalar configuration types were accepted")
+assert(Config.Binds.open=="Ctrl+K" and Config.BindModes.open=="Hold" and Config.Binds.fallback=="E" and Config.BindModes.fallback=="Press","valid binds or fallback bind mode were not preserved")
+assert(Config.Binds.invalid==nil and Config.BindModes.invalid==nil and Config.Binds.wrong==nil and Config.BindModes.wrong==nil and Config.Binds.modifier==nil and Config.BindModes.modifier==nil,"invalid binds or their modes were not removed")
+assert(next(Config.HiddenTabs)==nil and next(Config.SectionOrder)==nil and Config.AutoGameProfiles==false and next(Config.GameProfileBindings)==nil,"malformed settings collections were not replaced safely")
+assert(Config.FavoriteServers.keep==true and Config.FavoriteServers["false"]==nil and Config.FavoriteServers[9]==nil,"favorite server keys/values were not sanitized")
+assert(#Config.RecentServers==2 and Config.RecentServers[1]=="one" and Config.RecentServers[2]=="two","recent server list was not deduplicated and filtered")
+assert(Config.InterfaceStyle=="classic" and Config.InterfaceStyleVersion==4 and Config.MenuAnimationMode=="snappy" and Config.MenuBlurEnabled==false and Config.MenuBlurSize==56 and Config.MenuAnimation=="slide","valid current-version UI settings were not preserved or clamped")
+print("PASS malformed config values normalize safely for UI, binds, and collections")
+
+Config={Accent="bad",Scale="not-a-number",Transparency=1,WallpaperTransparency="bad",MenuAnimationMode="fast",MenuBlurEnabled=nil,MenuBlurSize=-5,InterfaceStyleVersion=1,InterfaceStyle="classic",TutorialCompleted=1,AutoGameProfiles=nil,RecentServers={[2]="skipped"},FavoriteServers={}}
+normalize()
+assert(Config.Accent[1]==114 and Config.Accent[2]==137 and Config.Accent[3]==218,"malformed accent table did not restore defaults")
+assert(Config.Scale==1 and Config.Transparency==0.85 and Config.WallpaperTransparency==0.15 and Config.MenuBlurSize==0,"invalid numeric inputs did not use fallback/clamp bounds")
+assert(Config.MenuAnimationMode=="smooth" and Config.MenuBlurEnabled==true and Config.InterfaceStyle=="dashboard" and Config.InterfaceStyleVersion==4 and Config.MenuAnimation=="book","invalid or legacy UI settings did not use current defaults")
+assert(Config.TutorialCompleted==false,"non-true TutorialCompleted value was not rejected")
+assert(Config.AutoGameProfiles==true,"missing AutoGameProfiles value did not default to enabled")
+assert(#Config.RecentServers==0,"sparse RecentServers input was not normalized to an empty list")
+normalize()
+assert(Config.Scale==1 and Config.MenuBlurSize==0 and Config.InterfaceStyle=="dashboard" and Config.MenuAnimation=="book","repeated normalization changed the stable result")
+print("PASS invalid and legacy config defaults and repeated normalization are stable")
+"@
+if ($configNormalizeTest -match "__[A-Z_]+__") { throw "Config normalization test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "config-normalization-source.luau"),$configNormalizeTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -662,7 +710,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -675,6 +723,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
  $lines.Add("TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]")
+ $lines.Add("TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions [fresh extracts; fake popup rows/signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -688,7 +737,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++
