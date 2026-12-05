@@ -229,8 +229,6 @@ local function ParseBindName(value)
     return keyName, modifiers
 end
 Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or {}
--- All categories are visible by default. Do not let stale auto-saved flags hide the sidebar.
-Config.HiddenTabs = {}
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
@@ -352,6 +350,107 @@ local function LocalizeText(value)
         ["Не найден: "] = "Not found: ",
         ["Удалён: "] = "Deleted: ",
         ["Введи имя профиля"] = "Enter a profile name",
+        ["♻ Выключить все переключатели"] = "♻ Turn off all toggles",
+        ["Обновления"] = "Updates",
+        ["Проверить обновления GitHub"] = "Check for GitHub updates",
+        ["Интервал автоматической проверки обновлений"] = "Automatic update check interval",
+        ["Интервал: Никогда"] = "Interval: Never",
+        ["Интервал: 1 минута"] = "Interval: 1 minute",
+        ["Интервал: 2 минуты"] = "Interval: 2 minutes",
+        ["Интервал: 5 минут"] = "Interval: 5 minutes",
+        ["Интервал: 10 минут"] = "Interval: 10 minutes",
+        ["Интервал: 15 минут"] = "Interval: 15 minutes",
+        ["Интервал: 30 минут"] = "Interval: 30 minutes",
+        ["Интервал: 1 час"] = "Interval: 1 hour",
+        ["Светлая / тёмная тема"] = "Light / dark theme",
+        ["☀ Светлая тема"] = "☀ Light theme",
+        ["Тема акцента"] = "Accent theme",
+        ["Тема: Blue (по умолчанию)"] = "Theme: Blue (default)",
+        ["Тема: Neon Green"] = "Theme: Neon Green",
+        ["Тема: Crimson Red"] = "Theme: Crimson Red",
+        ["Тема: Purple"] = "Theme: Purple",
+        ["Тема: Orange"] = "Theme: Orange",
+        ["Тема: Pink"] = "Theme: Pink",
+        ["Тема: Cyan"] = "Theme: Cyan",
+        ["Свой цвет (RGB)"] = "Custom color (RGB)",
+        ["Красный (R)"] = "Red (R)",
+        ["Зелёный (G)"] = "Green (G)",
+        ["Синий (B)"] = "Blue (B)",
+        ["Точный цвет акцента"] = "Exact accent color",
+        ["Кастомизация оформления"] = "Appearance customization",
+        ["Режим акцента: Однотонный"] = "Accent mode: Solid",
+        ["Режим акцента: Радужный"] = "Accent mode: Rainbow",
+        ["Режим акцента: Градиент"] = "Accent mode: Gradient",
+        ["Первый цвет градиента (#RRGGBB)"] = "First gradient color (#RRGGBB)",
+        ["Второй цвет градиента (#RRGGBB)"] = "Second gradient color (#RRGGBB)",
+        ["Скорость смены цвета"] = "Color change speed",
+        ["🎨 Открыть палитру цветов"] = "🎨 Open color palette",
+        ["Случайный цвет интерфейса"] = "Random interface color",
+        ["Стиль интерфейса"] = "Interface style",
+        ["Выбери оформление меню. Стиль сохранится и применится после перезапуска скрипта."] = "Choose a menu layout. It will be saved and applied after restarting the script.",
+        ["Dashboard · карточки и боковая навигация"] = "Dashboard · cards and sidebar navigation",
+        ["Classic · прежний компактный вид"] = "Classic · previous compact layout",
+        ["Выбранный стиль: Dashboard · нужен перезапуск"] = "Selected style: Dashboard · restart required",
+        ["Выбранный стиль: Classic · нужен перезапуск"] = "Selected style: Classic · restart required",
+        ["Текущий стиль: Dashboard"] = "Current style: Dashboard",
+        ["Текущий стиль: Classic"] = "Current style: Classic",
+        ["Режим анимаций"] = "Animation mode",
+        ["Профиль анимаций"] = "Animation profile",
+        ["Анимация меню"] = "Menu animation",
+        ["Стиль появления и скрытия меню."] = "Menu show and hide style.",
+        ["Размытие фона"] = "Background blur",
+        ["Внешний вид окна"] = "Window appearance",
+        ["Прозрачность фона"] = "Background transparency",
+        ["Масштаб интерфейса"] = "Interface scale",
+        ["Ширина меню"] = "Menu width",
+        ["Высота меню"] = "Menu height",
+        ["Уведомления"] = "Notifications",
+        ["Обои и фон"] = "Wallpaper and background",
+        ["Файл обоев"] = "Wallpaper file",
+        ["Локальный файл: положи PNG/JPG в папку executor и укажи путь. Нужен getcustomasset/getsynasset."] = "Local file: place a PNG/JPG in the executor folder and enter its path. Requires getcustomasset/getsynasset.",
+        ["Файл — анимированный спрайт-лист 4×4"] = "File is an animated 4×4 sprite sheet",
+        ["Применить файл обоев"] = "Apply wallpaper file",
+        ["ID обоев"] = "Wallpaper ID",
+        ["ID аним. спрайт-листа"] = "Animated sprite sheet ID",
+        ["Анимация: спрайт-лист 1024×1024 с одинаковыми кадрами."] = "Animation: a 1024×1024 sprite sheet with equal-sized frames.",
+        ["Прозрачность обоев"] = "Wallpaper transparency",
+        ["Частота кадров обоев"] = "Wallpaper frame rate",
+        ["Применить обои"] = "Apply wallpaper",
+        ["Убрать обои"] = "Remove wallpaper",
+        ["На телефоне меню открывается плавающей кнопкой."] = "On phones, open the menu with the floating button.",
+        ["Режимы биндов"] = "Keybind modes",
+        ["Режим Toggle / Hold / Always меняется кнопкой рядом с биндом каждой функции."] = "Use the button next to a feature's keybind to change Toggle / Hold / Always mode.",
+        ["HUD активных биндов"] = "Active keybind HUD",
+        ["Показывать HUD биндов"] = "Show keybind HUD",
+        ["Клавиша меню"] = "Menu key",
+        ["Исходный файл SiriusLoader"] = "SiriusLoader source file",
+        ["Сохранить путь исходного файла"] = "Save source file path",
+        ["Перезагрузить из исходного файла"] = "Reload from source file",
+        ["Перезагрузить SiriusLoader с GitHub"] = "Reload SiriusLoader from GitHub",
+        ["Сбросить настройки"] = "Reset settings",
+        ["Язык / Language"] = "Language",
+        ["Видимость вкладок"] = "Tab visibility",
+        ["Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными."] = "Hide categories you do not use. Home and Settings will remain available.",
+        ["Показывать: Home"] = "Show: Home",
+        ["Показывать: Fling"] = "Show: Fling",
+        ["Показывать: Combat"] = "Show: Combat",
+        ["Показывать: Target"] = "Show: Target",
+        ["Показывать: Rage"] = "Show: Rage",
+        ["Показывать: Movement"] = "Show: Movement",
+        ["Показывать: Visuals"] = "Show: Visuals",
+        ["Показывать: ESP"] = "Show: ESP",
+        ["Показывать: Fun"] = "Show: Fun",
+        ["Показывать: Misc"] = "Show: Misc",
+        ["Показывать: Player"] = "Show: Player",
+        ["Показывать: Utility"] = "Show: Utility",
+        ["Показывать: World"] = "Show: World",
+        ["Показывать: Client"] = "Show: Client",
+        ["Показывать: Executor"] = "Show: Executor",
+        ["Показывать: Diagnostics"] = "Show: Diagnostics",
+        ["Показывать: Extras"] = "Show: Extras",
+        ["Показывать: Configs"] = "Show: Configs",
+        ["Нажми клавишу (Esc/Backspace — очистить)..."] = "Press a key (Esc/Backspace to clear)...",
+        ["Время ожидания истекло. Настрой клавишу ещё раз."] = "Timed out. Set the key again.",
         ["Активный: нет"] = "Active: none",
         ["(нет сохранённых профилей)"] = "(no saved profiles)",
         ["Буфер не поддерживается"] = "Clipboard is not supported",
@@ -2584,6 +2683,7 @@ local function RefreshTabs()
 end
 
 local SiriusThemeHooks = {}
+local ToggleThemeRefreshers = {}
 
 local function ApplyFullTheme(light)
     local previousText = Theme.Text
@@ -2669,6 +2769,12 @@ local function ApplyFullTheme(light)
     -- Перекрашиваем таб-кнопки через RefreshTabs чтобы активный таб
     -- и SubText получили правильные цвета для новой темы.
     RefreshTabs()
+    -- A hover tween can finish after the palette changes and repaint the old theme color.
+    for i = #ToggleThemeRefreshers, 1, -1 do
+        local refresh = ToggleThemeRefreshers[i]
+        local ok, alive = pcall(refresh)
+        if not ok or alive == false then table.remove(ToggleThemeRefreshers, i) end
+    end
     if SiriusThemeHooks.RefreshSystemMonitorTheme then
         pcall(SiriusThemeHooks.RefreshSystemMonitorTheme)
     end
@@ -2688,15 +2794,14 @@ local function ApplySearch()
 
     -- Ненулевой запрос ищет по всему реестру всех вкладок. Сами панели вкладок
     -- временно скрываются, а выбор результата открывает нужный раздел и элемент.
+    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
+        if child.Name == "GlobalSearchResultRow" then child:Destroy() end
+    end
     if q ~= "" then
         for _, tab in pairs(UIState.Tabs) do
             if tab.Page then tab.Page.Visible = false end
         end
         GlobalSearchUI.Results.Visible = true
-        for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
-            if child.Name == "GlobalSearchResultRow" then child:Destroy() end
-        end
-
         local resultCount = 0
         for _, tabName in ipairs(UIState.TabOrder) do
             local tab = UIState.Tabs[tabName]
@@ -3760,6 +3865,11 @@ local function CreateTab(name, icon)
                 Transparency = tHovered and 0.30 or (dashboardMode and 0.78 or 0.62),
             }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
+        table.insert(ToggleThemeRefreshers, function()
+            if not f or not f.Parent then return false end
+            refreshToggleColor()
+            return true
+        end)
         f.MouseEnter:Connect(function() tHovered = true  refreshToggleColor() end)
         f.MouseLeave:Connect(function() tHovered = false refreshToggleColor() end)
         f.MouseButton1Click:Connect(function()
@@ -4198,13 +4308,13 @@ local function CreateTab(name, icon)
             closePopup(true)
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
             local popupMargin = isMobile and 10 or 20
-            local width = math.min(isMobile and 420 or 360,
-                math.max(isMobile and 200 or 210, viewport.X - popupMargin))
+            local availableWidth = math.max(1, viewport.X - popupMargin * 2)
+            local width = math.min(isMobile and 420 or 360, availableWidth)
             local contentHeight = #values * (choiceRowHeight + 3) + 64
             local viewportHeight = math.max(128, viewport.Y - (isMobile and 20 or 24))
             local height = math.min(isMobile and 420 or 380, viewportHeight,
                 math.max(isMobile and 128 or 148, contentHeight))
-            local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, 8, math.max(8, viewport.X - width - 8))
+            local x = math.clamp(chooseButton.AbsolutePosition.X + chooseButton.AbsoluteSize.X - width, popupMargin, math.max(popupMargin, viewport.X - width - popupMargin))
             local y = chooseButton.AbsolutePosition.Y + chooseButton.AbsoluteSize.Y + 4
             if y + height > viewport.Y - 8 then
                 y = math.max(8, chooseButton.AbsolutePosition.Y - height - 4)
@@ -4502,9 +4612,15 @@ local function CreateTab(name, icon)
         end
         local function setValue(value, silent)
             value = tostring(value or "")
+            local matched = false
             for _, choice in ipairs(choices) do
-                if choice == value then selected = value break end
+                if choice == value then
+                    selected = value
+                    matched = true
+                    break
+                end
             end
+            if not matched then return end
             render()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, selected)
@@ -4791,7 +4907,10 @@ local function ApplyAccent(color, save)
         end
     end
     for _, t in pairs(UIState.Tabs) do t.Page.ScrollBarImageColor3 = color end
-    for _, tg in ipairs(Toggles) do tg.Render() end
+    for _, tg in ipairs(Toggles) do
+        local ok, err = pcall(tg.Render)
+        if not ok then warn("[SiriusLoader Accent Error] " .. tostring(err)) end
+    end
     RefreshTabs()
     if SiriusThemeHooks.RefreshSystemMonitorTheme then
         pcall(SiriusThemeHooks.RefreshSystemMonitorTheme)
@@ -6380,13 +6499,13 @@ end)()
         end
     end, true)
 
-    UI_TABS.Configs:Button("♻ Сбросить всё к дефолту", function()
+    UI_TABS.Configs:Button("♻ Выключить все переключатели", function()
         -- Пересоздаём UI: перезапускаем хаб (если есть unload)
         -- Или просто применяем пустой снапшот (все виджеты вернутся к default при следующем Set)
-        -- Реальный сброс: устанавливаем все toggle в false, slider в min
+        -- Turn off registered boolean toggles only; keep sliders and other values unchanged.
         for key, obj in pairs(WidgetRegistry) do
             pcall(function()
-                -- Toggle: false; Slider: Get() вернёт число, устанавливаем минимум
+                -- Toggle controls return a boolean; slider controls return a number and are preserved.
                 local v = obj:Get()
                 if type(v) == "boolean" then
                     obj:Set(false)
@@ -11378,8 +11497,12 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    local healthTop = boxBaseY + 22 + healthOffset.Y
-                    local healthHeight = math.max(65, h - 42)
+                    -- Scale the health bar with the projected character bounds.
+                    -- A fixed 65px minimum makes it extend below distant/small targets.
+                    local healthBoundsHeight = math.max(1, bottomY - boxBaseY)
+                    local healthInset = math.min(22, healthBoundsHeight * 0.2)
+                    local healthTop = boxBaseY + healthInset + healthOffset.Y
+                    local healthHeight = math.max(1, healthBoundsHeight - healthInset * 2)
                     local healthBottom = healthTop + healthHeight
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
@@ -19403,7 +19526,7 @@ local fpsDefaults = {
     PostEffects = false,
 }
 for key, defaultValue in pairs(fpsDefaults) do
-    if fpsOptions[key] == nil then fpsOptions[key] = defaultValue end
+    if type(fpsOptions[key]) ~= "boolean" then fpsOptions[key] = defaultValue end
 end
 Config.FPSOptions = fpsOptions
 
@@ -20886,21 +21009,25 @@ end, true)
 UI_TABS.Settings:Section("Управление")
 local keyBtn
 local function MenuKeyDisplay()
-    return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or "не назначена")
+    return (HasValidMenuToggleKey() and tostring(Config.ToggleKey) or VisualText("не назначена", "unassigned"))
+end
+local function MenuKeyButtonText()
+    return VisualText("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)",
+        "Menu key: " .. MenuKeyDisplay() .. " (click to change)")
 end
 if not isMobile then
-    keyBtn = UI_TABS.Settings:Button("Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)", function()
+    keyBtn = UI_TABS.Settings:Button(MenuKeyButtonText(), function()
         if Listening then return end
         keyBtn.Text = "Нажми клавишу (Esc/Backspace — очистить)..."
         local started = BeginBindCapture(function(keyName)
             Config.ToggleKey = keyName or ""
-            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            keyBtn.Text = MenuKeyButtonText()
             SaveConfig()
         end, function()
-            keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)"
+            keyBtn.Text = MenuKeyButtonText()
             Notify("Клавиша меню", "Время ожидания истекло. Настрой клавишу ещё раз.", 3)
         end)
-        if not started then keyBtn.Text = "Клавиша меню: " .. MenuKeyDisplay() .. " (нажми, чтобы сменить)" end
+        if not started then keyBtn.Text = MenuKeyButtonText() end
     end, true)
 else
     UI_TABS.Settings:Label("На телефоне меню открывается плавающей кнопкой.")
@@ -21292,7 +21419,7 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     sW:Set(math.max(frameWidth, menuWidthMinimum)) sH:Set(frameHeight)
     Tween(MainFrame, 0.2, {Size = UDim2.new(0, frameWidth, 0, frameHeight)})
     task.defer(function() ClampFrameToScreen(MainFrame) end)
-    keyBtn.Text = "Клавиша меню: RightShift (нажми, чтобы сменить)"
+    if keyBtn then keyBtn.Text = MenuKeyButtonText() end
     SaveConfig()
     Notify("Настройки", "Сброшено. Перезапусти скрипт, чтобы применить стиль Dashboard.", 4, true)
 end, true)
