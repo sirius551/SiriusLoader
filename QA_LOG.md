@@ -123,3 +123,12 @@ Real menu blur rendering, actual Tween completion timing, and its `OnUnload` reg
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 22 of 22 programs passed; current `latest.txt` includes the helper trace. | PASS |
 
 Actual keyboard/focus handling and menu open/close wiring remain unverified because they are attached to the live interface. No product code changed in Iteration K.
+
+## Iteration L - Menu visibility without animation
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| SetVisible | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current visibility function with animation mode `none` and safe callback stubs | Verified show/hide, invalid-bind refusal without state changes, ScreenGui re-enable, configured scale/transparency, minimized bar, and drag release. Two fixture assumptions were corrected from source: initialize `menuAnimationToken=0`, use desktop body top `bodyTop+12`, and model `Release` as the no-argument callback used by production. | PASS (isolated source-linked function; tweened modes not exercised) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; menu visibility source trace is present in `latest.txt`. | PASS |
+
+Actual Roblox UI input, tweened menu animations, live sidebar layout, and effect integration remain unverified; the isolated test does not run game functions.
