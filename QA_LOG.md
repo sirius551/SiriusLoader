@@ -307,3 +307,12 @@ Traceability is now 33 source-linked programs, 0 guarded-copy, 0 model-only. Rob
 | Full regression | `Run-IsolatedTests.ps1` | 34/34 generated programs passed. | PASS |
 
 Traceability is now 34 source-linked programs, 0 guarded-copy, 0 model-only. Live UI click delivery and applying the saved style after a Roblox restart remain unverified.
+
+## Iteration AD - Blur setting callbacks
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Blur toggle and strength slider | Full runner; freshly extracts production Settings callbacks and release handler with fake controls, menu visibility, `SetMenuBlur` recorder and save sink | Strength changes applied only when blur was enabled and the menu visible; moving the slider did not save until release. Toggle-off updated config, requested blur reevaluation and saved; changes while disabled skipped apply but saved on release; enabling while hidden passed the hidden state to the blur helper. | PASS (source-linked callbacks) |
+| Full regression | `Run-IsolatedTests.ps1` | 35/35 programs passed. | PASS |
+
+Traceability is now 35 source-linked programs, 0 guarded-copy, 0 model-only. Actual blur rendering/tween behavior and file persistence still need Roblox runtime verification.
