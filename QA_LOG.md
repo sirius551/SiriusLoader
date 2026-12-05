@@ -124,11 +124,11 @@ Real menu blur rendering, actual Tween completion timing, and its `OnUnload` reg
 
 Actual keyboard/focus handling and menu open/close wiring remain unverified because they are attached to the live interface. No product code changed in Iteration K.
 
-## Iteration L - Menu visibility without animation
+## Iteration L - Menu visibility and animation state
 
 | Component | Action and tool | Result | Status |
 | --- | --- | --- | --- |
-| SetVisible | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current visibility function with animation mode `none` and safe callback stubs | Verified show/hide, invalid-bind refusal without state changes, ScreenGui re-enable, configured scale/transparency, minimized bar, and drag release. Two fixture assumptions were corrected from source: initialize `menuAnimationToken=0`, use desktop body top `bodyTop+12`, and model `Release` as the no-argument callback used by production. | PASS (isolated source-linked function; tweened modes not exercised) |
+| SetVisible | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current visibility function with deterministic tween/delay stubs | Verified show/hide, invalid-bind refusal without state changes, ScreenGui re-enable, configured scale/transparency, minimized bar, drag release, snappy fade durations, delayed body reveal, and stale show callback rejection after close. A prior stale-callback assertion only checked that the frame remained visible during its closing animation; strengthened it to also require the body remain hidden and no final clamp occur. No prior test failure was observed. | PASS (isolated source-linked function; no Roblox rendering) |
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; menu visibility source trace is present in `latest.txt`. | PASS |
 
-Actual Roblox UI input, tweened menu animations, live sidebar layout, and effect integration remain unverified; the isolated test does not run game functions.
+Actual Roblox UI input, real tween scheduling/rendering, live sidebar layout, and effect integration remain unverified; the isolated test does not run game functions. `ApplySearch` was rechecked in the same source-linked suite: no production-logic discrepancy was confirmed, so it is not recorded as a bug.

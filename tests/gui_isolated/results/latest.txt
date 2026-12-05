@@ -151,6 +151,7 @@ PASS menu show restores configured UI state
 PASS invalid key prevents hide without state changes
 PASS menu hide closes UI and releases active drag
 PASS minimized menu opens as a compact bar
+PASS snappy fade timing, delayed reveal, and stale animation token
 
 PASS results\unload-cleanup-source.luau
 PASS current-source cleanup order, error isolation, and registry clearing
