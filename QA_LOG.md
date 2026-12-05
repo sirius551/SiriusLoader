@@ -114,3 +114,12 @@ Notification layout/timing remains unverified in a Roblox renderer. Existing Rea
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 21 of 21 programs passed; menu blur source trace included. | PASS |
 
 Real menu blur rendering, actual Tween completion timing, and its `OnUnload` registration remain unverified in Roblox. No product code changed in Iteration J.
+
+## Iteration K - Menu key guard
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| HasValidMenuToggleKey | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current guard with mock Enum | Known key accepted; empty, missing, Unknown and wrong-type values rejected; Enum lookup exception contained. No input callback or feature Toggle ran. | PASS (isolated source-linked helper) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 22 of 22 programs passed; current `latest.txt` includes the helper trace. | PASS |
+
+Actual keyboard/focus handling and menu open/close wiring remain unverified because they are attached to the live interface. No product code changed in Iteration K.
