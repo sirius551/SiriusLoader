@@ -503,6 +503,89 @@ print("PASS timeout, callback failure, unload cleanup, and repeated stop")
 if ($bindCaptureTest -match "__[A-Z_]+__") { throw "Bind capture test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "bind-capture-source.luau"),$bindCaptureTest,$encoding)
 
+$attachBindSource = Get-SourceBlock $source 'local function AttachBind(parent, id, action, pos, toggleObject, displayName, noHotkey)' 'local function readableTextColor(bg)'
+$attachBindTest = @"
+local function signal()
+ local value={Callbacks={}}
+ function value:Connect(callback) table.insert(self.Callbacks,callback) end
+ function value:Fire() for _,callback in ipairs(self.Callbacks) do callback() end end
+ return value
+end
+local Config={Binds={safe="Ctrl+K"},BindModes={safe="Toggle"}}
+local Actions,BindToggleObjects,HeldBinds,PinnedWidgets={},{},{},{}
+local actionCalls=0
+local isMobile=false
+local Enum={Font={GothamBold="bold"},TextTruncate={AtEnd="end"},KeyCode={K="K",E="E",LeftControl="LeftControl",RightControl="RightControl",LeftShift="LeftShift",RightShift="RightShift",LeftAlt="LeftAlt",RightAlt="RightAlt"}}
+local UDim2={new=function(...) return {...} end}
+local Vector2={new=function(...) return {...} end}
+local Color3={fromRGB=function(...) return {...} end,new=function(...) return {...} end}
+local Theme={SubText="sub",Top="top",Text="text",Accent="accent"}
+local Unloading=false
+local Listening=false
+local deferred,saves,notices,made={},{},{},{}
+local task={defer=function(callback) table.insert(deferred,callback) end}
+local function flushDeferred() local pending=deferred deferred={} for _,callback in ipairs(pending) do callback() end end
+local function SaveConfig() saves[#saves+1]=true end
+local function Notify(...) notices[#notices+1]={...} end
+local function Round() end
+local function New(_,props)
+ local object={MouseButton1Click=signal()}
+ for key,value in pairs(props) do object[key]=value end
+ table.insert(made,object)
+ return object
+end
+local function EnsurePinnedPanel() error("pin panel must not be opened by these tests") end
+local function RefreshPinnedPanel() end
+local captureKey,captureTimeout
+local function BeginBindCapture(onKey,onTimeout)
+ if Listening then return false end
+ Listening=true
+ captureKey=function(...) Listening=false onKey(...) end
+ captureTimeout=function(...) Listening=false if onTimeout then onTimeout(...) end end
+ return true
+end
+local UIS={IsKeyDown=function(_,key) return key==Enum.KeyCode.LeftControl or key==Enum.KeyCode.RightShift end}
+local validBindModes={Press=true,Hold=true,Toggle=true,Always=true}
+"@ + $newline + $parseBindSource + $newline + $attachBindSource + $newline + @"
+local toggle={enabled=false,sets={},BindMode=nil,Get=function(self) return self.enabled end,Set=function(self,value) self.sets[#self.sets+1]=value self.enabled=value end}
+local chip=AttachBind({},"safe",function() actionCalls+=1 end,nil,toggle,"Safe test")
+assert(chip and chip.Text=="Ctrl+K" and Config.Binds.safe=="Ctrl+K" and Config.BindModes.safe=="Toggle" and toggle.BindMode=="Toggle","saved bind or initial mode was not represented in the UI")
+assert(Actions.safe~=nil and BindToggleObjects.safe==toggle and actionCalls==0,"binding setup executed the feature action")
+chip.MouseButton1Click:Fire()
+assert(Listening and chip.Text=="..." and type(captureKey)=="function" and type(captureTimeout)=="function","bind chip did not start capture or show its pending state")
+captureKey("E")
+assert(not Listening and Config.Binds.safe=="Ctrl+Shift+E" and chip.Text=="Ctrl+Shi" and #saves==1 and actionCalls==0,"captured key/modifiers were not persisted to the chip without running the feature")
+chip.MouseButton1Click:Fire()
+captureKey(nil)
+assert(Config.Binds.safe==nil and #saves==2 and actionCalls==0,"clear-bind capture did not persist the cleared value")
+Config.Binds.safe="Ctrl+K"
+chip.MouseButton1Click:Fire()
+captureTimeout()
+assert(chip.Text=="Ctrl+K" and #notices==1 and actionCalls==0,"capture timeout did not restore the current bind and notify")
+local modeButton
+for _,child in ipairs(made) do if child.Name=="SiriusBindMode" then modeButton=child end end
+assert(modeButton and modeButton.Text=="Toggle","mode selector was not created with the saved mode")
+modeButton.MouseButton1Click:Fire()
+assert(Config.BindModes.safe=="Hold" and toggle.BindMode=="Hold" and not toggle.enabled and modeButton.Text=="Hold" and #saves==3,"mode selector failed to save Hold or disable the isolated toggle")
+modeButton.MouseButton1Click:Fire()
+assert(Config.BindModes.safe=="Always" and toggle.BindMode=="Always" and toggle.enabled and modeButton.Text=="Always" and #saves==4,"mode selector failed to save Always or enable the isolated toggle")
+modeButton.MouseButton1Click:Fire()
+assert(Config.BindModes.safe=="Toggle" and toggle.BindMode=="Toggle" and not toggle.enabled and modeButton.Text=="Toggle" and #saves==5 and actionCalls==0,"mode cycle did not return to Toggle safely")
+Config.Binds.nohotkey="E"
+Config.BindModes.nohotkey="Hold"
+local noHotkey=AttachBind({},"nohotkey",function() actionCalls+=1 end,nil,nil,"No hotkey",true)
+flushDeferred()
+assert(noHotkey==nil and Config.Binds.nohotkey==nil and Config.BindModes.nohotkey==nil and Actions.nohotkey==nil and actionCalls==0,"no-hotkey widget retained persisted bind state")
+isMobile=true
+Config.Binds.mobile="K"
+Config.BindModes.mobile="Hold"
+local mobile=AttachBind({},"mobile",function() actionCalls+=1 end,nil,toggle,"Mobile")
+assert(mobile==nil and Actions.mobile==nil and BindToggleObjects.mobile==nil and HeldBinds.mobile==nil and actionCalls==0,"mobile widget exposed keyboard binding controls")
+print("PASS bind chip capture/persistence, mode cycle, no-hotkey cleanup, and mobile hiding")
+"@
+if ($attachBindTest -match "__[A-Z_]+__") { throw "AttachBind test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "attach-bind-source.luau"),$attachBindTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -858,7 +941,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture state/input/timeout; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -874,6 +957,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]")
  $lines.Add("TRACE results/fps-options-source.luau <- SiriusLoader.lua: FPSOptions default seeding, fpsSaveProperty, fpsApplyObject [fresh extracts; only an isolated fake PointLight is used]")
  $lines.Add("TRACE results/bind-capture-source.luau <- SiriusLoader.lua: BeginBindCapture, StopBindCapture, and unload registration [fresh extract; fake input signal/timers]")
+ $lines.Add("TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh extract; fake UI signals/config/save/toggle callbacks; feature action never invoked]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -887,7 +971,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

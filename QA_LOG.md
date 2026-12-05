@@ -207,3 +207,13 @@ Traceability is now 25 source-linked programs, 0 guarded-copy, 0 model-only. The
 | Full isolated regression | `Run-IsolatedTests.ps1` | 26 of 26 programs passed; `latest.txt` lists the bind-capture trace and all test results. | PASS |
 
 Traceability is now 26 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox keyboard focus and widget behavior remain unverified. This iteration used no Real MCP tools and made no production-code changes.
+
+## Iteration T - Bind widget integration
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| AttachBind GUI wiring | Official Luau CLI through Run-IsolatedTests.ps1; fresh extraction of production AttachBind and ParseBindName, fake GUI signals/config/save/toggle state | Saved chip text/mode, held Ctrl+Shift modifier capture, persisted clear, timeout restore and notification, Toggle → Hold → Always → Toggle cycle, no-hotkey persisted-state cleanup, and mobile hiding passed. The feature action callback counter stayed at zero. | PASS (source-linked isolated harness; no feature callback run) |
+| Harness diagnostics | Targeted generated Luau test and full runner | Initial failures were harness construction issues: duplicate function declaration, Enum fakes used identical boolean values, and capture stub did not reset Listening before callback. Each issue was fixed in the fake contract; assertions remained strict. No production defect was confirmed. | PASS after correction |
+| Full isolated regression | Run-IsolatedTests.ps1 | 27 of 27 programs passed; latest.txt contains the new AttachBind source trace and test result. | PASS |
+
+Traceability is now 27 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox focus/input delivery, visual widget rendering, disk persistence, and callbacks for real game features remain unverified. This iteration used no Real MCP tools and made no production-code changes.
