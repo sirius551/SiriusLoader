@@ -15,6 +15,13 @@ local UIState = {
     },
 }
 local SearchBox = {Text = ""}
+local searchTextSignal = {Callback = nil}
+function SearchBox:GetPropertyChangedSignal(property)
+    assert(property == "Text", "search binding requested an unexpected property")
+    return searchTextSignal
+end
+function searchTextSignal:Connect(callback) self.Callback = callback; return {Disconnect = function() self.Callback = nil end} end
+function searchTextSignal:Fire() if self.Callback then self.Callback() end end
 local searchResults = makeContainer()
 local emptyState = {Name = "GlobalSearchEmpty", Visible = false, LayoutOrder = 0}
 searchResults:Add(emptyState)
@@ -211,6 +218,7 @@ local function ApplySearch()
         end
     end
 end
+SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch)
 
 SelectTab = function(name)
     UIState.ActiveTab = name
@@ -288,3 +296,11 @@ SearchBox.Text = "light theme"
 ApplySearch()
 assert(countResultRows() == 1, "repeat query after clear should rebuild results")
 print("PASS repeated search after clear is stable")
+
+SearchBox.Text = "signal-no-match"
+searchTextSignal:Fire()
+assert(GlobalSearchUI.Results.Visible and GlobalSearchUI.Empty.Visible and countResultRows() == 0, "Text property signal did not invoke the production search callback")
+SearchBox.Text = ""
+searchTextSignal:Fire()
+assert(not GlobalSearchUI.Results.Visible and UIState.Tabs[UIState.ActiveTab].Page.Visible, "Text property signal did not restore pages after clearing search")
+print("PASS production Text property signal invokes ApplySearch and restores state")

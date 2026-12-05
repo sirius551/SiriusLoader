@@ -268,3 +268,13 @@ This iteration was diagnostic only and used the read-only Real MCP tools listed 
 | Regression, parser and diff | `Run-IsolatedTests.ps1`; `..\luau-tools\luau-compile.exe --only-parse SiriusLoader.lua`; both diff checks | 31/31 source-linked programs passed. Luau parse and both diff checks passed. | PASS |
 
 Traceability is now 31 source-linked programs, 0 guarded-copy, 0 model-only. The generic segmented control is tested with fake UI; actual animation settings rendering and persistence remain unverified in Roblox. This code change affects only the ordinary UI widget method.
+
+## Iteration Z - Search Text event wiring
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| SearchBox Text signal | Extended the existing source-linked `ApplySearch` harness to extract the exact production `GetPropertyChangedSignal("Text"):Connect(ApplySearch)` binding and dispatch a fake property-changed signal | A unique no-match query removed prior rows and showed the empty state; clearing through the same signal restored the active page. The direct function scenarios continued to pass. | PASS (current function and binding, isolated fake UI) |
+| Harness setup | Full runner initially rejected a line-anchored regex against CRLF source, then one assertion inspected the button's empty text instead of the separate result-label child. Removed the anchor and changed the assertion to distinguish the no-match state. No production issue was indicated. | Harness fixes only; assertions still verify visible state/result count | PASS after correction |
+| Full regression | `Run-IsolatedTests.ps1` | All 31 programs passed, including segmented-control regression and the SearchBox signal path. | PASS |
+
+Traceability remains 31 source-linked, 0 guarded-copy, 0 model-only. Real Roblox TextBox event delivery and rendering remain unverified because the client screenshot showed the session disconnected.

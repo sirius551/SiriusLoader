@@ -128,7 +128,9 @@ if ($resetTemplate -match "__[A-Z_]+__") { throw "Reset toggle test template con
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "reset-toggles-source.luau"), $resetTemplate, [System.Text.UTF8Encoding]::new($false))
 $searchTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\global-search.template"), [System.Text.Encoding]::UTF8)
 $searchSource = Get-SourceBlock $source "local function ApplySearch()" 'SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch)'
-$searchTemplate = $searchTemplate.Replace("__APPLY_SEARCH__", $searchSource)
+$searchBindingMatches = [regex]::Matches($source, 'SearchBox:GetPropertyChangedSignal\("Text"\):Connect\(ApplySearch\)')
+if ($searchBindingMatches.Count -ne 1) { throw "Expected one SearchBox Text property binding in current source, found $($searchBindingMatches.Count)" }
+$searchTemplate = $searchTemplate.Replace("__APPLY_SEARCH__", $searchSource).Replace("__SEARCH_TEXT_BINDING__", $searchBindingMatches[0].Value)
 if ($searchTemplate -match "__[A-Z_]+__") { throw "Global search test template contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "global-search-source.luau"), $searchTemplate, [System.Text.UTF8Encoding]::new($false))
 $notificationTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\notification.template"), [System.Text.Encoding]::UTF8)
@@ -1243,10 +1245,10 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
- $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
+ $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
  $lines.Add("TRACE results/notification-source.luau <- SiriusLoader.lua: Notify function body [fresh extract; fake GUI/timer]")
  $lines.Add("TRACE results/menu-blur-source.luau <- SiriusLoader.lua: SetMenuBlur function body [fresh extract; fake effect/tweens]")
  $lines.Add("TRACE results/menu-bind-guard-source.luau <- SiriusLoader.lua: HasValidMenuToggleKey function body [fresh extract; fake Enum]")
