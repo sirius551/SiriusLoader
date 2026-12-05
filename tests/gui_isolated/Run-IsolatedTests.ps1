@@ -438,6 +438,71 @@ print("PASS absent FPS options receive current defaults without changing fake ob
 if ($fpsOptionsTest -match "__[A-Z_]+__") { throw "FPS option test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "fps-options-source.luau"),$fpsOptionsTest,$encoding)
 
+$bindCaptureSource = Get-SourceBlock $source 'local bindCaptureConnection = nil' 'local function AttachBind('
+$bindCaptureTest = @"
+local Listening=false
+local timers, warnings={},{}
+local unloadCallback=nil
+local signal={Connections={}}
+function signal:Connect(callback)
+ local connection={Connected=true,Callback=callback}
+ function connection:Disconnect() self.Connected=false end
+ table.insert(self.Connections,connection)
+ return connection
+end
+function signal:Fire(input)
+ for _,connection in ipairs(self.Connections) do
+  if connection.Connected then connection.Callback(input) end
+ end
+end
+local Enum={UserInputType={Keyboard="keyboard",MouseButton1="mouse"}}
+local UIS={InputBegan=signal}
+local task={delay=function(_,callback) table.insert(timers,callback) end}
+local function warn(message) table.insert(warnings,tostring(message)) end
+local function OnUnload(callback) unloadCallback=callback end
+"@ + $newline + $bindCaptureSource + @"
+
+local captured,timeoutCount={},0
+assert(BeginBindCapture(function(...) table.insert(captured,{...}) end,function() timeoutCount+=1 end)==true and Listening,"capture did not start")
+local firstTimer=timers[1]
+assert(BeginBindCapture(function() error("overlap should not start") end)==false and #signal.Connections==1,"overlapping capture should be rejected")
+signal:Fire({UserInputType=Enum.UserInputType.MouseButton1,KeyCode={Name="K"}})
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="Unknown"}})
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="LeftShift"}})
+assert(Listening and #captured==0 and signal.Connections[1].Connected,"non-keyboard, Unknown, or disallowed modifier ended capture")
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="K"}})
+assert(not Listening and not signal.Connections[1].Connected and #captured==1 and captured[1][1]=="K" and captured[1][2]=="K","valid key was not captured and disconnected")
+firstTimer()
+assert(timeoutCount==0 and #captured==1,"stale timeout changed a completed capture")
+print("PASS bind capture rejects invalid input, prevents overlap, captures one key, and ignores stale timeout")
+
+assert(BeginBindCapture(function(...) table.insert(captured,{...}) end,nil,{LeftControl=true}),"explicit modifier capture did not start")
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="LeftControl"}})
+assert(captured[2][1]=="LeftControl" and captured[2][2]=="LeftControl" and not Listening,"explicitly allowed modifier key was not captured")
+assert(BeginBindCapture(function(...) table.insert(captured,{...}) end),"Escape capture did not start")
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="Escape"}})
+assert(captured[3][1]==nil and captured[3][2]=="Escape" and not Listening,"Escape should report a nil key to clear the bind")
+assert(BeginBindCapture(function(...) table.insert(captured,{...}) end),"Backspace capture did not start")
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="Backspace"}})
+assert(captured[4][1]==nil and captured[4][2]=="Backspace" and not Listening,"Backspace should report a nil key to clear the bind")
+print("PASS explicitly allowed modifier capture and Escape/Backspace clearing")
+
+assert(BeginBindCapture(function() end,function() timeoutCount+=1 end),"timeout capture did not start")
+timers[#timers]()
+assert(not Listening and timeoutCount==1 and not signal.Connections[#signal.Connections].Connected,"active capture timeout did not stop/listen once")
+assert(BeginBindCapture(function() error("controlled captured callback failure") end,function() timeoutCount+=1 end),"error-path capture did not start")
+signal:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode={Name="E"}})
+assert(not Listening and timeoutCount==2 and #warnings==1 and not signal.Connections[#signal.Connections].Connected,"captured callback failure did not warn and restore UI through timeout callback")
+assert(BeginBindCapture(function() end),"unload cleanup capture did not start")
+unloadCallback()
+assert(not Listening and not signal.Connections[#signal.Connections].Connected,"registered unload cleanup did not disconnect active capture")
+StopBindCapture()
+assert(not Listening,"repeated StopBindCapture should remain stopped")
+print("PASS timeout, callback failure, unload cleanup, and repeated stop")
+"@
+if ($bindCaptureTest -match "__[A-Z_]+__") { throw "Bind capture test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "bind-capture-source.luau"),$bindCaptureTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -793,7 +858,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture state/input/timeout; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -808,6 +873,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]")
  $lines.Add("TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]")
  $lines.Add("TRACE results/fps-options-source.luau <- SiriusLoader.lua: FPSOptions default seeding, fpsSaveProperty, fpsApplyObject [fresh extracts; only an isolated fake PointLight is used]")
+ $lines.Add("TRACE results/bind-capture-source.luau <- SiriusLoader.lua: BeginBindCapture, StopBindCapture, and unload registration [fresh extract; fake input signal/timers]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -821,7 +887,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

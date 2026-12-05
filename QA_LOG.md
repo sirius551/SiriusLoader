@@ -198,3 +198,12 @@ This iteration used no Real MCP tools and tested no real Roblox client. UI timin
 | Full regression | `Run-IsolatedTests.ps1` | 25 of 25 programs passed after the fix. | PASS |
 
 Traceability is now 25 source-linked programs, 0 guarded-copy, 0 model-only. The isolated FPS test does not exercise the real master toggle or any Workspace/Lighting object. Next priority: continue auditing settings/config initialization with the same fake-only boundary; live Roblox visuals and real filesystem integration remain unverified.
+
+## Iteration S - Bind capture lifecycle
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| BeginBindCapture / StopBindCapture | `Run-IsolatedTests.ps1`; freshly extracts the current capture functions and unload registration, then runs against a fake input signal and deterministic timers | Mouse, Unknown, and disallowed modifier inputs were ignored; overlapping capture was rejected; valid and explicitly allowed modifier keys were captured once; Escape/Backspace cleared the bind; stale timer did not alter a completed capture; timeout, callback error, unload, disconnect, and repeated stop behavior passed. No real keyboard input or feature callback ran. | PASS (source-linked isolated harness) |
+| Full isolated regression | `Run-IsolatedTests.ps1` | 26 of 26 programs passed; `latest.txt` lists the bind-capture trace and all test results. | PASS |
+
+Traceability is now 26 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox keyboard focus and widget behavior remain unverified. This iteration used no Real MCP tools and made no production-code changes.
