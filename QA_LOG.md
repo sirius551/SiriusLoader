@@ -362,3 +362,12 @@ Traceability is now 39 source-linked programs, 0 guarded-copy, 0 model-only. The
 | Full regression | `Run-IsolatedTests.ps1` with `luau.exe` | 40/40 generated programs passed; latest.txt updated by this run. | PASS |
 
 Traceability is now 40 source-linked programs, 0 guarded-copy, 0 model-only. Real keyboard delivery, rendered Settings behavior and persisted disk output remain unverified.
+
+
+## Iteration AJ - ESP health-bar distance scaling
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| ESP health-bar layout | Updated the source calculation in `SiriusLoader.lua`; added a runner-generated source-linked regression that extracts the exact production bounds calculation | Replaced the fixed 65px minimum with an inset scaled to 20% of projected box height (capped at 22px). The bar is now derived from the projected top/bottom bounds, so it should not extend below small/distant targets. Regression cases cover heights 6–260px, monotonic scaling, positive in-bounds height, near/far comparison, and preservation of the configured Y offset. | Change and test definition committed; runner execution pending |
+| Verification limitation | Checked the added source and runner changes through GitHub contents; this environment does not have the project's PowerShell/Luau CLI tools | No claim is made that the new test passed. Existing `latest.txt` still represents the previous 40-test run and must be regenerated locally. Live Roblox rendering was not tested. | PENDING |
+
