@@ -722,6 +722,106 @@ print("PASS unload cancels active drag without a false release callback")
 if ($sliderPointerTest -match "__[A-Z_]+__") { throw "Slider pointer test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "slider-pointer-source.luau"),$sliderPointerTest,$encoding)
 
+$profileSaveUiSource = Get-SourceBlock $source 'local profileNameBox = UI_TABS.Configs:Input(' 'UI_TABS.Configs:Section('
+$profileListUiSource = Get-SourceBlock $source 'RebuildProfileList = function()' 'UI_TABS.Configs:Section('
+$profileUiTest = @"
+local UI_TABS={Configs={Items={}}}
+local profileNameBox={Text=""}
+local saveButton
+local buttons,labels={},{}
+local saveNames,notifications={},{}
+local rebuildCount=0
+local saveResult=true
+local function Input(_,_,_,_) return profileNameBox end
+local function makeFrame()
+ local frame={Parent=true,Destroyed=false}
+ function frame:Destroy() self.Parent=nil self.Destroyed=true end
+ return frame
+end
+function UI_TABS.Configs:Input(...) return Input(self,...) end
+function UI_TABS.Configs:Button(label,callback)
+ local item={Text=label,Callback=callback,Frame=makeFrame()}
+ table.insert(self.Items,item)
+ table.insert(buttons,item)
+ return item
+end
+function UI_TABS.Configs:Label(text)
+ local item={Text=text,Frame=makeFrame()}
+ table.insert(self.Items,item)
+ table.insert(labels,item)
+ return item
+end
+function UI_TABS.Configs:Section() end
+function UI_TABS.Configs:SetSection() buttons={} labels={} end
+local function SaveProfile(name) table.insert(saveNames,name); return saveResult end
+local function Notify(...) table.insert(notifications,{...}) end
+local ProfileList={}
+local ActiveProfile=nil
+local profileListItems={}
+"@ + $newline + $profileSaveUiSource + @"
+
+RebuildProfileList=function() rebuildCount+=1 end
+saveButton=buttons[1]
+assert(saveButton and type(saveButton.Callback)=="function","save profile button was not wired")
+profileNameBox.Text="  "
+saveButton.Callback()
+assert(#saveNames==0 and #notifications==1,"blank profile name was not rejected before saving")
+profileNameBox.Text="  New Config  "
+saveResult=false
+saveButton.Callback()
+assert(saveNames[1]=="New Config" and rebuildCount==0,"failed save should not rebuild the profile list")
+saveResult=true
+saveButton.Callback()
+assert(saveNames[2]=="New Config" and rebuildCount==1,"successful save did not rebuild the profile list")
+print("PASS save profile button trims input, rejects blank names, and refreshes only after success")
+
+local activeLabel={Text=""}
+local function RefreshActiveLabel() activeLabel.Text=ActiveProfile or "none" end
+local loadResult=true
+local loadNames={}
+local function LoadProfile(name)
+ if loadResult==false then return false end
+ ActiveProfile=name
+ table.insert(loadNames,name)
+ return true
+end
+local function DeleteProfile(name)
+ for i,profile in ipairs(ProfileList) do if profile.name==name then table.remove(ProfileList,i) break end end
+ if ActiveProfile==name then ActiveProfile=nil end
+end
+local function typeof() return "table" end
+ProfileList={{name="Alpha",file="a.json"},{name="Beta",file="b.json"}}
+ActiveProfile="Alpha"
+buttons={}
+labels={}
+local oldDynamicFrames={}
+"@ + $newline + $profileListUiSource + @"
+
+RebuildProfileList()
+assert(#buttons==4 and activeLabel.Text=="Alpha","profile list did not create load/delete buttons and active label")
+for _,button in ipairs(buttons) do table.insert(oldDynamicFrames,button.Frame) end
+local betaLoad=buttons[3]
+assert(betaLoad.Text:find("Beta",1,true) and type(betaLoad.Callback)=="function","Beta load button was not generated")
+betaLoad.Callback()
+assert(ActiveProfile=="Beta" and loadNames[1]=="Beta" and rebuildCount==1,"load button did not load the selected profile")
+for _,frame in ipairs(oldDynamicFrames) do assert(frame.Destroyed,"rebuilding did not destroy previous dynamic profile controls") end
+assert(#buttons==4 and activeLabel.Text=="Beta","load callback did not rebuild the list with updated active profile")
+local deleteAlpha=buttons[2]
+deleteAlpha.Callback()
+assert(#ProfileList==1 and ProfileList[1].name=="Beta" and ActiveProfile=="Beta","delete button did not delete only its selected profile")
+assert(#buttons==2 and buttons[1].Text:find("Beta",1,true),"delete callback did not rebuild the remaining profile")
+loadResult=false
+buttons[1].Callback()
+assert(ActiveProfile=="Beta" and #loadNames==1,"failed load changed active profile state")
+print("PASS dynamic profile load/delete buttons rebuild and dispose stale rows; failed load preserves active selection")
+ProfileList={}
+RebuildProfileList()
+assert(activeLabel.Text=="Beta" and #buttons==0 and #labels==1,"empty profile list did not refresh without duplicating generated buttons")
+print("PASS repeated profile list rebuild handles empty state")
+"@
+if ($profileUiTest -match "__[A-Z_]+__") { throw "Profile UI test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "profile-ui-source.luau"),$profileUiTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1077,7 +1177,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -1096,6 +1196,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh extract; fake UI signals/config/save/toggle callbacks; feature action never invoked]")
  $lines.Add("TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]")
  $lines.Add("TRACE results/slider-pointer-source.luau <- SiriusLoader.lua: Slider beginSliderInput/fromInput/release/Cancel and shared UIS InputChanged/InputEnded/OnUnload handlers [fresh extracts; fake mouse/touch signals and pages]")
+ $lines.Add("TRACE results/profile-ui-source.luau <- SiriusLoader.lua: Configs profile save button callback and RebuildProfileList dynamic load/delete/cleanup function [fresh extracts; memory profile list and fake UI buttons]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1109,7 +1210,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

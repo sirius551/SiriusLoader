@@ -236,3 +236,14 @@ Traceability is now 28 source-linked programs, 0 guarded-copy, 0 model-only. Act
 | Full isolated regression | Run-IsolatedTests.ps1 | 29 of 29 programs passed; latest.txt includes the fresh pointer/touch source trace and PASS results. | PASS |
 
 Traceability is now 29 source-linked programs, 0 guarded-copy, 0 model-only. Real mouse/touch delivery, frame timing and rendered layout remain unverified in Roblox. No production code changed in this iteration; no Real MCP tools were used.
+
+## Iteration W - Profile save/list UI integration
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Save profile UI callback | `Run-IsolatedTests.ps1`; freshly extracts the current Configs profile-name Input and Save button wiring, uses a fake button and in-memory profile callback | Whitespace-only names were rejected without saving; valid names were trimmed; failed save did not rebuild the list; successful save triggered one list rebuild. | PASS (source-linked isolated GUI harness) |
+| Dynamic profile list | Same generated Luau program; freshly extracts production `RebuildProfileList`, with fake load/delete callbacks and fake frame destruction | Generated Alpha/Beta load/delete rows; loading Beta updated selection and destroyed stale rows; deleting Alpha retained Beta; failed load preserved selection; empty and repeated rebuild produced the empty label without stale buttons. | PASS (source-linked isolated GUI harness) |
+| Harness diagnostic | First attempt failed because the fake omitted the lexical `profileListItems` upvalue. Added that dependency and corrected the shared `RebuildProfileList` binding; assertions were retained. No product defect was confirmed. | Harness-only issue fixed and rerun passed | PASS after correction |
+| Full regression and parser | Full `Run-IsolatedTests.ps1`; `..\\luau-tools\\luau-compile.exe --only-parse SiriusLoader.lua`; `git diff --check`; `git diff --cached --check` | 30 of 30 generated tests passed. Luau parse and both whitespace checks passed. One initial compiler invocation used an incorrect relative path and did not run; the corrected exact path ran successfully. | PASS |
+
+Traceability is now 30 source-linked programs, 0 guarded-copy, 0 model-only. Profile UI behavior was verified against current function bodies and fake UI/filesystem callbacks only; Roblox click rendering and real disk integration remain unverified. No Real MCP tools were used and no production code changed in this iteration.
