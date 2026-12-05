@@ -139,6 +139,7 @@ local Config = {
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
     MenuBlurDefaultsVersion = 2,
+    WallHopRotationSmoothness = 0.5,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
@@ -200,6 +201,7 @@ end
 Config.Scale = math.clamp(tonumber(Config.Scale) or 1, 0.6, 1.4)
 Config.Transparency = math.clamp(tonumber(Config.Transparency) or 0, 0, 0.85)
 Config.WallpaperTransparency = math.clamp(tonumber(Config.WallpaperTransparency) or 0.15, 0, 0.9)
+Config.WallHopRotationSmoothness = math.clamp(tonumber(Config.WallHopRotationSmoothness) or 0.5, 0, 1)
 Config.Notifications = Config.Notifications ~= false
 Config.SourceFilePath = type(Config.SourceFilePath) == "string" and Config.SourceFilePath or ""
 if Config.SourceFilePath ~= "" then
@@ -10692,11 +10694,83 @@ end -- End second Movement scope; release local registers
 UI_TABS.Movement:Section("Нативные аналоги внешних скриптов")
 UI_TABS.Movement:Label("Fly, телепорт к игроку и Click TP уже реализованы внутри SiriusLoader.")
 local wallHopConnection
+local wallHopRotationConnection
+local wallHopRotationHumanoid
+local wallHopPreviousAutoRotate
+
+local function stopWallHopRotation()
+    if wallHopRotationConnection then
+        pcall(function() wallHopRotationConnection:Disconnect() end)
+        wallHopRotationConnection = nil
+    end
+    if wallHopRotationHumanoid and wallHopPreviousAutoRotate ~= nil then
+        pcall(function() wallHopRotationHumanoid.AutoRotate = wallHopPreviousAutoRotate end)
+    end
+    wallHopRotationHumanoid = nil
+    wallHopPreviousAutoRotate = nil
+end
+
+local function applyWallHopImpulse(humanoid, root, normal)
+    local wallNormal = Vector3.new(normal.X, 0, normal.Z)
+    if wallNormal.Magnitude < 0.1 then return nil end
+    wallNormal = wallNormal.Unit
+
+    local velocity = root.AssemblyLinearVelocity
+    local horizontalVelocity = Vector3.new(velocity.X, 0, velocity.Z)
+    local alongWall = horizontalVelocity - wallNormal * horizontalVelocity:Dot(wallNormal)
+
+    -- ChangeState can replace the pending velocity; apply the wall-hop impulse after it.
+    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+    root.AssemblyLinearVelocity = Vector3.new(
+        alongWall.X,
+        math.max(velocity.Y, 55),
+        alongWall.Z
+    )
+    return wallNormal
+end
+
+local function getWallHopRotationDuration(smoothness)
+    return 0.4 * math.clamp(tonumber(smoothness) or 0.5, 0, 1)
+end
+
+local function applyWallHopRotation(humanoid, root, wallNormal)
+    stopWallHopRotation()
+    local smoothness = math.clamp(tonumber(Config.WallHopRotationSmoothness) or 0.5, 0, 1)
+    local faceWall = CFrame.lookAt(root.Position, root.Position - wallNormal)
+    local targetRotation = (faceWall * CFrame.Angles(0, math.rad(90), 0)).Rotation
+
+    if smoothness == 0 then
+        root.CFrame = CFrame.new(root.Position) * targetRotation
+        return
+    end
+
+    local startRotation = root.CFrame.Rotation
+    local duration = getWallHopRotationDuration(smoothness)
+    local elapsed = 0
+    wallHopRotationHumanoid = humanoid
+    wallHopPreviousAutoRotate = humanoid.AutoRotate
+    humanoid.AutoRotate = false
+    wallHopRotationConnection = RunService.Heartbeat:Connect(function(dt)
+        if not root.Parent or not humanoid.Parent then
+            stopWallHopRotation()
+            return
+        end
+
+        elapsed += math.clamp(dt or 0, 0, 0.1)
+        local alpha = math.clamp(elapsed / duration, 0, 1)
+        root.CFrame = CFrame.new(root.Position) * startRotation:Lerp(targetRotation, alpha)
+        if alpha >= 1 then
+            stopWallHopRotation()
+        end
+    end)
+end
+
 local function setWallHopEnabled(enabled)
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
     end
+    stopWallHopRotation()
     if not enabled then return end
 
     wallHopConnection = UIS.JumpRequest:Connect(function()
@@ -10731,23 +10805,24 @@ local function setWallHopEnabled(enabled)
         end
 
         if nearestHit then
-            local normal = nearestHit.Normal
-            local velocity = root.AssemblyLinearVelocity
-            root.AssemblyLinearVelocity = Vector3.new(
-                normal.X * 42,
-                math.max(velocity.Y, 48),
-                normal.Z * 42
-            )
-            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            local wallNormal = applyWallHopImpulse(humanoid, root, nearestHit.Normal)
+            if wallNormal then
+                applyWallHopRotation(humanoid, root, wallNormal)
+            end
         end
     end)
 end
 UI_TABS.Movement:Toggle("WallHop · встроенный", false, setWallHopEnabled)
+local wallHopRotationSmoothnessSlider = UI_TABS.Movement:Slider("WallHop Rotation Smoothness", 0, 1, Config.WallHopRotationSmoothness, function(value)
+    Config.WallHopRotationSmoothness = math.clamp(tonumber(value) or 0.5, 0, 1)
+end, 2)
+wallHopRotationSmoothnessSlider.OnRelease = SaveConfig
 OnUnload(function()
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
     end
+    stopWallHopRotation()
 end)
 
 end)()
