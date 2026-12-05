@@ -122,7 +122,8 @@ $resetRegionAt = $source.IndexOf("-- Turn off registered boolean toggles only; k
 if ($resetRegionAt -lt 0) { throw "Unable to locate production toggle-reset callback" }
 $resetRegion = $source.Substring($resetRegionAt)
 $resetToggleSource = Get-SourceBlock $resetRegion "for key, obj in pairs(WidgetRegistry) do" "ActiveProfile = nil"
-$resetTemplate = $resetTemplate.Replace("__RESET_TOGGLE_LOOP__", $resetToggleSource)
+$toggleSetSource = Get-SourceBlock $source "function obj:Set(v, silent)" "function obj:Get() return state end"
+$resetTemplate = $resetTemplate.Replace("__RESET_TOGGLE_LOOP__", $resetToggleSource).Replace("__TOGGLE_SET_METHOD__", $toggleSetSource)
 if ($resetTemplate -match "__[A-Z_]+__") { throw "Reset toggle test template contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "reset-toggles-source.luau"), $resetTemplate, [System.Text.UTF8Encoding]::new($false))
 $searchTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\global-search.template"), [System.Text.Encoding]::UTF8)
@@ -555,9 +556,9 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
- $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]")
+ $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
  $lines.Add("TRACE results/notification-source.luau <- SiriusLoader.lua: Notify function body [fresh extract; fake GUI/timer]")
  $lines.Add("TRACE results/menu-blur-source.luau <- SiriusLoader.lua: SetMenuBlur function body [fresh extract; fake effect/tweens]")

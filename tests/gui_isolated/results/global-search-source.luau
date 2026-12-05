@@ -14,6 +14,7 @@ local UIState = {
         Settings = {Page = {Visible = true}, Items = {}},
     },
 }
+local SearchBox = {Text = ""}
 local searchResults = makeContainer()
 local emptyState = {Name = "GlobalSearchEmpty", Visible = false, LayoutOrder = 0}
 searchResults:Add(emptyState)
@@ -38,11 +39,13 @@ local function firstResultRow()
         if child.Name == "GlobalSearchResultRow" then return child end
     end
 end
-local SearchBox = {Text = ""}
 local dashboardMode = false
 local Enum = {Font = {GothamMedium = {}, GothamBold = {}}, TextXAlignment = {Left = {}, Center = {}}, TextYAlignment = {Center = {}}, TextTruncate = {AtEnd = {}}}
 local UDim2 = {new = function(...) return {...} end, fromOffset = function(...) return {...} end}
-local Vector2 = {new = function(...) return {...} end}
+local Vector2 = {new = function(x,y) return {x,y,X=x,Y=y} end}
+local task = {spawn = function(callback) callback() end}
+local RunService = {RenderStepped = {Wait = function() end}}
+local SelectTab
 local function Round() end
 local function LocalizeText(value)
     if value == "Светлая тема" then return "Light theme" end
@@ -61,8 +64,13 @@ local function New(className, properties, parent)
         self.Parent = nil
     end
     function object:IsA(kind) return self.ClassName == kind end
-    local signal = {Connect = function(_, callback) return {Callback = callback} end}
-    object.MouseButton1Click, object.MouseEnter = signal, signal
+    local function makeSignal()
+        return {
+            Connect = function(self, callback) self.Callback = callback; return {Callback = callback} end,
+            Fire = function(self, ...) if self.Callback then return self.Callback(...) end end,
+        }
+    end
+    object.MouseButton1Click, object.MouseEnter = makeSignal(), makeSignal()
     if parent and parent.Add then parent:Add(object) end
     return object
 end
@@ -79,15 +87,14 @@ local function ApplySearch()
 
     -- Ненулевой запрос ищет по всему реестру всех вкладок. Сами панели вкладок
     -- временно скрываются, а выбор результата открывает нужный раздел и элемент.
+    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
+        if child.Name == "GlobalSearchResultRow" then child:Destroy() end
+    end
     if q ~= "" then
         for _, tab in pairs(UIState.Tabs) do
             if tab.Page then tab.Page.Visible = false end
         end
         GlobalSearchUI.Results.Visible = true
-        for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
-            if child.Name == "GlobalSearchResultRow" then child:Destroy() end
-        end
-
         local resultCount = 0
         for _, tabName in ipairs(UIState.TabOrder) do
             local tab = UIState.Tabs[tabName]
@@ -205,6 +212,13 @@ local function ApplySearch()
     end
 end
 
+SelectTab = function(name)
+    UIState.ActiveTab = name
+    for tabName, tab in pairs(UIState.Tabs) do tab.Page.Visible = tabName == name end
+    SearchBox.Text = ""
+    ApplySearch()
+end
+
 local function addItem(tabName, itemName)
     local frame = {Parent = true, Visible = true}
     local item = {Name = itemName, Frame = frame}
@@ -213,6 +227,16 @@ local function addItem(tabName, itemName)
 end
 local settingsItem = addItem("Settings", "Светлая тема")
 local homeItem = addItem("Home", "Menu scale")
+settingsItem.Frame.AbsolutePosition = {Y = 125}
+homeItem.Frame.AbsolutePosition = {Y = 260}
+UIState.Tabs.Settings.Page.AbsolutePosition = {Y = 100}
+UIState.Tabs.Settings.Page.CanvasPosition = Vector2.new(0, 0)
+UIState.Tabs.Settings.Page.AbsoluteCanvasSize = {Y = 500}
+UIState.Tabs.Settings.Page.AbsoluteSize = {Y = 200}
+UIState.Tabs.Home.Page.AbsolutePosition = {Y = 100}
+UIState.Tabs.Home.Page.CanvasPosition = Vector2.new(0, 5)
+UIState.Tabs.Home.Page.AbsoluteCanvasSize = {Y = 500}
+UIState.Tabs.Home.Page.AbsoluteSize = {Y = 200}
 
 ApplySearch()
 assert(GlobalSearchUI.Results.Visible == false and UIState.Tabs.Settings.Page.Visible and not UIState.Tabs.Home.Page.Visible, "empty search should restore active page")
@@ -228,16 +252,37 @@ print("PASS trimmed, case-insensitive localized query returns expected result")
 
 SearchBox.Text = "home"
 ApplySearch()
-assert(countResultRows() == 1, "tab-name match should replace prior result rows")
-print("PASS tab-name match replaces old rows on repeated search")
+assert(countResultRows() == 1 and firstResultRow().Parent == GlobalSearchUI.Results, "tab-name match should replace prior result rows")
+print("PASS global tab-name match replaces prior result rows")
+
+SearchBox.Text = "menu scale"
+ApplySearch()
+assert(countResultRows() == 1 and firstResultRow().Parent == GlobalSearchUI.Results, "global search should find a result outside the active tab")
+local homeResult = firstResultRow()
+homeResult.MouseButton1Click:Fire()
+assert(UIState.ActiveTab == "Home" and UIState.Tabs.Home.Page.Visible and not UIState.Tabs.Settings.Page.Visible, "result action should navigate to its owning tab")
+assert(SearchBox.Text == "" and not GlobalSearchUI.Results.Visible and countResultRows() == 0, "result navigation should clear and remove search results")
+assert(UIState.Tabs.Home.Page.CanvasPosition[2] == 147, "result action should scroll the target row into the expected viewport position")
+print("PASS result selection clears search, navigates globally, and scrolls to the item")
 
 SearchBox.Text = "no such component"
 ApplySearch()
 assert(#GlobalSearchUI.Results:GetChildren() == 1 and GlobalSearchUI.Empty.Visible and isEffectivelyVisible(GlobalSearchUI.Empty), "unmatched query should show empty state and no result rows")
 SearchBox.Text = "   "
 ApplySearch()
-assert(not GlobalSearchUI.Results.Visible and not isEffectivelyVisible(GlobalSearchUI.Empty) and UIState.Tabs.Settings.Page.Visible, "whitespace query should hide empty state and restore active page")
+assert(not GlobalSearchUI.Results.Visible and not isEffectivelyVisible(GlobalSearchUI.Empty) and UIState.Tabs[UIState.ActiveTab].Page.Visible, "whitespace query should hide empty state and restore the current active page")
 print("PASS no-match and whitespace queries update empty state and restore navigation")
+
+SearchBox.Text = 5
+ApplySearch()
+assert(GlobalSearchUI.Results.Visible and GlobalSearchUI.Empty.Visible and countResultRows() == 0, "numeric malformed query should be safely stringified to a no-match")
+SearchBox.Text = {}
+ApplySearch()
+assert(GlobalSearchUI.Results.Visible and GlobalSearchUI.Empty.Visible and countResultRows() == 0, "table malformed query should be safely stringified to a no-match")
+SearchBox.Text = false
+ApplySearch()
+assert(not GlobalSearchUI.Results.Visible and UIState.Tabs[UIState.ActiveTab].Page.Visible, "false malformed query should follow the empty-query fallback")
+print("PASS malformed query types are contained and clear back to the active tab")
 
 SearchBox.Text = "light theme"
 ApplySearch()

@@ -132,3 +132,15 @@ Actual keyboard/focus handling and menu open/close wiring remain unverified beca
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; menu visibility source trace is present in `latest.txt`. | PASS |
 
 Actual Roblox UI input, real tween scheduling/rendering, live sidebar layout, and effect integration remain unverified; the isolated test does not run game functions. `ApplySearch` was rechecked in the same source-linked suite: no production-logic discrepancy was confirmed, so it is not recorded as a bug.
+
+## Iteration M - Toggle callback cleanup and global search lifecycle
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Configs toggle reset + `Toggle:Set` | Official Luau CLI through full runner; extracted both the reset loop and production Toggle:Set method | Getter, setter, and toggle callback errors were contained; the reset continued to healthy toggles; non-boolean settings stayed unchanged; safe callback stub released an in-memory resource once and repeat reset did not reacquire/release it. No gameplay callback was executed. | PASS (source-linked isolated methods with safe callbacks) |
+| ApplySearch query clearing | Full runner, exact current `ApplySearch` extraction; clicked a fake global result and measured state | Failed assertion expected `SearchBox.Text=""`, results hidden, and zero rows; diagnostic actual was `""`, `false`, and `1`. Production empty-query path hid the Results frame but left prior result rows attached. Moved row cleanup before the query branch so both new searches and clearing remove old rows. | FAIL reproduced; FIXED in `SiriusLoader.lua` |
+| ApplySearch navigation and inputs | Full runner with fake signals, RenderStepped/task stubs and page geometry | Verified cross-tab match and click navigation, search clearing, old-row removal, scroll offset 147 for test geometry, localized/case-insensitive match, active-tab restoration, whitespace/empty/malformed queries, and repeated search. A stale test expectation for Settings after intentional navigation to Home was corrected to follow the current active tab; no product defect. | PASS (source-linked function; no Roblox rendering) |
+| Profile index | Current suite extraction of `LoadProfileIndex` and `SaveProfileIndex` with memory filesystem/codec | Save/load, malformed entries and read/write/encode/decode failures remained passing; no user files touched. | PASS (isolated in-memory dependencies) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; `latest.txt` includes updated source traces for both reset loop and `Toggle:Set`, plus the ApplySearch body. | PASS |
+
+The search cleanup is a confirmed UI lifecycle defect; the hidden rows otherwise persist until another non-empty query and retain result references. Roblox rendering/input and real file persistence remain unverified.

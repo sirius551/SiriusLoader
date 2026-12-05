@@ -2794,15 +2794,14 @@ local function ApplySearch()
 
     -- Ненулевой запрос ищет по всему реестру всех вкладок. Сами панели вкладок
     -- временно скрываются, а выбор результата открывает нужный раздел и элемент.
+    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
+        if child.Name == "GlobalSearchResultRow" then child:Destroy() end
+    end
     if q ~= "" then
         for _, tab in pairs(UIState.Tabs) do
             if tab.Page then tab.Page.Visible = false end
         end
         GlobalSearchUI.Results.Visible = true
-        for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
-            if child.Name == "GlobalSearchResultRow" then child:Destroy() end
-        end
-
         local resultCount = 0
         for _, tabName in ipairs(UIState.TabOrder) do
             local tab = UIState.Tabs[tabName]
