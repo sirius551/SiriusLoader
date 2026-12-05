@@ -145,3 +145,26 @@ Actual Roblox UI input, real tween scheduling/rendering, live sidebar layout, an
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; `latest.txt` includes updated source traces for both reset loop and `Toggle:Set`, plus the ApplySearch body. | PASS |
 
 The search cleanup is a confirmed UI lifecycle defect; the hidden rows otherwise persist until another non-empty query and retain result references. Roblox rendering/input and real file persistence remain unverified.
+
+## Iteration N - Dropdown option callbacks and close lifecycle
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Dropdown popup rows | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current `notifyChange`, `closePopup`, `setValue`, `choiceRowHeight`, and `renderOptions` blocks | Single-select click applies/callbacks then destroys popup/overlay after its delayed close; multi-select click toggles, refreshes rows, stays open, filters no-match, and closes immediately when requested. | PASS (source-linked callbacks, fake GUI/timing) |
+| Fake `GetChildren` contract | Dropdown multi-click assertion expected old row removed, same popup open, overlay alive; observed old row remained because fake returned its mutable internal child list. Official Roblox API documentation describes `GetChildren()` as returning an array of children; updated dropdown/search fakes to return a cloned array. Also added the missing fake method to generated Instances after the first run raised a runtime error. No production dropdown bug was confirmed. | Harness fidelity issue fixed; assertion unchanged | PASS (verified by rerun) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 23 of 23 programs passed; current dropdown source trace now lists all extracted callback blocks. | PASS |
+
+Popup creation from the anchor button, real outside-overlay click delivery, Roblox tween timing, and rendered hit targets remain unverified. No gameplay or executor code was run or changed.
+
+## Iteration O - Regression verification and runtime status
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Registered Toggle reset | Full isolated runner; 23 generated Luau programs, including fresh extraction of the reset loop and production `Toggle:Set` | Getter, setter, and callback failures were contained; later toggles still reset; boolean states rendered off; non-boolean values stayed unchanged; a safe fake callback released its test resource once; repeat reset was stable. | PASS (source-linked isolated code; real feature callbacks/resources remain unverified) |
+| ApplySearch | Full isolated runner; fresh extraction of current function | Global/tab and localized matching, stale-row cleanup, clear-to-active-tab restore, result click navigation/scroll target, empty/whitespace/malformed inputs, and repeated calls passed. The previously confirmed stale-row defect remains fixed in production source. | PASS (source-linked isolated function) |
+| Profile index | Full isolated runner; fresh `LoadProfileIndex`/`SaveProfileIndex` extraction and memory filesystem | Save/restore, malformed index entries, missing writer, encode/write/read/decode failures and repeated operations passed without touching real files. | PASS (source-linked isolated functions) |
+| Real MCP read-only diagnostics | `ping`, `list_clients(probe=true)`, `get_console_output(severity="errors", limit=20)`, `get_diagnostics` | `ping=pong`; client PID 10016 answered at 58 FPS, alive/in-game, generation 7 (rejoined since the previous observation); editor diagnostics `[]`; console returned four retained anonymous line-4 nil-call errors (seq 0, 17, 18, 20). No cause can be attributed from these lines. No UI action or script execution. | PASS for diagnostic reads; live UI behavior not tested |
+| Full isolated suite and compiler | `Run-IsolatedTests.ps1`; `luau-compile.exe --only-parse SiriusLoader.lua` | 23/23 generated tests passed; full production file parsed with exit code 0. `latest.txt` contains the latest runner output and source traces. | PASS |
+| Patch hygiene | `git diff --check`; `git diff --cached --check` | Both returned exit code 0. | PASS |
+
+Traceability remains 23 source-linked generated programs, 0 guarded-copy, 0 model-only. Roblox rendering, actual runtime callbacks and filesystem integration remain unverified. Next priority: source-link any still model-only cases found during the broader inventory, then arrange a safe local Roblox Studio verification for rendering/input and real persistence without invoking gameplay features.

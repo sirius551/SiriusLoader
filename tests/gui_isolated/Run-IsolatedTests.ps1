@@ -358,11 +358,25 @@ $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
 $dropdownNotifySource = Get-SourceBlock $choiceRegion "local function notifyChange(silent)" "local popup, overlay"
+$dropdownCloseSource = Get-SourceBlock $choiceRegion "local function closePopup(instant)" "local function setValue(value, silent)"
 $dropdownSetSource = Get-SourceBlock $choiceRegion "local function setValue(value, silent)" "local choiceRowHeight"
+$dropdownRowHeightSource = Get-SourceBlock $choiceRegion "local choiceRowHeight =" "local function renderOptions(list, searchBox, scroll, layout)"
+$dropdownRenderSource = Get-SourceBlock $choiceRegion "local function renderOptions(list, searchBox, scroll, layout)" "local function openPopup()"
 $dropdownTest = @"
+local function makeGuiContainer()
+ local container={Children={},Parent=true}
+ function container:GetChildren() return table.clone(self.Children) end
+ return container
+end
+local function makeSignal()
+ return {
+  Connect=function(self,callback) self.Callback=callback; return {Callback=callback} end,
+  Fire=function(self,...) if self.Callback then return self.Callback(...) end end,
+ }
+end
 local function makeChoice(isMulti, inputValues)
  local multi=isMulti
- local values=inputValues or {{value="alpha"},{value="beta"}}
+ local values=inputValues or {{value="alpha",label="Alpha"},{value="beta",label="Beta"}}
  local selected=multi and {"alpha"} or (values[1] and values[1].value or "")
  local callbacks,warnings={},{}
  local refreshCount=0
@@ -374,7 +388,48 @@ local function makeChoice(isMulti, inputValues)
   return false
  end
  local function refreshButton() refreshCount+=1 end
-"@ + $newline + $dropdownNotifySource + $newline + $dropdownSetSource + @"
+ local isMobile=false
+ local Theme={Accent="accent",Element="element",Text="text",SubText="subtext"}
+ local Enum={EasingStyle={Quint="quint",Quad="quad"},EasingDirection={In="in"},Font={GothamMedium="medium",Gotham="normal"},TextXAlignment={Left="left"},TextTruncate={AtEnd="end"}}
+ local UDim={new=function(...) return {...} end}
+ local UDim2={new=function(...) return {...} end,fromOffset=function(x,y) return {X={Offset=x},Y={Offset=y}} end}
+ local tweenCalls,delayedCallbacks={},{}
+ local task={delay=function(duration,callback) table.insert(delayedCallbacks,{duration=duration,callback=callback}) end}
+ local function Tween(target,duration,properties)
+  table.insert(tweenCalls,{target=target,duration=duration,properties=properties})
+  for key,value in pairs(properties) do target[key]=value end
+ end
+ local function New(className,properties,parent)
+  local object=properties or {}
+  object.Name=object.Name or className
+  object.ClassName=className
+  object.Children=object.Children or {}
+  object.Parent=parent
+  function object:GetChildren() return table.clone(self.Children) end
+  function object:IsA(kind) return self.ClassName==kind end
+  function object:Destroy()
+   if self.Parent and self.Parent.Children then
+    for index,child in ipairs(self.Parent.Children) do if child==self then table.remove(self.Parent.Children,index); break end end
+   end
+   self.Parent=nil
+   for _,child in ipairs(table.clone(self.Children)) do child:Destroy() end
+  end
+  function object:FindFirstChildOfClass() return nil end
+  if className=="TextButton" then object.MouseButton1Click=makeSignal() end
+  if parent and parent.Children then table.insert(parent.Children,object) end
+  return object
+ end
+ local function Round() end
+ local function contains(candidate)
+  for _,value in ipairs(selected) do if value==candidate then return true end end
+  return false
+ end
+ local screen=makeGuiContainer()
+ local popup,overlay
+ local scroll=makeGuiContainer()
+ local searchBox={Text=""}
+ local layout={AbsoluteContentSize={Y=68}}
+"@ + $newline + $dropdownNotifySource + $newline + $dropdownCloseSource + $newline + $dropdownSetSource + $newline + $dropdownRowHeightSource + $newline + $dropdownRenderSource + @"
 
  local api={}
  function api:Set(value,silent) setValue(value,silent) end
@@ -383,6 +438,32 @@ local function makeChoice(isMulti, inputValues)
  function api:Callbacks() return callbacks end
  function api:Warnings() return warnings end
  function api:RefreshCount() return refreshCount end
+ function api:OpenForTest()
+  overlay=New("Frame",{Name="Overlay"},screen)
+  popup=New("Frame",{Name="Popup",Size=UDim2.fromOffset(320,220)},overlay)
+  scroll=New("ScrollingFrame",{Name="Options"},popup)
+  return popup,overlay
+ end
+ function api:RenderOptions(query)
+  searchBox.Text=query or ""
+  renderOptions(values,searchBox,scroll,layout)
+ end
+ function api:OptionRows()
+  local rows={}
+  for _,child in ipairs(scroll:GetChildren()) do if child.Name=="SiriusChoiceOption" then table.insert(rows,child) end end
+  return rows
+ end
+ function api:ClickOption(value)
+  for _,row in ipairs(api:OptionRows()) do
+   if string.find(string.lower(row.Text),string.lower(value),1,true) then row.MouseButton1Click:Fire(); return row end
+  end
+  error("option row not found: "..tostring(value))
+ end
+ function api:PopupState() return popup,overlay end
+ function api:CloseForTest(instant) closePopup(instant) end
+ function api:RunDelayed()
+  for _,entry in ipairs(delayedCallbacks) do entry.callback() end
+ end
  return api
 end
 
@@ -413,6 +494,31 @@ multi:SetCallback(function() error("controlled callback failure") end)
 assert(pcall(function() multi:Set({"beta"},false) end) and #multi:Warnings()==1,"callback failure escaped instead of being reported")
 assert(#multi:Get()==1 and multi:Get()[1]=="beta","callback failure should preserve the applied selection")
 print("PASS multi dropdown filtering, clone isolation, silent update, and callback error containment")
+
+ local clickSingle=makeChoice(false)
+ local singlePopup,singleOverlay=clickSingle:OpenForTest()
+ clickSingle:RenderOptions()
+ assert(#clickSingle:OptionRows()==2,"single popup should render every option")
+ local staleSingleRow=clickSingle:ClickOption("beta")
+ assert(clickSingle:Get()=="beta" and clickSingle:Callbacks()[1]=="beta","single popup click should apply and report the selected value")
+ assert(clickSingle:PopupState()==nil and singlePopup.Parent~=nil and singleOverlay.Parent~=nil,"single popup click should begin animated close without discarding its old GUI prematurely")
+ clickSingle:RunDelayed()
+ assert(singlePopup.Parent==nil and singleOverlay.Parent==nil and staleSingleRow.Parent==nil,"single popup close completion should remove the overlay and its option rows")
+ print("PASS single popup click applies selection and closes after delayed cleanup")
+
+ local clickMulti=makeChoice(true)
+ local multiPopup,multiOverlay=clickMulti:OpenForTest()
+ clickMulti:RenderOptions()
+ local staleMultiRow=clickMulti:ClickOption("beta")
+ assert(#clickMulti:Get()==2 and clickMulti:Get()[2]=="beta" and #clickMulti:Callbacks()==1,"multi popup click should add the option and notify once")
+ assert(staleMultiRow.Parent==nil and clickMulti:PopupState()==multiPopup and multiOverlay.Parent~=nil,"multi popup should refresh rows and remain open")
+ clickMulti:ClickOption("beta")
+ assert(#clickMulti:Get()==1 and clickMulti:Get()[1]=="alpha" and #clickMulti:Callbacks()==2,"second multi click should remove the selected option")
+ clickMulti:RenderOptions("not found")
+ assert(#clickMulti:OptionRows()==0 and clickMulti:PopupState()==multiPopup,"popup search no-match should show empty state without closing the popup")
+ clickMulti:CloseForTest(true)
+ assert(clickMulti:PopupState()==nil and multiPopup.Parent==nil and multiOverlay.Parent==nil,"instant popup cleanup should destroy popup and overlay")
+ print("PASS multi popup click toggles selection, filters rows, and stays open")
 
 local empty=makeChoice(false,{})
 empty:Set("missing",false)
@@ -569,7 +675,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
  $lines.Add("TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]")
- $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget local notifyChange/setValue [fresh extracts]")
+ $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions [fresh extracts; fake popup rows/signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
  $lines.Add("TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]")

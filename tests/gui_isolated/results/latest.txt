@@ -16,7 +16,7 @@ TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(n
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
 TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]
-TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget local notifyChange/setValue [fresh extracts]
+TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions [fresh extracts; fake popup rows/signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
 TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]
@@ -52,6 +52,8 @@ PASS malformed config, non-table payload, and read errors are contained
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates
 PASS multi dropdown filtering, clone isolation, silent update, and callback error containment
+PASS single popup click applies selection and closes after delayed cleanup
+PASS multi popup click toggles selection, filters rows, and stays open
 
 PASS results\dropdown-placement-source.luau
 PASS desktop dropdown popup placement below anchor

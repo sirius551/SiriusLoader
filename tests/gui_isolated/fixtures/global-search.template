@@ -1,6 +1,6 @@
 local function makeContainer()
     local container = {Children = {}, Visible = false}
-    function container:GetChildren() return self.Children end
+    function container:GetChildren() return table.clone(self.Children) end
     function container:Add(child) table.insert(self.Children, child); child.Parent = self; return child end
     return container
 end
