@@ -278,3 +278,12 @@ Traceability is now 31 source-linked programs, 0 guarded-copy, 0 model-only. The
 | Full regression | `Run-IsolatedTests.ps1` | All 31 programs passed, including segmented-control regression and the SearchBox signal path. | PASS |
 
 Traceability remains 31 source-linked, 0 guarded-copy, 0 model-only. Real Roblox TextBox event delivery and rendering remain unverified because the client screenshot showed the session disconnected.
+
+## Iteration AA - Settings language callbacks
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| RU/EN interface buttons | Full isolated runner; freshly extracts the Settings button callback slice and invokes it with fake buttons, memory writer, JSON encoder and notification sink | Russian and English callbacks selected the matching language, updated `Config.Language`, wrote the expected in-memory payload, and notified. Controlled write failure remained inside the callback's `pcall`; a missing writer did not block language selection or notification. | PASS (source-linked Settings callbacks) |
+| Full regression | `Run-IsolatedTests.ps1` | 32/32 programs passed, including the current segmented-control and search-signal cases. | PASS |
+
+Traceability is now 32 source-linked programs, 0 guarded-copy, 0 model-only. The callback test does not verify actual disk writes or real GUI clicks; both remain runtime-only checks and were not attempted with the disconnected Roblox client.
