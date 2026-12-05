@@ -344,3 +344,12 @@ Traceability is now 37 source-linked programs, 0 guarded-copy, 0 model-only. Rea
 | Full regression | `Run-IsolatedTests.ps1` | 38/38 generated programs passed. | PASS |
 
 Traceability is now 38 source-linked programs, 0 guarded-copy, 0 model-only. Actual theme repaint and click delivery still need an active Roblox session.
+
+## Iteration AH - Auto-update interval control
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Update interval button | Full runner; freshly extracts the current option table, config-to-index initialization, update label helper and button callback; uses only a local fake environment | Starting at saved 120 seconds, cycling covered 300, 600, 900, 1800, 3600, disabled (0), 60, then wrapped to 120. Config and local runtime value matched at every step; each action saved, refreshed the label and notified. | PASS (source-linked settings logic; no executor environment access) |
+| Full regression | `Run-IsolatedTests.ps1` | 39/39 generated programs passed. | PASS |
+
+Traceability is now 39 source-linked programs, 0 guarded-copy, 0 model-only. The runtime update scheduler, real click delivery and file persistence remain unverified.
