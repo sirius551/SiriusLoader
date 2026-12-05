@@ -217,3 +217,13 @@ Traceability is now 26 source-linked programs, 0 guarded-copy, 0 model-only. Act
 | Full isolated regression | Run-IsolatedTests.ps1 | 27 of 27 programs passed; latest.txt contains the new AttachBind source trace and test result. | PASS |
 
 Traceability is now 27 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox focus/input delivery, visual widget rendering, disk persistence, and callbacks for real game features remain unverified. This iteration used no Real MCP tools and made no production-code changes.
+
+## Iteration U - Slider numeric input and state
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Slider value model and numeric input | Official Luau CLI through Run-IsolatedTests.ps1; freshly extracts production fmt/setValue/Set/SetBounds and TextBox FocusLost callback | Rounding, low/high clamp, reversed-bound normalization, silent update, decimal-comma entry, invalid-input restoration/notification, release callback, repeated input, and callback error containment passed. All callbacks were controlled local test functions. Pointer and touch drag callbacks were not exercised. | PASS (source-linked isolated block) |
+| Harness diagnostics | First generated run hit a controlled callback error branch with no fake text label; production error reporting uses it in the warning. Added the test label dependency and retained the error assertion. No production defect was confirmed. | Harness dependency corrected | PASS after correction |
+| Full isolated regression | Run-IsolatedTests.ps1 | 28 of 28 programs passed; latest.txt includes the slider input source trace and test result. | PASS |
+
+Traceability is now 28 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox text input/rendering, pointer/touch dragging, live page scrolling, persistence and callbacks for real feature settings remain unverified. No Real MCP tools or production-code changes in this iteration.

@@ -586,6 +586,63 @@ print("PASS bind chip capture/persistence, mode cycle, no-hotkey cleanup, and mo
 if ($attachBindTest -match "__[A-Z_]+__") { throw "AttachBind test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "attach-bind-source.luau"),$attachBindTest,$encoding)
 
+$sliderInputSource = Get-SourceBlock $source '        local function fmt(v)' '        local dragging = false'
+$sliderInputTest = @"
+local function signal()
+ local value={Callbacks={}}
+ function value:Connect(callback) table.insert(self.Callbacks,callback) end
+ function value:Fire(...) for _,callback in ipairs(self.Callbacks) do callback(...) end end
+ return value
+end
+local min,max,decimals,value=0,10,2,2
+local text="Test slider"
+local callbackValues,released,notifications,warnings={},{},{},{}
+local callback=function(v) table.insert(callbackValues,v) end
+local valLabel={Text="2",Focused=signal(),FocusLost=signal()}
+local valueInputStroke={}
+local fill,sliderKnob={},{}
+local UDim2={new=function(...) return {...} end}
+local Enum={EasingStyle={Quad="quad"}}
+local Theme={Accent="accent",ElementHover="hover"}
+local function Tween() end
+local function Notify(...) table.insert(notifications,{...}) end
+local function warn(message) table.insert(warnings,tostring(message)) end
+local obj
+"@ + $newline + $sliderInputSource + @"
+
+obj.OnRelease=function(v) table.insert(released,v) end
+assert(obj:Get()==2 and valLabel.Text=="2","slider did not initialize current value")
+obj:Set(5.555)
+assert(obj:Get()==5.56 and valLabel.Text=="5.56" and callbackValues[1]==5.56,"slider Set did not round and refresh")
+obj:Set(100)
+assert(obj:Get()==10 and callbackValues[2]==10,"slider Set did not clamp upper bound")
+obj:Set(-5,true)
+assert(obj:Get()==0 and #callbackValues==2,"silent slider Set did not clamp without callback")
+obj:SetBounds(8,2)
+assert(obj.Min==2 and obj.Max==8 and obj:Get()==2 and #callbackValues==2,"reversed bounds did not normalize and silently clamp value")
+valLabel.Text="6,25"
+valLabel.FocusLost:Fire()
+assert(obj:Get()==6.25 and valLabel.Text=="6.25" and callbackValues[3]==6.25 and released[1]==6.25,"decimal-comma input did not update and release")
+valLabel.Text="99"
+valLabel.FocusLost:Fire()
+assert(obj:Get()==8 and callbackValues[4]==8 and released[2]==8,"typed value did not clamp to updated bounds")
+obj:Set(4,true)
+valLabel.Text="not a number"
+valLabel.FocusLost:Fire()
+assert(obj:Get()==4 and valLabel.Text=="4" and #callbackValues==4 and #released==2 and #notifications==1,"invalid text changed slider state or skipped error feedback")
+callback=function() error("controlled slider callback error") end
+obj:Set(3)
+assert(obj:Get()==3 and #warnings==1,"slider callback error escaped or prevented state update")
+callback=function(v) table.insert(callbackValues,v) end
+obj.OnRelease=function() error("controlled release callback error") end
+valLabel.Text="3.5"
+valLabel.FocusLost:Fire()
+assert(obj:Get()==3.5 and #warnings==2 and #callbackValues==5,"release callback error escaped or corrupted slider value")
+print("PASS slider rounding, bounds, silent set, numeric input, invalid input, repeat, and callback errors")
+"@
+if ($sliderInputTest -match "__[A-Z_]+__") { throw "Slider input test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "slider-input-source.luau"),$sliderInputTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -941,7 +998,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input/state; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -958,6 +1015,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/fps-options-source.luau <- SiriusLoader.lua: FPSOptions default seeding, fpsSaveProperty, fpsApplyObject [fresh extracts; only an isolated fake PointLight is used]")
  $lines.Add("TRACE results/bind-capture-source.luau <- SiriusLoader.lua: BeginBindCapture, StopBindCapture, and unload registration [fresh extract; fake input signal/timers]")
  $lines.Add("TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh extract; fake UI signals/config/save/toggle callbacks; feature action never invoked]")
+ $lines.Add("TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -971,7 +1029,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++
