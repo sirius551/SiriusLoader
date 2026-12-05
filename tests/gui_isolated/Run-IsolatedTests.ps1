@@ -130,6 +130,11 @@ $searchSource = Get-SourceBlock $source "local function ApplySearch()" 'SearchBo
 $searchTemplate = $searchTemplate.Replace("__APPLY_SEARCH__", $searchSource)
 if ($searchTemplate -match "__[A-Z_]+__") { throw "Global search test template contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "global-search-source.luau"), $searchTemplate, [System.Text.UTF8Encoding]::new($false))
+$notificationTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\notification.template"), [System.Text.Encoding]::UTF8)
+$notificationSource = Get-SourceBlock $source "local function Notify(title, text, dur, force)" 'local MainFrame = New("Frame", {'
+$notificationTemplate = $notificationTemplate.Replace("__NOTIFY_FUNCTION__", $notificationSource)
+if ($notificationTemplate -match "__[A-Z_]+__") { throw "Notification test template contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "notification-source.luau"), $notificationTemplate, [System.Text.UTF8Encoding]::new($false))
 $unloadTemplate = [System.IO.File]::ReadAllText((Join-Path $testDir "fixtures\unload-cleanup.template"), [System.Text.Encoding]::UTF8)
 $unloadAt = $source.IndexOf("local function UnloadHub()", [System.StringComparison]::Ordinal)
 if ($unloadAt -lt 0) { throw "Unable to locate production unload routine" }
@@ -535,10 +540,11 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; Notify; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
+ $lines.Add("TRACE results/notification-source.luau <- SiriusLoader.lua: Notify function body [fresh extract; fake GUI/timer]")
  $lines.Add("TRACE results/unload-cleanup-source.luau <- SiriusLoader.lua: cleanup callbacks, connection disconnect, registry clearing [fresh extracts; no full UnloadHub]")
   $lines.Add("TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]")
  $lines.Add("TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]")
@@ -557,7 +563,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

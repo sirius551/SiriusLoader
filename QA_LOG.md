@@ -95,3 +95,13 @@ No GUI action or game-side code was executed in Iteration G. These diagnostics d
 | Real MCP diagnostics | `ping`; `list_clients` | `pong`; one client responded to a read-only health probe. No screenshot, console read, script execution, or UI input in this iteration. | PASS for availability only |
 
 No product defect was confirmed in Iteration H. The tested resource release is a fake callback contract only. Theme retest, real filesystem behavior, runtime UI rendering, and real toggle callback cleanup still need an isolated Roblox runtime.
+
+## Iteration I - Notification behavior in an isolated GUI
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Notify | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current `Notify` function with fake GUI tree and timer | Verified disabled/snapshot suppression, force display, RU→EN title/body, error/warning colors, 1.5-second minimum, mobile height, timer cleanup, and idempotent manual close. An initial assertion used the wrong fake `UDim2` slot; it was corrected to the source's Y.Offset slot without changing expected behavior. | PASS (isolated source-linked function; no Roblox rendering) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 20 of 20 programs passed; `latest.txt` traces `Notify` and all other current extracted source blocks. | PASS |
+| Product/source state | `git diff --name-only` review | No `SiriusLoader.lua` product logic changed; changes remain test fixtures, runner, traceability, and QA record. | PASS |
+
+Notification layout/timing remains unverified in a Roblox renderer. Existing Real MCP errors are historical anonymous line-4 errors; no game script or UI action was run for this isolated test.
