@@ -227,3 +227,12 @@ Traceability is now 27 source-linked programs, 0 guarded-copy, 0 model-only. Act
 | Full isolated regression | Run-IsolatedTests.ps1 | 28 of 28 programs passed; latest.txt includes the slider input source trace and test result. | PASS |
 
 Traceability is now 28 source-linked programs, 0 guarded-copy, 0 model-only. Actual Roblox text input/rendering, pointer/touch dragging, live page scrolling, persistence and callbacks for real feature settings remain unverified. No Real MCP tools or production-code changes in this iteration.
+
+## Iteration V - Slider pointer/touch drag lifecycle
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Slider drag and shared input router | Official Luau CLI through Run-IsolatedTests.ps1; freshly extracts Slider begin/from/release/cancel callbacks plus the shared UIS InputChanged/InputEnded and OnUnload handlers | Mouse drag updated values and fired OnRelease; unrelated keyboard input was ignored; another slider could not steal an active drag. Touch ownership rejected a competing touch, updated only for the owned TouchInputObject, and released cleanly. Page scrolling was restored on release and unload; unload cancellation did not send a false OnRelease. All feature callbacks were safe in-memory counters. | PASS (source-linked isolated GUI harness) |
+| Full isolated regression | Run-IsolatedTests.ps1 | 29 of 29 programs passed; latest.txt includes the fresh pointer/touch source trace and PASS results. | PASS |
+
+Traceability is now 29 source-linked programs, 0 guarded-copy, 0 model-only. Real mouse/touch delivery, frame timing and rendered layout remain unverified in Roblox. No production code changed in this iteration; no Real MCP tools were used.

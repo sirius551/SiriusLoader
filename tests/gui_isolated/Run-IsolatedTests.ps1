@@ -643,6 +643,85 @@ print("PASS slider rounding, bounds, silent set, numeric input, invalid input, r
 if ($sliderInputTest -match "__[A-Z_]+__") { throw "Slider input test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "slider-input-source.luau"),$sliderInputTest,$encoding)
 
+$sliderDragSource = Get-SourceBlock $source '        local dragging = false' '        register(f, text)'
+$sliderGlobalSource = Get-SourceBlock $source 'local ActiveSliderTouch = nil' 'local WidgetRegistry  = {}'
+$sliderPointerTest = @"
+local function signal()
+ local value={Callbacks={}}
+ function value:Connect(callback) table.insert(self.Callbacks,callback) end
+ function value:Fire(...) for _,callback in ipairs(self.Callbacks) do callback(...) end end
+ return value
+end
+local UIS={InputChanged=signal(),InputEnded=signal()}
+local Enum={UserInputType={MouseButton1="mouse1",MouseMovement="mouse-move",Touch="touch",Keyboard="keyboard"}}
+local cleanupCallback
+local function Add() end
+local function OnUnload(callback) cleanupCallback=callback end
+"@ + $newline + $sliderGlobalSource + @"
+
+local function makeSlider()
+ local min,max,decimals,value=0,10,1,0
+ local text="Fake settings slider"
+ local callbackValues,released={},{}
+ local callback=function(v) table.insert(callbackValues,v) end
+ local valLabel={Text="0",Focused=signal(),FocusLost=signal()}
+ local valueInputStroke={}
+ local fill,sliderKnob={},{}
+ local UDim2={new=function(...) return {...} end}
+ local Theme={Accent="accent",ElementHover="hover"}
+ local function Tween() end
+ local function Notify() end
+ local function warn(message) error(message) end
+ local track={InputBegan=signal(),AbsoluteSize={X=200},AbsolutePosition={X=100}}
+ local trackInputArea=nil
+ local page={ScrollingEnabled=true}
+ local obj
+"@ + $newline + $sliderInputSource + $newline + $sliderDragSource + @"
+
+ return {Track=track,Page=page,Object=obj,Values=callbackValues,Released=released}
+end
+local first,second=makeSlider(),makeSlider()
+first.Object.OnRelease=function(v) table.insert(first.Released,v) end
+first.Track.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position={X=150}})
+assert(first.Object:Get()==2.5 and not first.Page.ScrollingEnabled and ActiveSliderDrag.Owner==first.Object,"mouse press did not begin and update the first slider")
+second.Track.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position={X=290}})
+assert(second.Page.ScrollingEnabled and ActiveSliderDrag.Owner==first.Object,"second slider stole an active mouse drag")
+UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.Keyboard,Position={X=300}})
+assert(first.Object:Get()==2.5,"non-movement input changed a dragging slider")
+UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Position={X=250}})
+assert(first.Object:Get()==7.5 and first.Values[2]==7.5,"mouse movement did not update the dragging slider")
+UIS.InputEnded:Fire({UserInputType=Enum.UserInputType.MouseButton1})
+assert(first.Page.ScrollingEnabled and ActiveSliderDrag==nil and first.Released[1]==7.5,"mouse release did not restore page scrolling and call OnRelease")
+UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Position={X=100}})
+assert(first.Object:Get()==7.5,"input after release still updated the slider")
+print("PASS mouse drag updates values, excludes other sliders, and releases page scrolling")
+
+local touchA={UserInputType=Enum.UserInputType.Touch,Position={X=120}}
+local touchB={UserInputType=Enum.UserInputType.Touch,Position={X=290}}
+first.Track.InputBegan:Fire(touchA)
+assert(first.Object:Get()==1 and ActiveSliderTouch==touchA and not first.Page.ScrollingEnabled,"first touch did not acquire the slider")
+second.Track.InputBegan:Fire(touchB)
+assert(ActiveSliderTouch==touchA and ActiveSliderDrag.Owner==first.Object and second.Page.ScrollingEnabled,"second touch stole an active slider")
+UIS.InputChanged:Fire(touchB)
+assert(first.Object:Get()==1,"unowned touch moved the active slider")
+touchA.Position={X=190}
+UIS.InputChanged:Fire(touchA)
+assert(first.Object:Get()==4.5,"owned touch movement did not update the slider")
+UIS.InputEnded:Fire(touchB)
+assert(ActiveSliderDrag~=nil and not first.Page.ScrollingEnabled,"unowned touch ended the active drag")
+UIS.InputEnded:Fire(touchA)
+assert(ActiveSliderDrag==nil and ActiveSliderTouch==nil and first.Page.ScrollingEnabled and first.Released[2]==4.5,"owned touch release did not clean up the drag")
+print("PASS touch ownership, movement, competing touches, and release cleanup")
+
+first.Track.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position={X=160}})
+local releaseCount=#first.Released
+cleanupCallback()
+assert(ActiveSliderDrag==nil and ActiveSliderTouch==nil and first.Page.ScrollingEnabled and #first.Released==releaseCount,"unload did not cancel an active drag and restore page scrolling")
+print("PASS unload cancels active drag without a false release callback")
+"@
+if ($sliderPointerTest -match "__[A-Z_]+__") { throw "Slider pointer test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "slider-pointer-source.luau"),$sliderPointerTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -998,7 +1077,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input/state; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -1016,6 +1095,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/bind-capture-source.luau <- SiriusLoader.lua: BeginBindCapture, StopBindCapture, and unload registration [fresh extract; fake input signal/timers]")
  $lines.Add("TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh extract; fake UI signals/config/save/toggle callbacks; feature action never invoked]")
  $lines.Add("TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]")
+ $lines.Add("TRACE results/slider-pointer-source.luau <- SiriusLoader.lua: Slider beginSliderInput/fromInput/release/Cancel and shared UIS InputChanged/InputEnded/OnUnload handlers [fresh extracts; fake mouse/touch signals and pages]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1029,7 +1109,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

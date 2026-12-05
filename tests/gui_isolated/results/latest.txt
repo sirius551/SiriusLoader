@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 28 of 28; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input/state; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 29 of 29; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]
@@ -21,6 +21,7 @@ TRACE results/fps-options-source.luau <- SiriusLoader.lua: FPSOptions default se
 TRACE results/bind-capture-source.luau <- SiriusLoader.lua: BeginBindCapture, StopBindCapture, and unload registration [fresh extract; fake input signal/timers]
 TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh extract; fake UI signals/config/save/toggle callbacks; feature action never invoked]
 TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]
+TRACE results/slider-pointer-source.luau <- SiriusLoader.lua: Slider beginSliderInput/fromInput/release/Cancel and shared UIS InputChanged/InputEnded/OnUnload handlers [fresh extracts; fake mouse/touch signals and pages]
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
@@ -72,6 +73,11 @@ PASS bind chip capture/persistence, mode cycle, no-hotkey cleanup, and mobile hi
 
 PASS results\slider-input-source.luau
 PASS slider rounding, bounds, silent set, numeric input, invalid input, repeat, and callback errors
+
+PASS results\slider-pointer-source.luau
+PASS mouse drag updates values, excludes other sliders, and releases page scrolling
+PASS touch ownership, movement, competing touches, and release cleanup
+PASS unload cancels active drag without a false release callback
 
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates
