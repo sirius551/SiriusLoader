@@ -1654,6 +1654,37 @@ assert(alpha==0 and refreshCalls==5,"empty alpha should preserve prior value")
 print("PASS alpha input valid, clamped, invalid, empty, and repeated events")
 "@
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "alpha-input-source.luau"),$alphaTest,$encoding)
+$healthBarLayoutSource = Get-SourceBlock $source "local healthBoundsHeight = math.max(1, bottomY - boxBaseY)" "if e.healthBack then"
+$healthBarTest = @"
+local function getHealthBarBounds(boxY, boxHeight, offsetY)
+    local boxBaseY = boxY
+    local bottomY = boxY + boxHeight
+    local healthOffset = {Y = offsetY or 0}
+"@ + $newline + $healthBarLayoutSource + @"
+
+    return healthTop, healthBottom, healthHeight
+end
+
+local previousHeight = 0
+for _, boxHeight in ipairs({6, 8, 12, 24, 40, 65, 80, 106, 110, 160, 260}) do
+    local top, bottom, barHeight = getHealthBarBounds(30, boxHeight, 0)
+    assert(top >= 30 and bottom <= 30 + boxHeight + 1e-6, "health bar escaped projected box at height " .. tostring(boxHeight))
+    assert(barHeight > 0 and barHeight <= boxHeight, "health bar height is invalid at height " .. tostring(boxHeight))
+    assert(math.abs((bottom - top) - barHeight) < 1e-6, "health bar bounds do not match computed height")
+    assert(barHeight >= previousHeight, "health bar height should scale monotonically with projected box height")
+    previousHeight = barHeight
+end
+local farTop, farBottom, farHeight = getHealthBarBounds(20, 40, 0)
+local nearTop, nearBottom, nearHeight = getHealthBarBounds(20, 180, 0)
+assert(farBottom <= 60 and farHeight < nearHeight, "distant target health bar must stay within its smaller projected bounds")
+local baseTop, baseBottom = getHealthBarBounds(20, 80, 0)
+local shiftedTop, shiftedBottom = getHealthBarBounds(20, 80, 7)
+assert(shiftedTop - baseTop == 7 and shiftedBottom - baseBottom == 7, "health layout Y offset was not preserved")
+print("PASS health bar scales with projected bounds, stays inside near/far boxes, and preserves layout offset")
+"@
+if ($healthBarTest -match "__[A-Z_]+__") { throw "Health bar layout test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "healthbar-layout-source.luau"),$healthBarTest,$encoding)
+
 $encoding = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "navigation-source.luau"),$navigationTest,$encoding)
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "theme-source.luau"),$themeTest,$encoding)
@@ -1669,8 +1700,9 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; menu-key Settings button/capture callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
- $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
+ $lines.Add("Source blocks: health-bar projected-bounds layout; mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; light-theme Settings callback; update interval settings; menu-key Settings button/capture callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("TRACE results/healthbar-layout-source.luau <- SiriusLoader.lua: health bar bounds/inset/height from projected character bounds [fresh extract]")
+  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
  $lines.Add("TRACE results/notification-source.luau <- SiriusLoader.lua: Notify function body [fresh extract; fake GUI/timer]")
@@ -1712,7 +1744,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\light-theme-ui-source.luau","results\update-interval-ui-source.luau","results\menu-key-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\light-theme-ui-source.luau","results\update-interval-ui-source.luau","results\menu-key-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\healthbar-layout-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++
