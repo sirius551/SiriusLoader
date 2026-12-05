@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 30 of 30; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 31 of 31; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]
@@ -23,6 +23,7 @@ TRACE results/attach-bind-source.luau <- SiriusLoader.lua: AttachBind [fresh ext
 TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]
 TRACE results/slider-pointer-source.luau <- SiriusLoader.lua: Slider beginSliderInput/fromInput/release/Cancel and shared UIS InputChanged/InputEnded/OnUnload handlers [fresh extracts; fake mouse/touch signals and pages]
 TRACE results/profile-ui-source.luau <- SiriusLoader.lua: Configs profile save button callback and RebuildProfileList dynamic load/delete/cleanup function [fresh extracts; memory profile list and fake UI buttons]
+TRACE results/segmented-control-source.luau <- SiriusLoader.lua: tab:SegmentedControl method [fresh extract; fake GUI, signals, callbacks, and colors]
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
@@ -84,6 +85,9 @@ PASS results\profile-ui-source.luau
 PASS save profile button trims input, rejects blank names, and refreshes only after success
 PASS dynamic profile load/delete buttons rebuild and dispose stale rows; failed load preserves active selection
 PASS repeated profile list rebuild handles empty state
+
+PASS results\segmented-control-source.luau
+PASS segmented choice wiring, defaults, styling, silent/invalid/repeated Set, callback errors, and empty options
 
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates

@@ -4612,9 +4612,15 @@ local function CreateTab(name, icon)
         end
         local function setValue(value, silent)
             value = tostring(value or "")
+            local matched = false
             for _, choice in ipairs(choices) do
-                if choice == value then selected = value break end
+                if choice == value then
+                    selected = value
+                    matched = true
+                    break
+                end
             end
+            if not matched then return end
             render()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, selected)

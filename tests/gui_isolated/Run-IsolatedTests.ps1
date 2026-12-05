@@ -822,6 +822,72 @@ print("PASS repeated profile list rebuild handles empty state")
 if ($profileUiTest -match "__[A-Z_]+__") { throw "Profile UI test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "profile-ui-source.luau"),$profileUiTest,$encoding)
 
+$segmentedSource = Get-SourceBlock $source "function tab:SegmentedControl(text, options, defaultValue, callback)" "function tab:ProgressBar("
+$segmentedTest = @"
+local Theme={Element="element",Top="top",Accent="accent",SubText="subtext"}
+local Color3={new=function(r,g,b) return {r=r,g=g,b=b} end}
+local Enum={Font={GothamMedium=1,GothamBold=2},TextXAlignment={Left=1},TextTruncate={AtEnd=1}}
+local UDim2={new=function(...) return {...} end}
+local dashboardMode=false
+local isMobile=false
+local currentSectionContainer={}
+local WidgetRegistry={}
+local registered={}
+local warnings={}
+local objects={}
+local function New(class,properties,parent)
+ local object={ClassName=class,Parent=parent}
+ for key,value in pairs(properties or {}) do object[key]=value end
+ if class=="TextButton" then
+  local signal={}
+  function signal:Connect(callback) self.Callback=callback; return {Disconnect=function() end} end
+  function signal:Fire() if self.Callback then self.Callback() end end
+  object.MouseButton1Click=signal
+ end
+ table.insert(objects,object)
+ return object
+end
+local function Round() end
+local function nextOrder() return 1 end
+local function register(frame,text) table.insert(registered,{frame=frame,text=text}) end
+local function warn(message) table.insert(warnings,message) end
+local name="Settings"
+local tab={}
+"@ + $newline + $segmentedSource + @"
+
+local callbacks={}
+local control=tab:SegmentedControl("Animation profile",{{id="smooth",label="Smooth"},{value="snappy",label="Snappy"},{id="minimal",name="Minimal"}},"missing",function(value) table.insert(callbacks,value) end)
+assert(control:Get()=="smooth" and #registered==1,"invalid default did not fall back to the first choice")
+local buttons={}
+for _,object in ipairs(objects) do if object.ClassName=="TextButton" then table.insert(buttons,object) end end
+assert(#buttons==3 and buttons[1].Text=="Smooth" and buttons[2].Text=="Snappy" and buttons[3].Text=="Minimal","choice IDs/labels were not wired to buttons")
+assert(buttons[1].BackgroundColor3=="accent" and buttons[2].BackgroundColor3=="top","initial selected styling is incorrect")
+buttons[2].MouseButton1Click:Fire()
+assert(control:Get()=="snappy" and callbacks[1]=="snappy" and #callbacks==1,"button click did not update state and notify exactly once")
+assert(buttons[2].BackgroundColor3=="accent" and buttons[1].BackgroundColor3=="top","selected button style did not move")
+control:Set("minimal",true)
+assert(control:Get()=="minimal" and #callbacks==1,"silent Set changed callback count")
+control:Set("not-an-option")
+assert(control:Get()=="minimal","invalid Set changed the selected option")
+assert(#callbacks==1,"invalid Set invoked a callback despite leaving selection unchanged")
+control:Set("snappy")
+assert(control:Get()=="snappy" and #callbacks==2 and callbacks[2]=="snappy","valid Set did not invoke the callback")
+control:Set("snappy")
+assert(control:Get()=="snappy" and #callbacks==3,"repeated valid Set behavior changed")
+local failed=tab:SegmentedControl("Error isolation",{"one","two"},"one",function() error("expected QA callback error") end)
+failed:Set("two")
+assert(failed:Get()=="two" and #warnings==1 and warnings[1]:find("Segmented Error",1,true),"callback error escaped or prevented selected-state update")
+local buttonCountBeforeEmpty=0
+for _,object in ipairs(objects) do if object.ClassName=="TextButton" then buttonCountBeforeEmpty+=1 end end
+local empty=tab:SegmentedControl("Empty options",{},"missing",function() error("must not be called") end)
+local buttonCountAfterEmpty=0
+for _,object in ipairs(objects) do if object.ClassName=="TextButton" then buttonCountAfterEmpty+=1 end end
+assert(empty:Get()=="" and buttonCountAfterEmpty==buttonCountBeforeEmpty,"empty choices did not produce a control without buttons")
+print("PASS segmented choice wiring, defaults, styling, silent/invalid/repeated Set, callback errors, and empty options")
+"@
+if ($segmentedTest -match "__[A-Z_]+__") { throw "Segmented control test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "segmented-control-source.luau"),$segmentedTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1177,7 +1243,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]")
@@ -1197,6 +1263,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/slider-input-source.luau <- SiriusLoader.lua: Slider fmt/setValue/Set/SetBounds/FocusLost production block [fresh extract; fake TextBox/tween/callbacks]")
  $lines.Add("TRACE results/slider-pointer-source.luau <- SiriusLoader.lua: Slider beginSliderInput/fromInput/release/Cancel and shared UIS InputChanged/InputEnded/OnUnload handlers [fresh extracts; fake mouse/touch signals and pages]")
  $lines.Add("TRACE results/profile-ui-source.luau <- SiriusLoader.lua: Configs profile save button callback and RebuildProfileList dynamic load/delete/cleanup function [fresh extracts; memory profile list and fake UI buttons]")
+ $lines.Add("TRACE results/segmented-control-source.luau <- SiriusLoader.lua: tab:SegmentedControl method [fresh extract; fake GUI, signals, callbacks, and colors]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1210,7 +1277,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

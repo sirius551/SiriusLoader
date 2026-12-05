@@ -258,3 +258,13 @@ Traceability is now 30 source-linked programs, 0 guarded-copy, 0 model-only. Pro
 | PR state | GitHub `get_pr_info` for PR #10 | PR is open and unmerged; head is `524693b`. No merge or metadata changes were made. | PASS |
 
 This iteration was diagnostic only and used the read-only Real MCP tools listed above. It did not run a script in Roblox or exercise the disconnected UI. Live visual and functional checks remain unverified until an active Roblox session is available. `latest.txt` remains the output of the most recent full isolated run (30/30).
+
+## Iteration Y - Segmented settings control
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| `SegmentedControl` selection and Set | Full isolated runner; freshly extracts `tab:SegmentedControl` from current `SiriusLoader.lua` and wires fake buttons/signals, theme colors, callbacks, and warning sink | Defaults, ID/label normalization, click selection, active styling, silent Set, valid/repeated Set, empty choices, and callback-error containment passed. The initial invalid-value assertion failed against production: expected the callback count to remain 1 after `Set("not-an-option")`; actual count became 2 while selection remained `minimal`. | FAIL reproduced; production defect confirmed |
+| Fix and retest | Updated `setValue` to return before rendering/callback when the requested value is not among `choices`; reran the source-linked full suite | Invalid Set now leaves selected state and callback count unchanged. All other covered behaviors, including valid repeated Set and callback error handling, passed. | PASS |
+| Regression, parser and diff | `Run-IsolatedTests.ps1`; `..\luau-tools\luau-compile.exe --only-parse SiriusLoader.lua`; both diff checks | 31/31 source-linked programs passed. Luau parse and both diff checks passed. | PASS |
+
+Traceability is now 31 source-linked programs, 0 guarded-copy, 0 model-only. The generic segmented control is tested with fake UI; actual animation settings rendering and persistence remain unverified in Roblox. This code change affects only the ordinary UI widget method.
