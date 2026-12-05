@@ -2,12 +2,13 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 20 of 20; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; Notify; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 21 of 21; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; Notify; SetMenuBlur; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]
 TRACE results/notification-source.luau <- SiriusLoader.lua: Notify function body [fresh extract; fake GUI/timer]
+TRACE results/menu-blur-source.luau <- SiriusLoader.lua: SetMenuBlur function body [fresh extract; fake effect/tweens]
 TRACE results/unload-cleanup-source.luau <- SiriusLoader.lua: cleanup callbacks, connection disconnect, registry clearing [fresh extracts; no full UnloadHub]
 TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
@@ -132,6 +133,12 @@ PASS notification and snapshot suppression
 PASS forced localized error uses error style and minimum duration
 PASS timer expiry closes notification once
 PASS warning notification mobile size and repeated manual close
+
+PASS results\menu-blur-source.luau
+PASS desktop open/close, tween cancellation, clamping, and stale completion
+PASS size bounds and invalid setting fallback
+PASS mobile timing and disable-after-close behavior
+PASS missing or destroyed blur effect is a safe no-op
 
 PASS results\unload-cleanup-source.luau
 PASS current-source cleanup order, error isolation, and registry clearing

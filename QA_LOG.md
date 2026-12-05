@@ -105,3 +105,12 @@ No product defect was confirmed in Iteration H. The tested resource release is a
 | Product/source state | `git diff --name-only` review | No `SiriusLoader.lua` product logic changed; changes remain test fixtures, runner, traceability, and QA record. | PASS |
 
 Notification layout/timing remains unverified in a Roblox renderer. Existing Real MCP errors are historical anonymous line-4 errors; no game script or UI action was run for this isolated test.
+
+## Iteration J - Menu blur setting
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| SetMenuBlur | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current function with a fake blur effect and deterministic tween callbacks | Checked desktop/mobile timing, enable/disable, tween cancel and replacement, stale completion after reopen, size clamp/fallback, disabled setting, and destroyed/missing effect. | PASS (isolated source-linked function; no Roblox Lighting effect created) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 21 of 21 programs passed; menu blur source trace included. | PASS |
+
+Real menu blur rendering, actual Tween completion timing, and its `OnUnload` registration remain unverified in Roblox. No product code changed in Iteration J.
