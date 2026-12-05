@@ -927,6 +927,52 @@ print("PASS RU/EN Settings callbacks, in-memory persistence, write error contain
 if ($languageUiTest -match "__[A-Z_]+__") { throw "Language UI test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "language-ui-source.luau"),$languageUiTest,$encoding)
 
+$animationStartAt = $source.IndexOf('local menuAnimationNames = {', [System.StringComparison]::Ordinal)
+$animationSectionMarker = 'UI_TABS.Settings:Section("'
+$animationSectionStartAt = $source.IndexOf($animationSectionMarker, $animationStartAt, [System.StringComparison]::Ordinal)
+$animationEndAt = if ($animationSectionStartAt -ge 0) { $source.IndexOf($animationSectionMarker, $animationSectionStartAt + $animationSectionMarker.Length, [System.StringComparison]::Ordinal) } else { -1 }
+if ($animationStartAt -lt 0 -or $animationSectionStartAt -lt 0 -or $animationEndAt -lt 0) { throw "Settings animation callback source boundaries were not found" }
+$animationUiSource = $source.Substring($animationStartAt, $animationEndAt - $animationStartAt)
+$animationUiTest = @"
+local Config={MenuAnimationMode="smooth",MenuAnimation="book"}
+local saved,notifications,controls={},{},{}
+local function SaveConfig() table.insert(saved,{Mode=Config.MenuAnimationMode,Animation=Config.MenuAnimation}) end
+local function Notify(...) table.insert(notifications,{...}) end
+local function VisualText(_,english) return english end
+local UI_TABS={Settings={}}
+function UI_TABS.Settings:Section() end
+function UI_TABS.Settings:Label(text) return {Text=text} end
+function UI_TABS.Settings:SegmentedControl(label,options,default,callback)
+ local control={Label=label,Options=options,Selected=default,Callback=callback,SetHistory={}}
+ function control:Set(value,silent) self.Selected=value; table.insert(self.SetHistory,{value=value,silent=silent}) end
+ table.insert(controls,control)
+ return control
+end
+"@ + $newline + $animationUiSource + @"
+
+assert(#controls==2 and controls[1].Selected=="smooth" and controls[2].Selected=="book","animation settings controls were not wired with saved defaults")
+assert(#controls[1].Options==3 and #controls[2].Options==5,"animation setting options are incomplete")
+for _,value in ipairs({"snappy","minimal","smooth"}) do
+ controls[1].Callback(value)
+ assert(Config.MenuAnimationMode==value and saved[#saved].Mode==value,"animation profile callback did not persist "..value)
+end
+assert(#saved==3 and #notifications==3,"animation profile should save and notify for each selected option")
+for _,value in ipairs({"zoom","slide","fade","none","book"}) do
+ controls[2].Callback(value)
+ assert(Config.MenuAnimation==value and saved[#saved].Animation==value,"menu animation callback did not persist "..value)
+end
+assert(#saved==8 and #notifications==8,"menu animation should save and notify for each selected option")
+local savesBeforeSync,notifiesBeforeSync=#saved,#notifications
+Config.MenuAnimation="fade"
+updateMenuAnimationButton()
+local lastSync=controls[2].SetHistory[#controls[2].SetHistory]
+assert(lastSync and lastSync.value=="fade" and lastSync.silent==true,"menu-animation refresh did not sync silently")
+assert(#saved==savesBeforeSync and #notifications==notifiesBeforeSync,"silent menu-animation refresh caused persistence or notification side effects")
+print("PASS animation profile/menu animation callbacks persist every option; silent UI sync has no side effects")
+"@
+if ($animationUiTest -match "__[A-Z_]+__") { throw "Animation settings UI test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "animation-settings-ui-source.luau"),$animationUiTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1282,7 +1328,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
@@ -1304,6 +1350,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-ui-source.luau <- SiriusLoader.lua: Configs profile save button callback and RebuildProfileList dynamic load/delete/cleanup function [fresh extracts; memory profile list and fake UI buttons]")
  $lines.Add("TRACE results/segmented-control-source.luau <- SiriusLoader.lua: tab:SegmentedControl method [fresh extract; fake GUI, signals, callbacks, and colors]")
  $lines.Add("TRACE results/language-ui-source.luau <- SiriusLoader.lua: RU and EN Settings button callbacks through second callback end [fresh exact source slice; in-memory writer/codec and notification fakes]")
+ $lines.Add("TRACE results/animation-settings-ui-source.luau <- SiriusLoader.lua: menuAnimationNames, animation-profile/menu-animation controls, callbacks, and updateMenuAnimationButton [fresh source slice; fake Settings controls, save and notify sinks]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1317,7 +1364,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

@@ -287,3 +287,14 @@ Traceability remains 31 source-linked, 0 guarded-copy, 0 model-only. Real Roblox
 | Full regression | `Run-IsolatedTests.ps1` | 32/32 programs passed, including the current segmented-control and search-signal cases. | PASS |
 
 Traceability is now 32 source-linked programs, 0 guarded-copy, 0 model-only. The callback test does not verify actual disk writes or real GUI clicks; both remain runtime-only checks and were not attempted with the disconnected Roblox client.
+
+## Iteration AB - Animation settings callbacks
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Animation profile setting | Full runner; freshly extracts the production Settings section containing the animation profile callback and executes it with fake controls/config/save/notify | All three values (`smooth`, `snappy`, `minimal`) updated `Config.MenuAnimationMode`, generated save snapshots, and notifications. | PASS (source-linked callbacks) |
+| Menu animation setting and refresh | Same fresh source slice; callbacks for `book`, `zoom`, `slide`, `fade`, and `none`, then `updateMenuAnimationButton` with a fake control | Every option updated and persisted; refresh copied the current value with `silent=true`, with no extra save or notification. | PASS (source-linked callbacks) |
+| Harness assembly | First attempt ended extraction at the animation section header, before the controls. Adjusted the end marker to the next Settings section. No product assertion was weakened and no product defect was found. | Harness source slice corrected | PASS after correction |
+| Full regression | `Run-IsolatedTests.ps1` | 33/33 programs passed. | PASS |
+
+Traceability is now 33 source-linked programs, 0 guarded-copy, 0 model-only. Roblox clicks, disk persistence, and visual animation behavior remain unverified.
