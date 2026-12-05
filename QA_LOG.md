@@ -178,3 +178,13 @@ Traceability remains 23 source-linked generated programs, 0 guarded-copy, 0 mode
 | Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 24 of 24 programs passed; `latest.txt` includes the new normalization trace and both edge-case scenarios. | PASS |
 
 Traceability is now 24 source-linked programs, 0 guarded-copy, 0 model-only. The new normalization tests do not validate the excluded executor/gameplay settings, real Roblox UI rendering, or disk persistence. Next priority: audit any remaining config/UI source that lacks a source-linked behavioral check, then preserve live Roblox tests as unverified under the read-only Real MCP boundary.
+
+## Iteration Q - Dropdown popup event wiring
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Dropdown anchor and popup search | Full `Run-IsolatedTests.ps1`; fresh extraction of production `openPopup` and its anchor-click connection with fake ScreenGui, viewport, and signals | Anchor click created the popup and option rows; desktop search received focus; Text property signal filtered rows and clearing restored them. | PASS (source-linked isolated GUI model) |
+| Outside click, mobile mode, and unload | Same source-linked harness; fake overlay click, mobile viewport and captured `OnUnload` callback | Outside click began animated close then destroyed popup/overlay; mobile popup fit the fake viewport without capturing keyboard focus; unload callback closed and destroyed the popup. | PASS (source-linked isolated GUI model) |
+| Regression | Full runner | 24/24 programs passed; no production defect reproduced. Updated `TRACEABILITY.md` now distinguishes the verified fake event wiring from unverified Roblox rendering/timing/touch delivery. | PASS |
+
+This iteration used no Real MCP tools and tested no real Roblox client. UI timing, visual hit regions and touch input remain runtime-only checks.

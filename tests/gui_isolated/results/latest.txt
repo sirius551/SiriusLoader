@@ -17,7 +17,7 @@ TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullThe
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
 TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]
 TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]
-TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions [fresh extracts; fake popup rows/signals]
+TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
 TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]
@@ -57,8 +57,11 @@ PASS invalid and legacy config defaults and repeated normalization are stable
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates
 PASS multi dropdown filtering, clone isolation, silent update, and callback error containment
+PASS anchor click opens popup and search input filters/restores rows
 PASS single popup click applies selection and closes after delayed cleanup
 PASS multi popup click toggles selection, filters rows, and stays open
+PASS outside overlay click closes popup and cleans up after animation
+PASS mobile popup placement, keyboard deferral, and unload cleanup
 
 PASS results\dropdown-placement-source.luau
 PASS desktop dropdown popup placement below anchor

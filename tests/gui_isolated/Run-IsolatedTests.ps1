@@ -410,6 +410,8 @@ $dropdownCloseSource = Get-SourceBlock $choiceRegion "local function closePopup(
 $dropdownSetSource = Get-SourceBlock $choiceRegion "local function setValue(value, silent)" "local choiceRowHeight"
 $dropdownRowHeightSource = Get-SourceBlock $choiceRegion "local choiceRowHeight =" "local function renderOptions(list, searchBox, scroll, layout)"
 $dropdownRenderSource = Get-SourceBlock $choiceRegion "local function renderOptions(list, searchBox, scroll, layout)" "local function openPopup()"
+$dropdownOpenSource = Get-SourceBlock $choiceRegion "local function openPopup()" "local obj = {Kind = multi and"
+$dropdownUnloadSource = Get-SourceBlock $choiceRegion "OnUnload(function() closePopup(true) end)" "register(frame, text)"
 $dropdownTest = @"
 local function makeGuiContainer()
  local container={Children={},Parent=true}
@@ -422,7 +424,7 @@ local function makeSignal()
   Fire=function(self,...) if self.Callback then return self.Callback(...) end end,
  }
 end
-local function makeChoice(isMulti, inputValues)
+local function makeChoice(isMulti, inputValues, mobileMode)
  local multi=isMulti
  local values=inputValues or {{value="alpha",label="Alpha"},{value="beta",label="Beta"}}
  local selected=multi and {"alpha"} or (values[1] and values[1].value or "")
@@ -436,9 +438,9 @@ local function makeChoice(isMulti, inputValues)
   return false
  end
  local function refreshButton() refreshCount+=1 end
- local isMobile=false
+ local isMobile=mobileMode==true
  local Theme={Accent="accent",Element="element",Text="text",SubText="subtext"}
- local Enum={EasingStyle={Quint="quint",Quad="quad"},EasingDirection={In="in"},Font={GothamMedium="medium",Gotham="normal"},TextXAlignment={Left="left"},TextTruncate={AtEnd="end"}}
+ local Enum={EasingStyle={Quint="quint",Quad="quad",Back="back"},EasingDirection={In="in",Out="out"},Font={GothamMedium="medium",Gotham="normal"},TextXAlignment={Left="left"},TextTruncate={AtEnd="end"},AutomaticSize={None="none"},SortOrder={LayoutOrder="layout"},HorizontalAlignment={Center="center"}}
  local UDim={new=function(...) return {...} end}
  local UDim2={new=function(...) return {...} end,fromOffset=function(x,y) return {X={Offset=x},Y={Offset=y}} end}
  local tweenCalls,delayedCallbacks={},{}
@@ -447,6 +449,7 @@ local function makeChoice(isMulti, inputValues)
   table.insert(tweenCalls,{target=target,duration=duration,properties=properties})
   for key,value in pairs(properties) do target[key]=value end
  end
+ local scroll,searchBox,layout
  local function New(className,properties,parent)
   local object=properties or {}
   object.Name=object.Name or className
@@ -464,6 +467,15 @@ local function makeChoice(isMulti, inputValues)
   end
   function object:FindFirstChildOfClass() return nil end
   if className=="TextButton" then object.MouseButton1Click=makeSignal() end
+  if className=="TextBox" then
+   object.TextChanged=makeSignal()
+   function object:GetPropertyChangedSignal(property) assert(property=="Text"); return self.TextChanged end
+   function object:CaptureFocus() self.FocusCaptured=true end
+   searchBox=object
+  end
+  if className=="ScrollingFrame" then scroll=object end
+  if className=="UIListLayout" then object.AbsoluteContentSize={Y=68} end
+  if className=="UIListLayout" then layout=object end
   if parent and parent.Children then table.insert(parent.Children,object) end
   return object
  end
@@ -473,11 +485,17 @@ local function makeChoice(isMulti, inputValues)
   return false
  end
  local screen=makeGuiContainer()
+ local ScreenGui=screen
+ local viewport=isMobile and {X=320,Y=568} or {X=800,Y=600}
+ local workspace={CurrentCamera={ViewportSize=viewport}}
+ local bootViewport=viewport
+ local anchorPosition=isMobile and {X=80,Y=480} or {X=250,Y=280}
+ local anchorSize=isMobile and {X=180,Y=32} or {X=200,Y=30}
+ local chooseButton={AbsolutePosition=anchorPosition,AbsoluteSize=anchorSize,MouseButton1Click=makeSignal()}
  local popup,overlay
- local scroll=makeGuiContainer()
- local searchBox={Text=""}
- local layout={AbsoluteContentSize={Y=68}}
-"@ + $newline + $dropdownNotifySource + $newline + $dropdownCloseSource + $newline + $dropdownSetSource + $newline + $dropdownRowHeightSource + $newline + $dropdownRenderSource + @"
+ local unloadCallbacks={}
+ local function OnUnload(callback) table.insert(unloadCallbacks,callback) end
+"@ + $newline + $dropdownNotifySource + $newline + $dropdownCloseSource + $newline + $dropdownSetSource + $newline + $dropdownRowHeightSource + $newline + $dropdownRenderSource + $newline + $dropdownOpenSource + $newline + $dropdownUnloadSource + @"
 
  local api={}
  function api:Set(value,silent) setValue(value,silent) end
@@ -487,10 +505,8 @@ local function makeChoice(isMulti, inputValues)
  function api:Warnings() return warnings end
  function api:RefreshCount() return refreshCount end
  function api:OpenForTest()
-  overlay=New("Frame",{Name="Overlay"},screen)
-  popup=New("Frame",{Name="Popup",Size=UDim2.fromOffset(320,220)},overlay)
-  scroll=New("ScrollingFrame",{Name="Options"},popup)
-  return popup,overlay
+  chooseButton.MouseButton1Click:Fire()
+  return popup,overlay,searchBox
  end
  function api:RenderOptions(query)
   searchBox.Text=query or ""
@@ -507,11 +523,20 @@ local function makeChoice(isMulti, inputValues)
   end
   error("option row not found: "..tostring(value))
  end
+ function api:ClickOverlay() overlay.MouseButton1Click:Fire() end
+ function api:Search(value) searchBox.Text=value; searchBox.TextChanged:Fire() end
  function api:PopupState() return popup,overlay end
+ function api:SearchState() return searchBox end
+ function api:FocusCaptured() return searchBox and searchBox.FocusCaptured==true end
+ function api:PopupGeometry()
+  return popup.Position.X.Offset,popup.Position.Y.Offset,popup.Size.X.Offset,popup.Size.Y.Offset
+ end
+ function api:ScreenChildCount() return #screen:GetChildren() end
  function api:CloseForTest(instant) closePopup(instant) end
  function api:RunDelayed()
   for _,entry in ipairs(delayedCallbacks) do entry.callback() end
  end
+ function api:RunUnload() for _,callback in ipairs(unloadCallbacks) do callback() end end
  return api
 end
 
@@ -544,9 +569,14 @@ assert(#multi:Get()==1 and multi:Get()[1]=="beta","callback failure should prese
 print("PASS multi dropdown filtering, clone isolation, silent update, and callback error containment")
 
  local clickSingle=makeChoice(false)
- local singlePopup,singleOverlay=clickSingle:OpenForTest()
- clickSingle:RenderOptions()
+local singlePopup,singleOverlay,singleSearch=clickSingle:OpenForTest()
  assert(#clickSingle:OptionRows()==2,"single popup should render every option")
+assert(clickSingle:FocusCaptured() and singleSearch==clickSingle:SearchState(),"desktop popup should focus its search box")
+clickSingle:Search("beta")
+assert(#clickSingle:OptionRows()==1 and string.find(clickSingle:OptionRows()[1].Text,"Beta",1,true),"popup text search did not rerender matching options")
+clickSingle:Search("")
+assert(#clickSingle:OptionRows()==2,"clearing popup search did not restore all option rows")
+print("PASS anchor click opens popup and search input filters/restores rows")
  local staleSingleRow=clickSingle:ClickOption("beta")
  assert(clickSingle:Get()=="beta" and clickSingle:Callbacks()[1]=="beta","single popup click should apply and report the selected value")
  assert(clickSingle:PopupState()==nil and singlePopup.Parent~=nil and singleOverlay.Parent~=nil,"single popup click should begin animated close without discarding its old GUI prematurely")
@@ -556,7 +586,7 @@ print("PASS multi dropdown filtering, clone isolation, silent update, and callba
 
  local clickMulti=makeChoice(true)
  local multiPopup,multiOverlay=clickMulti:OpenForTest()
- clickMulti:RenderOptions()
+assert(#clickMulti:OptionRows()==2,"multi popup open did not render option rows")
  local staleMultiRow=clickMulti:ClickOption("beta")
  assert(#clickMulti:Get()==2 and clickMulti:Get()[2]=="beta" and #clickMulti:Callbacks()==1,"multi popup click should add the option and notify once")
  assert(staleMultiRow.Parent==nil and clickMulti:PopupState()==multiPopup and multiOverlay.Parent~=nil,"multi popup should refresh rows and remain open")
@@ -567,6 +597,23 @@ print("PASS multi dropdown filtering, clone isolation, silent update, and callba
  clickMulti:CloseForTest(true)
  assert(clickMulti:PopupState()==nil and multiPopup.Parent==nil and multiOverlay.Parent==nil,"instant popup cleanup should destroy popup and overlay")
  print("PASS multi popup click toggles selection, filters rows, and stays open")
+
+local outsideClick=makeChoice(false)
+local outsidePopup,outsideOverlay=outsideClick:OpenForTest()
+outsideClick:ClickOverlay()
+assert(outsideClick:PopupState()==nil and outsidePopup.Parent~=nil and outsideOverlay.Parent~=nil,"outside overlay click should start animated close")
+outsideClick:RunDelayed()
+assert(outsidePopup.Parent==nil and outsideOverlay.Parent==nil,"outside overlay delayed cleanup did not destroy the popup")
+print("PASS outside overlay click closes popup and cleans up after animation")
+
+local mobileChoice=makeChoice(false,nil,true)
+local mobilePopup,mobileOverlay,mobileSearch=mobileChoice:OpenForTest()
+local mobileX,mobileY,mobileWidth,mobileHeight=mobileChoice:PopupGeometry()
+assert(mobilePopup.Parent==mobileOverlay and mobileChoice:ScreenChildCount()==1 and mobileSearch.Text=="","mobile anchor click should create one popup with an empty search")
+assert(not mobileChoice:FocusCaptured() and mobileX>=10 and mobileX+mobileWidth<=310 and mobileY>=8 and mobileY+mobileHeight<=560,"mobile popup should avoid opening keyboard and fit viewport")
+mobileChoice:RunUnload()
+assert(mobileChoice:PopupState()==nil and mobilePopup.Parent==nil and mobileOverlay.Parent==nil,"registered popup unload cleanup did not destroy the mobile popup")
+print("PASS mobile popup placement, keyboard deferral, and unload cleanup")
 
 local empty=makeChoice(false,{})
 empty:Set("missing",false)
@@ -724,7 +771,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]")
  $lines.Add("TRACE results/config-load-source.luau <- SiriusLoader.lua: CONFIG_FILE load pcall .. before Accent normalization [fresh extract]")
  $lines.Add("TRACE results/config-normalization-source.luau <- SiriusLoader.lua: Accent/scalar normalization, bind/collection validation, interface/blur/tutorial/animation normalization [fresh extracts; executor and gameplay settings excluded]")
- $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions [fresh extracts; fake popup rows/signals]")
+ $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
  $lines.Add("TRACE results/accent-source.luau <- SiriusLoader.lua: ApplyAccent function body [fresh extract]")
