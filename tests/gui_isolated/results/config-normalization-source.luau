@@ -16,6 +16,7 @@ end
 Config.Scale = math.clamp(tonumber(Config.Scale) or 1, 0.6, 1.4)
 Config.Transparency = math.clamp(tonumber(Config.Transparency) or 0, 0, 0.85)
 Config.WallpaperTransparency = math.clamp(tonumber(Config.WallpaperTransparency) or 0.15, 0, 0.9)
+Config.WallHopRotationSmoothness = math.clamp(tonumber(Config.WallHopRotationSmoothness) or 0.5, 0, 1)
 Config.Notifications = Config.Notifications ~= false
 Config.SourceFilePath = type(Config.SourceFilePath) == "string" and Config.SourceFilePath or ""
 Config.LightTheme = Config.LightTheme == true

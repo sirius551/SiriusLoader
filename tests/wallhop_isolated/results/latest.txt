@@ -1,0 +1,12 @@
+SiriusLoader isolated WallHop tests
+Source: current SiriusLoader.lua
+Luau: ..\luau-tools\luau.exe
+Tests run: 2; failed: 0
+Tests: source-linked impulse/rotation and config/persistence
+PASS wallhop-motion-source.luau
+PASS wall contacts from front/side/opposite directions climb and retain wall-tangent motion
+PASS out-of-range contact is ignored and disable releases jump connection
+PASS smoothness zero turns immediately to a fixed left-facing direction
+PASS intermediate/max smoothness interpolate gradually, finish on a stable target, and restore AutoRotate on cancel
+PASS wallhop-config-source.luau
+PASS WallHop defaults, bounds, slider updates, and save/load round trip
