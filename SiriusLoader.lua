@@ -11497,8 +11497,12 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    local healthTop = boxBaseY + 22 + healthOffset.Y
-                    local healthHeight = math.max(65, h - 42)
+                    -- Scale the health bar with the projected character bounds.
+                    -- A fixed 65px minimum makes it extend below distant/small targets.
+                    local healthBoundsHeight = math.max(1, bottomY - boxBaseY)
+                    local healthInset = math.min(22, healthBoundsHeight * 0.2)
+                    local healthTop = boxBaseY + healthInset + healthOffset.Y
+                    local healthHeight = math.max(1, healthBoundsHeight - healthInset * 2)
                     local healthBottom = healthTop + healthHeight
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
