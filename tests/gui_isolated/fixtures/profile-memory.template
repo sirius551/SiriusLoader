@@ -37,6 +37,40 @@ end
 local function isfile(path) return files[path] ~= nil end
 __LOAD_PROFILE_INDEX__
 __SAVE_PROFILE_INDEX__
+ProfileList = {{name = "direct", file = "direct.json"}, {name = "second", file = "second.json"}}
+ActiveProfile = "direct"
+local directWriteCount = writeCount
+local directSaveOk = SaveProfileIndex()
+local directIndexPayload = files[PROFILE_INDEX]
+assert(directSaveOk and writeCount == directWriteCount + 1 and directIndexPayload ~= nil, "direct index save did not write once")
+assert(payloads[directIndexPayload].active == "direct" and #payloads[directIndexPayload].profiles == 2, "direct index save did not encode current entries and active name")
+ProfileList, ActiveProfile = {}, nil
+LoadProfileIndex()
+assert(#ProfileList == 2 and ProfileList[1].name == "direct" and ActiveProfile == "direct", "direct index load did not restore saved state")
+print("PASS direct profile-index save/load uses current source and memory filesystem")
+
+local savedIndexBeforeFailure = files[PROFILE_INDEX]
+encodeFails = true
+local encodeOk = SaveProfileIndex()
+assert(not encodeOk and files[PROFILE_INDEX] == savedIndexBeforeFailure, "index encode error changed stored payload")
+encodeFails = false
+writeFails = true
+local writerOk = SaveProfileIndex()
+assert(not writerOk and files[PROFILE_INDEX] == savedIndexBeforeFailure, "index write error changed stored payload")
+writeFails = false
+local profileIndexWriter = writefile
+writefile = nil
+local missingWriterOk = SaveProfileIndex()
+assert(not missingWriterOk and files[PROFILE_INDEX] == savedIndexBeforeFailure, "missing index writer should fail without changing stored payload")
+writefile = profileIndexWriter
+payloads["invalid-entry-index"] = {profiles = {{name = "  normalized  ", file = 7}, {name = "   "}, {name = 42}, {name = "valid", file = "valid.json"}}, active = 42}
+files[PROFILE_INDEX] = "invalid-entry-index"
+LoadProfileIndex()
+assert(#ProfileList == 2 and ProfileList[1].name == "normalized" and ProfileList[1].file == nil and ProfileList[2].name == "valid" and ProfileList[2].file == "valid.json" and ActiveProfile == nil, "invalid profile-index entries were not filtered and normalized")
+print("PASS profile-index encode/write/missing-writer errors and malformed entries")
+ProfileList, ActiveProfile = {}, nil
+files[PROFILE_INDEX] = nil
+
 local function widget(value)
     return {
         value = value,

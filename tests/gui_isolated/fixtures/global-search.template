@@ -1,0 +1,109 @@
+local function makeContainer()
+    local container = {Children = {}, Visible = false}
+    function container:GetChildren() return self.Children end
+    function container:Add(child) table.insert(self.Children, child); child.Parent = self; return child end
+    return container
+end
+
+local Theme = {Element = "element", ElementHover = "hover", Background = "background", Text = "text", Accent = "accent"}
+local UIState = {
+    ActiveTab = "Settings",
+    TabOrder = {"Home", "Settings"},
+    Tabs = {
+        Home = {Page = {Visible = false}, Items = {}},
+        Settings = {Page = {Visible = true}, Items = {}},
+    },
+}
+local searchResults = makeContainer()
+local emptyState = {Name = "GlobalSearchEmpty", Visible = false, LayoutOrder = 0}
+searchResults:Add(emptyState)
+local GlobalSearchUI = {Results = searchResults, Empty = emptyState}
+local function isEffectivelyVisible(object)
+    local current = object
+    while current do
+        if current.Visible == false then return false end
+        current = current.Parent
+    end
+    return true
+end
+local function countResultRows()
+    local count = 0
+    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
+        if child.Name == "GlobalSearchResultRow" then count += 1 end
+    end
+    return count
+end
+local function firstResultRow()
+    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
+        if child.Name == "GlobalSearchResultRow" then return child end
+    end
+end
+local SearchBox = {Text = ""}
+local dashboardMode = false
+local Enum = {Font = {GothamMedium = {}, GothamBold = {}}, TextXAlignment = {Left = {}, Center = {}}, TextYAlignment = {Center = {}}, TextTruncate = {AtEnd = {}}}
+local UDim2 = {new = function(...) return {...} end, fromOffset = function(...) return {...} end}
+local Vector2 = {new = function(...) return {...} end}
+local function Round() end
+local function LocalizeText(value)
+    if value == "Светлая тема" then return "Light theme" end
+    return value
+end
+local function New(className, properties, parent)
+    local object = properties or {}
+    object.ClassName = className
+    object.Parent = parent
+    function object:Destroy()
+        if self.Parent and self.Parent.Children then
+            for index, child in ipairs(self.Parent.Children) do
+                if child == self then table.remove(self.Parent.Children, index); break end
+            end
+        end
+        self.Parent = nil
+    end
+    function object:IsA(kind) return self.ClassName == kind end
+    local signal = {Connect = function(_, callback) return {Callback = callback} end}
+    object.MouseButton1Click, object.MouseEnter = signal, signal
+    if parent and parent.Add then parent:Add(object) end
+    return object
+end
+
+__APPLY_SEARCH__
+
+local function addItem(tabName, itemName)
+    local frame = {Parent = true, Visible = true}
+    local item = {Name = itemName, Frame = frame}
+    table.insert(UIState.Tabs[tabName].Items, item)
+    return item
+end
+local settingsItem = addItem("Settings", "Светлая тема")
+local homeItem = addItem("Home", "Menu scale")
+
+ApplySearch()
+assert(GlobalSearchUI.Results.Visible == false and UIState.Tabs.Settings.Page.Visible and not UIState.Tabs.Home.Page.Visible, "empty search should restore active page")
+assert(settingsItem.Frame.Visible and homeItem.Frame.Visible, "empty search should restore active tab items")
+print("PASS empty query restores active page and items")
+
+SearchBox.Text = "  light THEME  "
+ApplySearch()
+assert(GlobalSearchUI.Results.Visible and not UIState.Tabs.Settings.Page.Visible and not UIState.Tabs.Home.Page.Visible, "non-empty query should replace pages with global results")
+assert(GlobalSearchUI.Empty.Visible == false and countResultRows() == 1, "localized case-insensitive query should produce one result")
+assert(firstResultRow() and firstResultRow().ClassName == "TextButton", "search result should be a button")
+print("PASS trimmed, case-insensitive localized query returns expected result")
+
+SearchBox.Text = "home"
+ApplySearch()
+assert(countResultRows() == 1, "tab-name match should replace prior result rows")
+print("PASS tab-name match replaces old rows on repeated search")
+
+SearchBox.Text = "no such component"
+ApplySearch()
+assert(#GlobalSearchUI.Results:GetChildren() == 1 and GlobalSearchUI.Empty.Visible and isEffectivelyVisible(GlobalSearchUI.Empty), "unmatched query should show empty state and no result rows")
+SearchBox.Text = "   "
+ApplySearch()
+assert(not GlobalSearchUI.Results.Visible and not isEffectivelyVisible(GlobalSearchUI.Empty) and UIState.Tabs.Settings.Page.Visible, "whitespace query should hide empty state and restore active page")
+print("PASS no-match and whitespace queries update empty state and restore navigation")
+
+SearchBox.Text = "light theme"
+ApplySearch()
+assert(countResultRows() == 1, "repeat query after clear should rebuild results")
+print("PASS repeated search after clear is stable")

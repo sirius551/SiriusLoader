@@ -2,10 +2,12 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 18 of 18; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 19 of 19; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset; global ApplySearch; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop [fresh extract, mock widgets]
+TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch function body [fresh extract; fake GUI tree]
+TRACE results/unload-cleanup-source.luau <- SiriusLoader.lua: cleanup callbacks, connection disconnect, registry clearing [fresh extracts; no full UnloadHub]
 TRACE results/navigation-source.luau <- SiriusLoader.lua: SelectTab = function(name) .. local function CreateTab(name, icon) [fresh extract]
 TRACE results/theme-source.luau <- SiriusLoader.lua: local function ApplyFullTheme(light) .. SelectTab forward declaration [fresh extract]
 TRACE results/config-persistence-source.luau <- SiriusLoader.lua: local function SaveConfig() .. migration guard [fresh extract]
@@ -21,10 +23,6 @@ TRACE results/language-setup-source.luau <- SiriusLoader.lua: SetupLang function
 TRACE results/color-input-source.luau <- SiriusLoader.lua: ColorPicker parseHex function body [fresh extract]
 TRACE results/profile-memory-source.luau <- SiriusLoader.lua: LoadProfileIndex, SaveProfileIndex, SnapshotState, ApplySnapshot, SaveProfile, LoadProfile [fresh extracts]
 TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]
-TRACE model-only: unload cleanup loop
-PASS unload-cleanup-smoke.luau
-PASS unload cleanup order, failure isolation, disconnect, and registry release
-
 PASS results\navigation-source.luau
 PASS settings navigation, visibility, search reset, and drag release
 PASS hidden category fallback and page visibility
@@ -87,6 +85,8 @@ PASS SetupLang applies Russian labels and language state
 PASS repeated language switch is stable
 
 PASS results\profile-memory-source.luau
+PASS direct profile-index save/load uses current source and memory filesystem
+PASS profile-index encode/write/missing-writer errors and malformed entries
 PASS profile index save and restore
 PASS malformed index read/decode/type errors preserve state
 PASS repeated save replaces profile data without duplicate index entries
@@ -118,3 +118,14 @@ PASS source-linked mobile sizing and viewport fit across 6 cases
 PASS results\reset-toggles-source.luau
 PASS current-source reset disables boolean widgets and preserves other values
 PASS repeated reset is stable and contains getter/setter errors
+
+PASS results\global-search-source.luau
+PASS empty query restores active page and items
+PASS trimmed, case-insensitive localized query returns expected result
+PASS tab-name match replaces old rows on repeated search
+PASS no-match and whitespace queries update empty state and restore navigation
+PASS repeated search after clear is stable
+
+PASS results\unload-cleanup-source.luau
+PASS current-source cleanup order, error isolation, and registry clearing
+PASS repeated cleanup is an empty no-op

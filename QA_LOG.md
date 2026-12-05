@@ -80,3 +80,18 @@ No product code changed in Iteration F. Live theme retest, navigation, and setti
 | Editor diagnostics | Real MCP `get_diagnostics` | Returned `[]`. | PASS for currently open editor diagnostics only |
 
 No GUI action or game-side code was executed in Iteration G. These diagnostics do not validate UI behavior.
+
+## Iteration H - Source-linked search, toggle reset, and profile index
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| ApplySearch | Official Luau CLI through `Run-IsolatedTests.ps1`; extracted current function with fake UI tree | Checked empty/whitespace queries, localized and case-insensitive match, tab-name match, no-result state, repeated results, and active-page restore. A harness bug (nested wrapper around extracted function) and a fake parent-visibility omission were corrected; neither was a product defect. | PASS (isolated source-linked function, no live GUI) |
+| Registered toggle reset | Official Luau CLI through full runner; extracted current reset loop with deterministic mock iteration | A getter and setter failure were placed before working widgets; later toggle resets continued, non-boolean settings stayed intact, and a fake resource counter was cleared by the mock `Set(false)` contract. Production callbacks and resources were not run. | PASS (loop source only; live teardown unverified) |
+| Profile index | Official Luau CLI through full runner; extracted current `LoadProfileIndex` and `SaveProfileIndex` | Direct save/load, malformed entry filtering, whitespace normalization, absent writer, encode/write/read/decode errors, and state preservation passed with in-memory files. | PASS (isolated source-linked functions; real disk unverified) |
+| Full isolated regression | `tests/gui_isolated/Run-IsolatedTests.ps1` | 19 of 19 programs passed; `results/latest.txt` records every generated source block and the test outputs. | PASS |
+| Runner failure path | `Run-IsolatedTests.ps1 -LuauPath fixtures/fail-luau.cmd` with a temporary command that writes stderr and exits 23 | Confirmed and fixed a runner defect: PowerShell treated native stderr as terminating before the normal suite failure was recorded. Runner now stopped on test 1/19, returned 1, and `latest.txt` included the suite name, exit 23, and stderr. Temporary fixture was removed. | PASS (controlled failure path after runner fix) |
+| Syntax and analyzer | Official `luau-compile.exe --only-parse SiriusLoader.lua`; official `luau-analyze.exe SiriusLoader.lua` | Parse completed successfully. Analyzer exited 1 with many diagnostics for unavailable Roblox/executor globals (`Enum`, `UDim2`, `task`, file APIs) and a type-complexity diagnostic; output is not treated as a clean analysis. | PASS syntax; analyzer BLOCKED/FAIL without project platform definitions |
+| Repository state | `git diff --check`; branch, HEAD, history and remote ref inspection | Feature branch is `codex/ui-settings-qa`; remote branch matched the pre-commit HEAD at inspection. Staged and unstaged diff checks passed; this change is published only to the feature branch. No Roblox script or gameplay action was run. | PASS for branch scope |
+| Real MCP diagnostics | `ping`; `list_clients` | `pong`; one client responded to a read-only health probe. No screenshot, console read, script execution, or UI input in this iteration. | PASS for availability only |
+
+No product defect was confirmed in Iteration H. The tested resource release is a fake callback contract only. Theme retest, real filesystem behavior, runtime UI rendering, and real toggle callback cleanup still need an isolated Roblox runtime.
