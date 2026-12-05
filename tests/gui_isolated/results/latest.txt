@@ -2,8 +2,8 @@ SiriusLoader isolated GUI QA
 Source: current SiriusLoader.lua
 Luau CLI: ..\..\..\luau-tools\luau.exe
 Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.
-Tests run: 36 of 36; failed: 0
-Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
+Tests run: 37 of 37; failed: 0
+Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName
 TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]
 TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]
 TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]
@@ -29,6 +29,7 @@ TRACE results/animation-settings-ui-source.luau <- SiriusLoader.lua: menuAnimati
 TRACE results/interface-style-ui-source.luau <- SiriusLoader.lua: Dashboard/Classic Settings button callbacks and style-status label [fresh source slice; fake buttons, status labels, save and notify sinks]
 TRACE results/menu-blur-settings-source.luau <- SiriusLoader.lua: menuBlurToggle/menuBlurSlider callbacks and slider OnRelease assignment [fresh source slice; fake controls, SetMenuBlur, SaveConfig]
 TRACE results/hidden-tabs-ui-source.luau <- SiriusLoader.lua: hiddenTabToggles initialization and per-tab toggle callback loop [fresh source slice; fake UI state, SaveConfig, and SelectTab]
+TRACE results/reset-settings-ui-source.luau <- SiriusLoader.lua: complete Settings Reset button callback [fresh source slice; fake controls, config, UI effects, memory SaveConfig, no gameplay callbacks]
 TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]
 TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]
 TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]
@@ -108,6 +109,9 @@ PASS menu blur toggle/slider state, apply guards, release persistence, and close
 
 PASS results\hidden-tabs-ui-source.luau
 PASS hidden-tab toggles protect Home/Settings, persist state, update buttons, and return hidden active tabs to Home
+
+PASS results\reset-settings-ui-source.luau
+PASS Reset Settings callback restores config, controls, labels, tabs, safe UI effects, persistence, and repeat state
 
 PASS results\dropdown-source.luau
 PASS single dropdown valid, invalid, empty, silent, and repeated updates

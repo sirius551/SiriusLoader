@@ -1089,6 +1089,107 @@ print("PASS hidden-tab toggles protect Home/Settings, persist state, update butt
 if ($hiddenTabsTest -match "__[A-Z_]+__") { throw "Hidden-tab Settings test contains an unexpanded source marker" }
 [System.IO.File]::WriteAllText((Join-Path $resultsDir "hidden-tabs-ui-source.luau"),$hiddenTabsTest,$encoding)
 
+$resetConfigAnchor = 'Config.Transparency, Config.Scale, Config.Notifications, Config.ToggleKey = 0, 1, true, "RightShift"'
+$resetConfigAt = $source.IndexOf($resetConfigAnchor, [System.StringComparison]::Ordinal)
+$resetConfigStart = $source.LastIndexOf('UI_TABS.Settings:Button(', $resetConfigAt, [System.StringComparison]::Ordinal)
+$resetConfigEndMarker = 'end, true)'
+$resetConfigEnd = $source.IndexOf($resetConfigEndMarker, $resetConfigAt, [System.StringComparison]::Ordinal)
+if ($resetConfigAt -lt 0 -or $resetConfigStart -lt 0 -or $resetConfigEnd -lt 0) { throw "Reset Settings button source boundaries were not found" }
+$resetConfigSource = $source.Substring($resetConfigStart, $resetConfigEnd + $resetConfigEndMarker.Length - $resetConfigStart)
+$resetConfigTest = @"
+local Config={Transparency=0.6,Scale=0.8,Notifications=false,ToggleKey="bad",LightTheme=true,InterfaceStyle="classic",InterfaceStyleVersion=1,MenuAnimation="fade",MenuAnimationMode="minimal",MenuBlurEnabled=false,MenuBlurSize=49,AutoUpdateInterval=30,BindHUDEnabled=true,HiddenTabs={Visuals=true},SectionOrder={"old"},AccentMode="gradient",GradientSpeed=8,GradientA={1,2,3},GradientB={4,5,6},GradientOpacity=0.3,WallpaperId="123",WallpaperSpriteId="456",WallpaperTransparency=0.7,WallpaperFilePath="old.png",WallpaperFileAnimated=true,WallpaperFPS=24,WallpaperFrames=8,WallpaperColumns=2,MenuWidth=700,MenuHeight=500}
+local uiVisible=true
+local function clone(source) local result={} for k,v in pairs(source) do result[k]=type(v)=="table" and clone(v) or v end return result end
+local saved,notifications,themeCalls,blurCalls,applyWallpaperCalls,stopHudCalls,refreshAccentCalls,updateIntervalCalls,deferred,tweens,accentCalls={},{},{},{},0,0,0,0,{}, {},{}
+local function SaveConfig() table.insert(saved,clone(Config)) end
+local function Notify(...) table.insert(notifications,{...}) end
+local function ApplyFullTheme(light) table.insert(themeCalls,light) end
+local function StopBindHUD() stopHudCalls+=1 end
+local function SetMenuBlur(visible) table.insert(blurCalls,{visible=visible,enabled=Config.MenuBlurEnabled,size=Config.MenuBlurSize}) end
+local function updateIntervalLabel() updateIntervalCalls+=1 end
+local function refreshAccentMode() refreshAccentCalls+=1 end
+local function accentModeLabel(mode) return mode=="solid" and "Solid" or mode end
+local function ApplyWallpaper() applyWallpaperCalls+=1 end
+local function ApplyAccent(color,save) table.insert(accentCalls,{color=color,save=save}) end
+local function MenuKeyButtonText() return Config.ToggleKey end
+local function ClampFrameToScreen(frame) frame.Clamped=true end
+local function Tween(object,duration,properties) table.insert(tweens,{object=object,duration=duration,properties=properties}) end
+local task={defer=function(callback) table.insert(deferred,callback) end}
+local UDim2={new=function(...) return {...} end}
+local function makeControl(name)
+ local control={Name=name,Value="old",Calls={}}
+ function control:Set(value,silent) self.Value=value; table.insert(self.Calls,{value=value,silent=silent}) end
+ return control
+end
+local lightThemeToggle=makeControl("lightTheme")
+local notificationsToggle=makeControl("notifications")
+local animationProfileControl=makeControl("animationProfile")
+local menuBlurToggle=makeControl("menuBlurToggle")
+local menuBlurSlider=makeControl("menuBlurSlider")
+local wallpaperAnimatedToggle=makeControl("wallpaperAnimated")
+local gradientSpeedSlider=makeControl("gradientSpeed")
+local sT,sS,sWp,sFps,sR,sG,sB,sW,sH=makeControl("transparency"),makeControl("scale"),makeControl("wallpaperTransparency"),makeControl("wallpaperFps"),makeControl("red"),makeControl("green"),makeControl("blue"),makeControl("width"),makeControl("height")
+local uiStyleStatus={Text=""}
+local updateMenuAnimationCalls=0
+local function updateMenuAnimationButton() updateMenuAnimationCalls+=1 end
+local hiddenTabToggles={Visuals=makeControl("hiddenVisuals")}
+local UIState={TabButtons={Visuals={Parent=true,Visible=false},Hidden={Parent=false,Visible=false}}}
+local tabButtonStateBefore=UIState.TabButtons.Hidden.Visible
+local selectedIntervalIndex=9
+local updateEnv={SiriusUpdateInterval=30}
+local MovementState={AccentState={accentMode="gradient",gradientSpeed=8,gradientA={1,2,3},gradientB={4,5,6},refreshAccentMode=refreshAccentMode}}
+local accentModeButton={Parent=true,Text="old"}
+local gradABox,gradBBox={Text="old"},{Text="old"}
+local WallpaperTint={BackgroundTransparency=0}
+local WallpaperImage={Image="old",ImageTransparency=0}
+local wallpaperFileBox,wallpaperBox,spriteBox={Text="old"},{Text="old"},{Text="old"}
+local MainFrame={BackgroundTransparency=1}
+local MainScale={Scale=0.5}
+local presets={{"Default",{r=114,g=137,b=218}}}
+local menuBlurDefaultsVersion=0
+local isMobile=false
+local desktopBounds={maxWidth=920,maxHeight=610}
+local mobileDefaultWidth,mobileDefaultHeight=360,640
+local mobileMaxWidth,mobileMinWidth,mobileMaxHeight,mobileMinHeight=420,320,700,400
+local bootViewport={Y=800}
+local menuWidthMinimum=420
+local frameWidth,frameHeight=600,400
+local keyBtn={Text="old"}
+local buttons={}
+local UI_TABS={Settings={}}
+function UI_TABS.Settings:Button(label,callback,disabled) local button={Label=label,Callback=callback,Disabled=disabled}; table.insert(buttons,button); return button end
+"@ + $newline + $resetConfigSource + @"
+
+assert(#buttons==1 and type(buttons[1].Callback)=="function","Reset Settings button was not registered")
+buttons[1].Callback()
+assert(Config.Transparency==0 and Config.Scale==1 and Config.Notifications==true and Config.ToggleKey=="RightShift" and Config.LightTheme==false,"core interface settings were not restored")
+assert(Config.InterfaceStyle=="dashboard" and Config.InterfaceStyleVersion==4 and Config.MenuAnimation=="book" and Config.MenuAnimationMode=="smooth","style and animation defaults were not restored")
+assert(Config.MenuBlurEnabled==true and Config.MenuBlurSize==16 and Config.AutoUpdateInterval==120 and Config.BindHUDEnabled==false,"blur, update, or bind-HUD settings were not restored")
+assert(next(Config.HiddenTabs)==nil and next(Config.SectionOrder)==nil,"hidden tabs or section order were not cleared")
+assert(Config.AccentMode=="solid" and Config.GradientSpeed==1 and Config.GradientOpacity==1 and Config.GradientA[1]==114 and Config.GradientB[3]==218,"accent defaults were not restored")
+assert(Config.WallpaperId=="" and Config.WallpaperSpriteId=="" and Config.WallpaperFilePath=="" and Config.WallpaperFileAnimated==false and Config.WallpaperTransparency==0.15,"wallpaper settings were not restored")
+assert(Config.WallpaperFPS==12 and Config.WallpaperFrames==16 and Config.WallpaperColumns==4,"wallpaper animation defaults were not restored")
+assert(Config.MenuWidth==920 and Config.MenuHeight==610 and frameWidth==920 and frameHeight==610,"desktop size defaults or layout variables were not restored")
+assert(UIState.TabButtons.Visuals.Visible==true and UIState.TabButtons.Hidden.Visible==tabButtonStateBefore,"tab visibility reset did not respect existing tab-button parents")
+assert(#themeCalls==1 and themeCalls[1]==false and lightThemeToggle.Value==false and notificationsToggle.Value==true,"theme/notification controls were not silently reset")
+assert(animationProfileControl.Value=="smooth" and menuBlurToggle.Value==true and menuBlurSlider.Value==16 and wallpaperAnimatedToggle.Value==false and gradientSpeedSlider.Value==1,"settings widgets did not receive reset values")
+assert(sT.Value==0 and sS.Value==1 and sWp.Value==0.15 and sFps.Value==12 and sR.Value==114 and sG.Value==137 and sB.Value==218 and sW.Value==920 and sH.Value==610,"sliders did not receive reset values")
+assert(gradABox.Text=="#7289DA" and gradBBox.Text=="#7289DA" and accentModeButton.Text:find("Solid",1,true) and keyBtn.Text=="RightShift","input/button labels were not reset")
+assert(#blurCalls==1 and blurCalls[1].visible==true and blurCalls[1].enabled==true and blurCalls[1].size==16,"blur helper did not receive reset state")
+assert(applyWallpaperCalls==1 and stopHudCalls==1 and refreshAccentCalls==1 and updateIntervalCalls==1 and updateMenuAnimationCalls==1,"reset did not refresh dependent UI safely")
+assert(selectedIntervalIndex==2 and updateEnv.SiriusUpdateInterval==120,"update interval state was not restored")
+assert(#accentCalls==1 and accentCalls[1].color==presets[1][2] and accentCalls[1].save==true,"accent refresh did not receive the default preset")
+assert(#tweens==1 and tweens[1].duration==0.2 and tweens[1].properties.Size[2]==920 and tweens[1].properties.Size[4]==610,"menu resize tween did not target reset geometry")
+assert(#deferred==1 and #saved==1 and saved[1].Transparency==0 and saved[1].InterfaceStyle=="dashboard" and #notifications==1,"reset did not schedule clamp, persist defaults, and notify")
+deferred[1]()
+assert(MainFrame.Clamped==true,"deferred screen clamp did not run")
+buttons[1].Callback()
+assert(#saved==2 and #notifications==2 and Config.MenuWidth==920 and Config.InterfaceStyle=="dashboard","repeated reset accumulated errors or changed defaults")
+print("PASS Reset Settings callback restores config, controls, labels, tabs, safe UI effects, persistence, and repeat state")
+"@
+if ($resetConfigTest -match "__[A-Z_]+__") { throw "Reset Settings test contains an unexpanded source marker" }
+[System.IO.File]::WriteAllText((Join-Path $resultsDir "reset-settings-ui-source.luau"),$resetConfigTest,$encoding)
+
 $choiceStart = $source.IndexOf("local function createChoiceWidget(")
 if ($choiceStart -lt 0) { throw "Unable to locate createChoiceWidget source block" }
 $choiceRegion = $source.Substring($choiceStart)
@@ -1444,7 +1545,7 @@ try {
  $lines.Add("Source: current SiriusLoader.lua")
  $lines.Add("Luau CLI: $LuauPath")
 $lines.Add("Generated tests extract current source blocks by exact markers; missing blocks and unexpanded template markers fail the run.")
- $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
+ $lines.Add("Source blocks: mobile layout/fit scale; config toggle reset and Toggle:Set; global ApplySearch and Text signal binding; Notify; SetMenuBlur and Settings callbacks; HasValidMenuToggleKey; bind capture and AttachBind UI; slider numeric input and drag lifecycle; profile save/list UI wiring; segmented control; RU/EN language button callbacks; animation profile/menu animation callbacks; Dashboard/Classic style buttons; hidden-tab Settings callbacks; Reset Settings button callback; SetVisible; UI cleanup/disconnect/registry clearing; SelectTab; ApplyFullTheme; SaveConfig; startup config load/normalization; safe FPS settings normalization; SetupLang; LocalizeText; ProfilePath/index/snapshot/save/load; dropdown state/placement; HEX/RGB/alpha input; ApplyAccent; ParseBindName")
  $lines.Add("TRACE results/mobile-layout-source.luau <- SiriusLoader.lua: initial mobile bounds, saved-layout normalization, and responsive fitScale [fresh extracts]")
  $lines.Add("TRACE results/reset-toggles-source.luau <- SiriusLoader.lua: Configs toggle-reset loop + Toggle:Set method [fresh extracts; safe callback/resource fakes]")
  $lines.Add("TRACE results/global-search-source.luau <- SiriusLoader.lua: ApplySearch body and SearchBox Text property binding [fresh extracts; fake GUI tree and property signal]")
@@ -1470,6 +1571,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/interface-style-ui-source.luau <- SiriusLoader.lua: Dashboard/Classic Settings button callbacks and style-status label [fresh source slice; fake buttons, status labels, save and notify sinks]")
  $lines.Add("TRACE results/menu-blur-settings-source.luau <- SiriusLoader.lua: menuBlurToggle/menuBlurSlider callbacks and slider OnRelease assignment [fresh source slice; fake controls, SetMenuBlur, SaveConfig]")
  $lines.Add("TRACE results/hidden-tabs-ui-source.luau <- SiriusLoader.lua: hiddenTabToggles initialization and per-tab toggle callback loop [fresh source slice; fake UI state, SaveConfig, and SelectTab]")
+ $lines.Add("TRACE results/reset-settings-ui-source.luau <- SiriusLoader.lua: complete Settings Reset button callback [fresh source slice; fake controls, config, UI effects, memory SaveConfig, no gameplay callbacks]")
  $lines.Add("TRACE results/dropdown-source.luau <- SiriusLoader.lua: createChoiceWidget notifyChange/closePopup/setValue/renderOptions/openPopup/OnUnload [fresh extracts; fake GUI and input signals]")
  $lines.Add("TRACE results/dropdown-placement-source.luau <- SiriusLoader.lua: createChoiceWidget openPopup viewport/width/height/x/y calculations [fresh extract]")
  $lines.Add("TRACE results/rgb-input-source.luau <- SiriusLoader.lua: rgbBox.FocusLost callback through before alphaBox.FocusLost [fresh extract]")
@@ -1483,7 +1585,7 @@ $lines.Add("Generated tests extract current source blocks by exact markers; miss
  $lines.Add("TRACE results/profile-path-source.luau <- SiriusLoader.lua: ProfilePath function body [fresh extract]")
 $failed=0
  $tests=@(Get-ChildItem -File -Filter "*.luau" | Sort-Object Name)
- $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
+ $tests+=Get-Item "results\navigation-source.luau","results\theme-source.luau","results\config-persistence-source.luau","results\config-load-source.luau","results\config-normalization-source.luau","results\fps-options-source.luau","results\bind-capture-source.luau","results\attach-bind-source.luau","results\slider-input-source.luau","results\slider-pointer-source.luau","results\profile-ui-source.luau","results\segmented-control-source.luau","results\language-ui-source.luau","results\animation-settings-ui-source.luau","results\interface-style-ui-source.luau","results\menu-blur-settings-source.luau","results\hidden-tabs-ui-source.luau","results\reset-settings-ui-source.luau","results\dropdown-source.luau","results\dropdown-placement-source.luau","results\rgb-input-source.luau","results\accent-source.luau","results\alpha-input-source.luau","results\bind-parser-source.luau","results\localization-source.luau","results\language-setup-source.luau","results\profile-memory-source.luau","results\profile-path-source.luau","results\color-input-source.luau","results\mobile-layout-source.luau","results\reset-toggles-source.luau","results\global-search-source.luau","results\notification-source.luau","results\menu-blur-source.luau","results\menu-bind-guard-source.luau","results\menu-visibility-source.luau","results\unload-cleanup-source.luau"
  foreach($test in $tests) {
   if($test.DirectoryName -eq (Get-Location).Path){$relative=$test.Name}else{$relative="results\$($test.Name)"}
   $ran++

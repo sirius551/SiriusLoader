@@ -325,3 +325,13 @@ Traceability is now 35 source-linked programs, 0 guarded-copy, 0 model-only. Act
 | Full regression | `Run-IsolatedTests.ps1` | 36/36 generated programs passed. | PASS |
 
 Traceability is now 36 source-linked programs, 0 guarded-copy, 0 model-only. Live navigation rendering and config-file startup restoration remain unverified.
+
+## Iteration AF - Reset Settings callback
+
+| Component | Action and tool | Result | Status |
+| --- | --- | --- | --- |
+| Complete Reset Settings button | Full runner; freshly extracts the full production button callback and invokes it with fake settings controls, in-memory SaveConfig, UI effect recorders and a queued defer stub | Restored interface/theme/style/animation/blur/update/bind-HUD/hidden-tab/accent/wallpaper defaults; updated control values and labels; made safe helper calls, scheduled frame clamp, saved and notified. Repeated reset retained defaults and did not touch a real file or game feature. | PASS (source-linked callback) |
+| Harness diagnostic | First runs exposed missing fake dependencies for `uiVisible` and `MovementState.AccentState.refreshAccentMode`. Added those explicit test dependencies; no product assertion was relaxed and no product defect was confirmed. | Harness-only contract corrected | PASS after correction |
+| Full regression | `Run-IsolatedTests.ps1` | 37/37 programs passed. | PASS |
+
+Traceability is now 37 source-linked programs, 0 guarded-copy, 0 model-only. Real reset-button input/rendering and persisted-disk output remain unverified.
