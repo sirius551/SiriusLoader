@@ -13681,11 +13681,12 @@ end)()
             local pingBad = ping == nil or ping > detectorOptions.TeleportMaxPing
             local lagInterval = dt > 0.62 or dt < 0.08
 
+            -- AFK detection must not depend on FloorMaterial: some games keep
+            -- idle/custom characters in the Air state and small replication jitter is normal.
             local afk = not lagInterval
-                and hum.FloorMaterial ~= Enum.Material.Air
                 and hum.MoveDirection.Magnitude < 0.05
-                and horizontalSpeed < 1.5
-                and delta < 0.75
+                and horizontalSpeed < 4
+                and delta < 1.5
             if afk then
                 data.afkTime = (data.afkTime or 0) + dt
             else
