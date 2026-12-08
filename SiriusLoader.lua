@@ -7200,12 +7200,14 @@ local function runFlingTrap()
         local contactSpeedLimit = math.max(48, expectedSpeed * 1.4 + 18)
 
         local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+        -- A nearby attacker should not freeze the recovery point while the local
+        -- character is moving normally; otherwise a later trigger can snap them
+        -- back to an old spawn position.
         local normalStableMotion = grounded
             and math.abs(velocity.Y) < 18
             and horizontalAcceleration < 60
             and verticalAcceleration < 85
             and angularSpeed < 45
-            and not attackerDetected
             and not hasLegitimateMotion(character, humanoid)
         if normalStableMotion and speed < math.max(90, expectedSpeed * 1.7 + 30) and root.Position.Y > -100 then
             safeCFrame, lastSafeAt = root.CFrame, now
