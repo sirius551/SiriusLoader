@@ -4614,9 +4614,15 @@ local function CreateTab(name, icon)
         end
         local function setValue(value, silent)
             value = tostring(value or "")
+            local validChoice = false
             for _, choice in ipairs(choices) do
-                if choice == value then selected = value break end
+                if choice == value then
+                    selected = value
+                    validChoice = true
+                    break
+                end
             end
+            if not validChoice then return end
             render()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, selected)
@@ -11566,9 +11572,10 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    local healthTop = boxBaseY + 22 + healthOffset.Y
-                    local healthHeight = math.max(65, h - 42)
-                    local healthBottom = healthTop + healthHeight
+                    local healthInset = math.min(22, math.max(0, h * 0.20))
+                    local healthTop = boxBaseY + healthInset + healthOffset.Y
+                    local healthBottom = boxBaseY + h - healthInset + healthOffset.Y
+                    local healthHeight = math.max(1, healthBottom - healthTop)
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
                         e.healthBack.To = Vector2.new(healthX, healthTop)
