@@ -5850,9 +5850,7 @@ local UI_TABS = {
         Notify("Target", "Парение над целью включено", 1.5)
     end)
 
-    -- Держаться за спиной
-    -- BUG FIX: CFrame.new(0,0,dist) ставит нас ПЕРЕД целью (Roblox Z идёт назад).
-    -- Нужно CFrame.new(0,0,-dist) чтобы быть сзади по LookVector.
+    -- Держаться за спиной: локальная ось +Z находится позади цели.
     local hoverBehindD = 3.5
     UI_TABS.Target:Slider("Дистанция за спиной (studs)", 1, 15, 3.5, function(v) hoverBehindD = v end, 1)
     UI_TABS.Target:Toggle("Держаться за спиной цели", false, function(on)
@@ -5864,7 +5862,7 @@ local UI_TABS = {
             if not (p and r) then return end
             local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if not tr then return end
-            local behindPos = tr.CFrame * CFrame.new(0, 0, -hoverBehindD)  -- FIX: было +, должно быть -
+            local behindPos = tr.CFrame * CFrame.new(0, 0, hoverBehindD)
             r.CFrame = CFrame.new(behindPos.Position, tr.Position)
         end))
         Notify("Target", "Слежение за спиной включено", 1.5)
@@ -5882,7 +5880,7 @@ local UI_TABS = {
             if not (p and r) then return end
             local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if not tr then return end
-            local frontPos = tr.CFrame * CFrame.new(0, 0, hoverFrontD)
+            local frontPos = tr.CFrame * CFrame.new(0, 0, -hoverFrontD)
             r.CFrame = CFrame.new(frontPos.Position, tr.Position)
         end))
         Notify("Target", "Слежение перед целью включено", 1.5)
