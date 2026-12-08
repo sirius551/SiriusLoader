@@ -7435,6 +7435,7 @@ local flingModuleActive = true
 local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
 local previousFlingOldPos = ExecutorEnv.OldPos
 UI_TABS.Fling:Button("Fling All", function()
+    if _G.selfFlingStart then pcall(_G.selfFlingStart) end
     local function SkidFling(TargetPlayer)
         local Character = LocalPlayer.Character
         local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
@@ -7487,11 +7488,14 @@ UI_TABS.Fling:Button("Fling All", function()
         if not flingModuleActive then break end
         if p ~= LocalPlayer then pcall(SkidFling, p) end
     end
+    if _G.selfFlingStop then pcall(_G.selfFlingStop) end
 end, true)
 
 local loopFlingCfg = { active = false, thread = nil }
 
 local function SkidFlingOne(TargetPlayer)
+    if _G.selfFlingStart then pcall(_G.selfFlingStart) end
+    local ok, err = pcall(function()
     local Character = LocalPlayer.Character
     local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
     local RootPart = Humanoid and Humanoid.RootPart
@@ -7544,6 +7548,9 @@ local function SkidFlingOne(TargetPlayer)
         if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
     end)
     workspace.FallenPartsDestroyHeight = oldDestroyHeight
+    end)
+    if _G.selfFlingStop then pcall(_G.selfFlingStop) end
+    if not ok then error(err, 0) end
 end
 ExecutorEnv.SiriusSkidFlingOne = SkidFlingOne
 
