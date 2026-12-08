@@ -7180,10 +7180,10 @@ local function runFlingTrap()
         local verticalAcceleration = math.abs((velocity.Y - previousVelocity.Y) / safeDt + workspace.Gravity)
 
         if now < protectionUntil then
-            if speed > 8 or angularSpeed > 18 then
-                restoreSafePosition(root, now)
-                zeroAssemblyMotion(root)
-            end
+            -- Keep correcting server-side position snaps during the protection
+            -- window, even when the replicated velocity is already near zero.
+            restoreSafePosition(root, now)
+            zeroAssemblyMotion(root)
             previousVelocity = Vector3.zero
             previousHorizontalVelocity = Vector3.zero
             return
