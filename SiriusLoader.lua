@@ -13657,6 +13657,7 @@ end)()
                 data = {
                     lastPos = root.Position,
                     lastTime = now,
+                    afkTime = 0,
                     airHover = 0,
                     speedSamples = 0,
                     flingSamples = 0,
@@ -13679,6 +13680,31 @@ end)()
             local horizontalSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
             local pingBad = ping == nil or ping > detectorOptions.TeleportMaxPing
             local lagInterval = dt > 0.62 or dt < 0.08
+
+            local afk = not lagInterval
+                and hum.FloorMaterial ~= Enum.Material.Air
+                and hum.MoveDirection.Magnitude < 0.05
+                and horizontalSpeed < 1.5
+                and delta < 0.75
+            if afk then
+                data.afkTime = (data.afkTime or 0) + dt
+            else
+                data.afkTime = 0
+            end
+            if data.afkTime >= 1.25 then
+                table.clear(data.flags)
+                data.pendingTeleport = nil
+                data.airHover = 0
+                data.speedSamples = 0
+                data.flingSamples = 0
+                data.jumpSamples = 0
+                data.airJumpSamples = 0
+                data.noclipSamples = 0
+                data.lastAirborneJumping = false
+                data.lastPos, data.lastTime = pos, now
+                ESPApplyChams(player)
+                return
+            end
 
             -- A candidate is confirmed by the next stable sample, not by the initial spike.
             local teleportExempt = ESPHasLegitMovementOverride
