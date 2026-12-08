@@ -1,0 +1,114 @@
+local function makeContainer(parent)
+    local container = {Children = {}, Parent = parent, Visible = true}
+    function container:Add(child)
+        table.insert(self.Children, child)
+        child.Parent = self
+        return child
+    end
+    function container:GetChildren() return self.Children end
+    return container
+end
+
+local Config = {Language = "en", Notifications = false}
+local suppressSnapshotNotifications = false
+local Theme = {Accent = "theme-accent", Top = "top", Text = "text", SubText = "subtext"}
+local isMobile = false
+local NotifyHolder = makeContainer({})
+local created, tweenCalls, spawnCallbacks, waits = {}, {}, {}, {}
+local destroyedHolders = 0
+local Enum = {
+    Font = {GothamBlack = {}, GothamBold = {}, Gotham = {}},
+    TextXAlignment = {Left = {}}, TextYAlignment = {Top = {}}, TextTruncate = {AtEnd = {}},
+    EasingStyle = {Quint = {}, Quad = {}, Linear = {}}, EasingDirection = {In = {}, Out = {}},
+}
+local UDim2 = {new = function(...) return {...} end, fromOffset = function(...) return {...} end}
+local Color3 = {fromRGB = function(r, g, b) return string.format("rgb-%d-%d-%d", r, g, b) end}
+local function LocalizeText(value)
+    local translations = { ["Ошибка"] = "Error", ["Предупреждение"] = "Warning", ["Сбой настройки"] = "Setting failed" }
+    return translations[value] or value
+end
+local function Round() end
+local function New(className, properties, parent)
+    local object = properties or {}
+    object.ClassName = className
+    object.Children = {}
+    function object:Destroy()
+        if self.Parent and self.Parent.Children then
+            for index, child in ipairs(self.Parent.Children) do
+                if child == self then table.remove(self.Parent.Children, index); break end
+            end
+        end
+        self.Parent = nil
+        if self.ClassName == "Frame" and self.ZIndex == 51 then destroyedHolders += 1 end
+    end
+    local click = {Connect = function(_, callback) object.MouseButton1ClickCallback = callback end}
+    local hover = {Connect = function() end}
+    object.MouseButton1Click, object.MouseEnter, object.MouseLeave = click, hover, hover
+    table.insert(created, object)
+    if parent and parent.Add then parent:Add(object) else object.Parent = parent end
+    return object
+end
+local function Tween(target, duration, properties)
+    table.insert(tweenCalls, {target = target, duration = duration, properties = properties})
+    for property, value in pairs(properties) do target[property] = value end
+    return {Completed = {Wait = function() end}}
+end
+local task = {
+    spawn = function(callback) table.insert(spawnCallbacks, callback) end,
+    wait = function(duration) table.insert(waits, duration) end,
+}
+
+__NOTIFY_FUNCTION__
+
+local function findCreated(className, text)
+    for index = #created, 1, -1 do
+        local object = created[index]
+        if object.ClassName == className and (text == nil or object.Text == text) then return object end
+    end
+end
+local function countNotificationHolders() return #NotifyHolder:GetChildren() end
+
+Notify("Обычное сообщение", "Не показывать", 2)
+assert(countNotificationHolders() == 0 and #tweenCalls == 0, "disabled notifications should be suppressed")
+suppressSnapshotNotifications = true
+Notify("Ошибка", "Не показывать и принудительно", 2, true)
+assert(countNotificationHolders() == 0 and #tweenCalls == 0, "snapshot callback suppression should take precedence over force")
+suppressSnapshotNotifications = false
+print("PASS notification and snapshot suppression")
+
+Notify("Ошибка", "Сбой настройки", 0, true)
+assert(countNotificationHolders() == 1, "force should show notification while the setting is disabled")
+local errorIcon = findCreated("TextLabel", "!")
+local errorTitle = findCreated("TextLabel", "Error")
+local errorMessage = findCreated("TextLabel", "Setting failed")
+assert(errorIcon and errorIcon.TextColor3 == "rgb-245-86-95", "localized error notification should use error color and icon")
+assert(errorTitle and errorMessage, "notification title and body should use translated text")
+local minDurationFound = false
+for _, call in ipairs(tweenCalls) do
+    if call.target and call.target.Size and call.properties.Size and call.duration == 1.5 then minDurationFound = true end
+end
+assert(minDurationFound, "notification duration should clamp to 1.5 seconds")
+print("PASS forced localized error uses error style and minimum duration")
+
+spawnCallbacks[#spawnCallbacks]()
+assert(countNotificationHolders() == 0 and destroyedHolders == 1 and #waits == 1 and waits[1] == 1.5, "notification timer should close and release its holder")
+local firstClose = findCreated("TextButton")
+assert(firstClose and firstClose.MouseButton1ClickCallback, "close button callback was not connected")
+firstClose.MouseButton1ClickCallback()
+assert(destroyedHolders == 1, "closing an already expired notification should be idempotent")
+print("PASS timer expiry closes notification once")
+
+Config.Notifications = true
+isMobile = true
+Notify("Предупреждение", "Мобильное сообщение", nil)
+assert(countNotificationHolders() == 1, "enabled notification should be shown")
+local warningIcon = findCreated("TextLabel", "!")
+local warningHolder = NotifyHolder:GetChildren()[1]
+assert(warningIcon and warningIcon.TextColor3 == "rgb-245-177-70", "warning notification should use warning color")
+assert(warningHolder.Size[4] == 78 and #spawnCallbacks == 2, "mobile notification geometry or timer was not selected")
+local secondClose = findCreated("TextButton")
+local completedBeforeClose = destroyedHolders
+secondClose.MouseButton1ClickCallback()
+secondClose.MouseButton1ClickCallback()
+assert(countNotificationHolders() == 0 and destroyedHolders == completedBeforeClose + 1, "manual close should destroy one holder even when repeated")
+print("PASS warning notification mobile size and repeated manual close")

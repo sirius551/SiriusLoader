@@ -1,0 +1,81 @@
+local Config = {ToggleKey = "RightShift", MenuAnimation = "none", MenuAnimationMode = "snappy", Scale = 0.9, Transparency = 0.2}
+local initialEntranceStarted, initialEntranceSkipped = false, false
+local menuAnimationToken = 0
+local tutorialOverlay = {Visible = false}
+local minimized = false
+local ScreenGui = {Enabled = false}
+local restingPosition = {X = {Scale = 0.5, Offset = 0}, Y = {Scale = 0.5, Offset = 0}}
+local MainFrame = {Parent = true, Position = restingPosition, Visible = false, Rotation = 4, BackgroundTransparency = 0.8, Size = nil}
+local MainScale = {Scale = 0.5}
+local Body = {Visible = false, Position = nil}
+local uiVisible = false
+local frameWidth, frameHeight, bodyTop, isMobile = 480, 360, 42, false
+local ActiveSliderDrag = {releases = 0}
+ActiveSliderDrag.Release = function() ActiveSliderDrag.releases += 1 end
+local keyValid, warningCount, blurCalls = true, 0, {}
+local Enum = {EasingStyle = {Quint = {}, Quad = {}}, EasingDirection = {Out = {}, In = {}}}
+local UDim2 = {new = function(...) return {...} end}
+local function HasValidMenuToggleKey() return keyValid end
+local function WarnMissingMenuBind() warningCount += 1 end
+local function SetMenuBlur(active) table.insert(blurCalls, active) end
+local tweenCalls, delayedCallbacks, clampCalls = {}, {}, 0
+local function Tween(target, duration, properties, style, direction)
+    table.insert(tweenCalls, {target = target, duration = duration, properties = properties, style = style, direction = direction})
+    for property, value in pairs(properties) do target[property] = value end
+end
+local task = {delay = function(duration, callback) table.insert(delayedCallbacks, {duration = duration, callback = callback}) end}
+local function ClampFrameToScreen() clampCalls += 1 end
+
+__SET_VISIBLE_FUNCTION__
+
+local openedResult = SetVisible(true)
+assert(openedResult == nil and uiVisible and MainFrame.Visible and ScreenGui.Enabled, "show should enable and expose the main UI")
+assert(Body.Visible and Body.Position[4] == bodyTop + 12 and MainFrame.Position == restingPosition, "show should reveal body at resting position in no-animation mode")
+assert(MainScale.Scale == Config.Scale and MainFrame.BackgroundTransparency == Config.Transparency, "show should restore configured scale and transparency")
+assert(initialEntranceSkipped and tutorialOverlay.Visible and blurCalls[1] == true, "show should update entrance/tutorial/blur state")
+print("PASS menu show restores configured UI state")
+
+keyValid = false
+local priorToken, priorReleases = menuAnimationToken, ActiveSliderDrag.releases
+local closedResult = SetVisible(false)
+assert(closedResult == false and warningCount == 1, "hide with invalid key should be rejected and warn")
+assert(uiVisible and MainFrame.Visible and menuAnimationToken == priorToken and ActiveSliderDrag.releases == priorReleases, "rejected hide should not mutate visibility, token, or drag state")
+assert(blurCalls[#blurCalls] == true, "rejected hide should leave blur active")
+print("PASS invalid key prevents hide without state changes")
+
+keyValid = true
+SetVisible(false)
+assert(not uiVisible and not MainFrame.Visible and not Body.Visible, "valid hide should close menu and body")
+assert(MainFrame.Position == restingPosition and MainFrame.Rotation == 0 and MainScale.Scale == Config.Scale, "hide should restore resting geometry")
+assert(not tutorialOverlay.Visible and blurCalls[#blurCalls] == false and ActiveSliderDrag.releases == priorReleases + 1, "hide should release drag and update tutorial/blur")
+print("PASS menu hide closes UI and releases active drag")
+
+minimized = true
+SetVisible(true)
+assert(MainFrame.Visible and uiVisible and not Body.Visible and MainFrame.Size[4] == 38, "show while minimized should reveal only the compact bar")
+assert(not tutorialOverlay.Visible, "tutorial overlay should stay hidden while minimized")
+print("PASS minimized menu opens as a compact bar")
+
+minimized = false
+SetVisible(false)
+Config.MenuAnimation = "fade"
+Config.MenuAnimationMode = "snappy"
+local tweenStart, delayStart = #tweenCalls, #delayedCallbacks
+SetVisible(true)
+assert(MainFrame.Visible and uiVisible and MainFrame.Size[4] == frameHeight, "animated show should expose target frame dimensions")
+assert(#tweenCalls == tweenStart + 3 and math.abs(tweenCalls[tweenStart + 1].duration - 0.46 * 0.62) < 0.0001, "snappy fade show should use expected tweens and duration")
+assert(#delayedCallbacks == delayStart + 2, "animated show should schedule body reveal and completion")
+delayedCallbacks[delayStart + 1].callback()
+assert(Body.Visible, "current animation token should reveal the body")
+local staleShowCompletion = delayedCallbacks[delayStart + 2].callback
+local beforeCloseTweens, beforeCloseDelays = #tweenCalls, #delayedCallbacks
+SetVisible(false)
+assert(not uiVisible and not Body.Visible and #tweenCalls == beforeCloseTweens + 2, "animated hide should fade frame and scale")
+assert(math.abs(tweenCalls[beforeCloseTweens + 1].duration - 0.30 * 0.62) < 0.0001, "snappy fade hide should use expected duration")
+assert(#delayedCallbacks == beforeCloseDelays + 1, "animated hide should schedule final closure")
+local clampBeforeStaleCompletion = clampCalls
+staleShowCompletion()
+assert(MainFrame.Visible and not Body.Visible and clampCalls == clampBeforeStaleCompletion, "stale show completion must not reveal the body or finalize a closing menu")
+delayedCallbacks[#delayedCallbacks].callback()
+assert(not MainFrame.Visible and MainScale.Scale == Config.Scale and MainFrame.BackgroundTransparency == Config.Transparency, "current hide completion should restore closed state")
+print("PASS snappy fade timing, delayed reveal, and stale animation token")

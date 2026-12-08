@@ -341,7 +341,7 @@ Configs manages named settings profiles:
 - Load, delete, and rename profiles.
 - Refresh the profile list.
 - Copy the current configuration to the clipboard or import configuration JSON from the clipboard.
-- Reset supported settings to defaults.
+- Turn off all registered toggles; sliders and other settings are retained.
 - **Game Profiles:** optionally load a profile automatically for a game and bind the active profile to the current experience.
 
 Profiles store supported SiriusLoader configuration/state. They do not guarantee that every temporary game-side effect can be restored after a respawn or server transition.
