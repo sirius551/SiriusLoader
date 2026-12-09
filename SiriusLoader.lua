@@ -11619,8 +11619,18 @@ local function VFXUpdatePlayerOverlay()
                     if e.healthText then
                         local healthTextSize = ESPHealthTextSize or 10
                         e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
+                        local healthTextWidth = math.max(healthTextSize, #e.healthText.Text * healthTextSize * 0.65)
+                        local textHalfWidth = healthTextWidth * 0.5
+                        local healthTextX = healthX
+                        local currentCamera = workspace.CurrentCamera
+                        local viewportWidth = currentCamera and currentCamera.ViewportSize.X or 0
+                        if viewportWidth > 0 then
+                            local minTextX = textHalfWidth + 4
+                            local maxTextX = math.max(minTextX, viewportWidth - textHalfWidth - 4)
+                            healthTextX = math.clamp(healthTextX, minTextX, maxTextX)
+                        end
                         e.healthText.Position = Vector2.new(
-                            healthX,
+                            healthTextX,
                             healthTop - healthTextSize * 0.55 - 2
                         )
                         e.healthText.Size = healthTextSize
