@@ -11590,9 +11590,9 @@ local function VFXUpdatePlayerOverlay()
                         e.healthBack.Thickness = healthThickness + 2
                         e.healthBack.Visible = VFX.HealthBars
                     end
+                    local filledTop = healthTop + healthHeight * (1 - ratio)
                     if e.healthSegments then
                         local segmentCount = #e.healthSegments
-                        local filledTop = healthTop + healthHeight * (1 - ratio)
                         local visibleHeight = math.max(1, healthBottom - filledTop)
                         for index, segment in ipairs(e.healthSegments) do
                             if segment then
@@ -11629,9 +11629,10 @@ local function VFXUpdatePlayerOverlay()
                             local maxTextX = math.max(minTextX, viewportWidth - textHalfWidth - 4)
                             healthTextX = math.clamp(healthTextX, minTextX, maxTextX)
                         end
+                        -- Float the HP label at the current top edge of the filled bar.
                         e.healthText.Position = Vector2.new(
                             healthTextX,
-                            healthTop - healthTextSize * 0.55 - 2
+                            filledTop - healthTextSize * 0.5
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
