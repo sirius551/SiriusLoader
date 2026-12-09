@@ -114,7 +114,7 @@ local Config = {
     BindModes = {},
     BindHUDEnabled = false,
     HiddenTabs = {},
-    HiddenTabsVersion = 2,
+    HiddenTabsVersion = 3,
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
@@ -138,7 +138,7 @@ local Config = {
     MenuAnimationMode = "smooth",
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
-    MenuBlurDefaultsVersion = 2,
+    MenuBlurDefaultsVersion = 3,
     WallHopRotationSmoothness = 0.5,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
@@ -172,17 +172,17 @@ pcall(function()
         if type(data) == "table" then
             -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
             -- Without an explicit schema marker, start with every category visible.
-            if tonumber(data.HiddenTabsVersion) ~= 2 then
+            if tonumber(data.HiddenTabsVersion) ~= 3 then
                 data.HiddenTabs = {}
-                data.HiddenTabsVersion = 2
+                data.HiddenTabsVersion = 3
             end
             -- One-time migration: configs created before the blur default was reliable
             -- may contain a stale false value. Persist the new default exactly once.
-            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 2
+            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 3
             if migrateBlurDefaults then
                 data.MenuBlurEnabled = true
                 data.MenuBlurSize = 16
-                data.MenuBlurDefaultsVersion = 2
+                data.MenuBlurDefaultsVersion = 3
             end
             for k, v in pairs(data) do Config[k] = v end
             if migrateBlurDefaults then Config.__SiriusPersistMigration = true end
@@ -4614,9 +4614,15 @@ local function CreateTab(name, icon)
         end
         local function setValue(value, silent)
             value = tostring(value or "")
+            local validChoice = false
             for _, choice in ipairs(choices) do
-                if choice == value then selected = value break end
+                if choice == value then
+                    selected = value
+                    validChoice = true
+                    break
+                end
             end
+            if not validChoice then return end
             render()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, selected)
@@ -5844,9 +5850,7 @@ local UI_TABS = {
         Notify("Target", "Парение над целью включено", 1.5)
     end)
 
-    -- Держаться за спиной
-    -- BUG FIX: CFrame.new(0,0,dist) ставит нас ПЕРЕД целью (Roblox Z идёт назад).
-    -- Нужно CFrame.new(0,0,-dist) чтобы быть сзади по LookVector.
+    -- Держаться за спиной: локальная ось +Z находится позади цели.
     local hoverBehindD = 3.5
     UI_TABS.Target:Slider("Дистанция за спиной (studs)", 1, 15, 3.5, function(v) hoverBehindD = v end, 1)
     UI_TABS.Target:Toggle("Держаться за спиной цели", false, function(on)
@@ -5858,7 +5862,7 @@ local UI_TABS = {
             if not (p and r) then return end
             local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if not tr then return end
-            local behindPos = tr.CFrame * CFrame.new(0, 0, -hoverBehindD)  -- FIX: было +, должно быть -
+            local behindPos = tr.CFrame * CFrame.new(0, 0, hoverBehindD)
             r.CFrame = CFrame.new(behindPos.Position, tr.Position)
         end))
         Notify("Target", "Слежение за спиной включено", 1.5)
@@ -5876,7 +5880,7 @@ local UI_TABS = {
             if not (p and r) then return end
             local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if not tr then return end
-            local frontPos = tr.CFrame * CFrame.new(0, 0, hoverFrontD)
+            local frontPos = tr.CFrame * CFrame.new(0, 0, -hoverFrontD)
             r.CFrame = CFrame.new(frontPos.Position, tr.Position)
         end))
         Notify("Target", "Слежение перед целью включено", 1.5)
@@ -7176,10 +7180,10 @@ local function runFlingTrap()
         local verticalAcceleration = math.abs((velocity.Y - previousVelocity.Y) / safeDt + workspace.Gravity)
 
         if now < protectionUntil then
-            if speed > 8 or angularSpeed > 18 then
-                restoreSafePosition(root, now)
-                zeroAssemblyMotion(root)
-            end
+            -- Keep correcting server-side position snaps during the protection
+            -- window, even when the replicated velocity is already near zero.
+            restoreSafePosition(root, now)
+            zeroAssemblyMotion(root)
             previousVelocity = Vector3.zero
             previousHorizontalVelocity = Vector3.zero
             return
@@ -7196,12 +7200,14 @@ local function runFlingTrap()
         local contactSpeedLimit = math.max(48, expectedSpeed * 1.4 + 18)
 
         local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+        -- A nearby attacker should not freeze the recovery point while the local
+        -- character is moving normally; otherwise a later trigger can snap them
+        -- back to an old spawn position.
         local normalStableMotion = grounded
             and math.abs(velocity.Y) < 18
             and horizontalAcceleration < 60
             and verticalAcceleration < 85
             and angularSpeed < 45
-            and not attackerDetected
             and not hasLegitimateMotion(character, humanoid)
         if normalStableMotion and speed < math.max(90, expectedSpeed * 1.7 + 30) and root.Position.Y > -100 then
             safeCFrame, lastSafeAt = root.CFrame, now
@@ -7431,6 +7437,7 @@ local flingModuleActive = true
 local previousSkidFlingOne = ExecutorEnv.SiriusSkidFlingOne
 local previousFlingOldPos = ExecutorEnv.OldPos
 UI_TABS.Fling:Button("Fling All", function()
+    if _G.selfFlingStart then pcall(_G.selfFlingStart) end
     local function SkidFling(TargetPlayer)
         local Character = LocalPlayer.Character
         local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
@@ -7483,11 +7490,14 @@ UI_TABS.Fling:Button("Fling All", function()
         if not flingModuleActive then break end
         if p ~= LocalPlayer then pcall(SkidFling, p) end
     end
+    if _G.selfFlingStop then pcall(_G.selfFlingStop) end
 end, true)
 
 local loopFlingCfg = { active = false, thread = nil }
 
 local function SkidFlingOne(TargetPlayer)
+    if _G.selfFlingStart then pcall(_G.selfFlingStart) end
+    local ok, err = pcall(function()
     local Character = LocalPlayer.Character
     local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
     local RootPart = Humanoid and Humanoid.RootPart
@@ -7540,6 +7550,9 @@ local function SkidFlingOne(TargetPlayer)
         if ExecutorEnv.OldPos then RootPart.CFrame = ExecutorEnv.OldPos end
     end)
     workspace.FallenPartsDestroyHeight = oldDestroyHeight
+    end)
+    if _G.selfFlingStop then pcall(_G.selfFlingStop) end
+    if not ok then error(err, 0) end
 end
 ExecutorEnv.SiriusSkidFlingOne = SkidFlingOne
 
@@ -11566,9 +11579,10 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    local healthTop = boxBaseY + 22 + healthOffset.Y
-                    local healthHeight = math.max(65, h - 42)
-                    local healthBottom = healthTop + healthHeight
+                    local healthInset = math.min(22, math.max(0, h * 0.08))
+                    local healthTop = boxBaseY + healthInset + healthOffset.Y
+                    local healthBottom = boxBaseY + h - healthInset + healthOffset.Y
+                    local healthHeight = math.max(1, healthBottom - healthTop)
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
                         e.healthBack.To = Vector2.new(healthX, healthTop)
@@ -11576,9 +11590,9 @@ local function VFXUpdatePlayerOverlay()
                         e.healthBack.Thickness = healthThickness + 2
                         e.healthBack.Visible = VFX.HealthBars
                     end
+                    local filledTop = healthTop + healthHeight * (1 - ratio)
                     if e.healthSegments then
                         local segmentCount = #e.healthSegments
-                        local filledTop = healthTop + healthHeight * (1 - ratio)
                         local visibleHeight = math.max(1, healthBottom - filledTop)
                         for index, segment in ipairs(e.healthSegments) do
                             if segment then
@@ -11605,9 +11619,20 @@ local function VFXUpdatePlayerOverlay()
                     if e.healthText then
                         local healthTextSize = ESPHealthTextSize or 10
                         e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
+                        local healthTextWidth = math.max(healthTextSize, #e.healthText.Text * healthTextSize * 0.65)
+                        local textHalfWidth = healthTextWidth * 0.5
+                        local healthTextX = healthX
+                        local currentCamera = workspace.CurrentCamera
+                        local viewportWidth = currentCamera and currentCamera.ViewportSize.X or 0
+                        if viewportWidth > 0 then
+                            local minTextX = textHalfWidth + 4
+                            local maxTextX = math.max(minTextX, viewportWidth - textHalfWidth - 4)
+                            healthTextX = math.clamp(healthTextX, minTextX, maxTextX)
+                        end
+                        -- Keep the HP label over the filled bar, following its top as health changes.
                         e.healthText.Position = Vector2.new(
-                            healthX,
-                            healthTop - healthTextSize - 3
+                            healthTextX,
+                            filledTop + healthTextSize * 0.5
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
@@ -12184,7 +12209,8 @@ end)()
             for _, expiresAt in pairs(data.flags) do
                 if expiresAt > now then activeCount += 1 end
             end
-            return activeCount >= 2
+            local sustainedFlight = data.flags.flight and data.flags.flight > now
+            return activeCount >= 2 or sustainedFlight
         end
         ESPIsSuspect = ESPIsSuspectFallback
 
@@ -13611,7 +13637,10 @@ end)()
                     for key, expiry in pairs(data.flags) do
                         if expiry <= now then data.flags[key] = nil else active += 1 end
                     end
-                    if active >= 2 and not (ESPIsTrusted and ESPIsTrusted(player)) then count += 1 end
+                    local sustainedFlight = data.flags.flight and data.flags.flight > now
+                    if (active >= 2 or sustainedFlight) and not (ESPIsTrusted and ESPIsTrusted(player)) then
+                        count += 1
+                    end
                 else
                     ESPDetectionState[player] = nil
                 end
@@ -13643,7 +13672,9 @@ end)()
                 data = {
                     lastPos = root.Position,
                     lastTime = now,
+                    afkTime = 0,
                     airHover = 0,
+                    airAscent = 0,
                     speedSamples = 0,
                     flingSamples = 0,
                     jumpSamples = 0,
@@ -13665,6 +13696,33 @@ end)()
             local horizontalSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
             local pingBad = ping == nil or ping > detectorOptions.TeleportMaxPing
             local lagInterval = dt > 0.62 or dt < 0.08
+
+            -- AFK detection must not depend on FloorMaterial: some games keep
+            -- idle/custom characters in the Air state and small replication jitter is normal.
+            local afk = not lagInterval
+                and hum.MoveDirection.Magnitude < 0.05
+                and horizontalSpeed < 4
+                and delta < 1.5
+            if afk then
+                data.afkTime = (data.afkTime or 0) + dt
+            else
+                data.afkTime = 0
+            end
+            if data.afkTime >= 1.25 then
+                table.clear(data.flags)
+                data.pendingTeleport = nil
+                data.airHover = 0
+                data.airAscent = 0
+                data.speedSamples = 0
+                data.flingSamples = 0
+                data.jumpSamples = 0
+                data.airJumpSamples = 0
+                data.noclipSamples = 0
+                data.lastAirborneJumping = false
+                data.lastPos, data.lastTime = pos, now
+                ESPApplyChams(player)
+                return
+            end
 
             -- A candidate is confirmed by the next stable sample, not by the initial spike.
             local teleportExempt = ESPHasLegitMovementOverride
@@ -13745,9 +13803,16 @@ end)()
                 else
                     data.airHover = math.max(0, data.airHover - math.max(dt, 0) * 1.5)
                 end
-                if data.airHover >= detectorOptions.FlightTime then
+                if not flightExempt and hum.FloorMaterial == Enum.Material.Air
+                    and velocity.Y > 12 and state ~= Enum.HumanoidStateType.Jumping then
+                    data.airAscent += math.max(dt, 0)
+                else
+                    data.airAscent = math.max(0, data.airAscent - math.max(dt, 0) * 1.5)
+                end
+                if data.airHover >= detectorOptions.FlightTime or data.airAscent >= 1.25 then
                     ESPFlag(data, "flight", now)
                     data.airHover = 0
+                    data.airAscent = 0
                 end
 
                 -- Fling signals are also ignored when ping is unavailable or above the configured limit.
@@ -13846,8 +13911,8 @@ end)()
 
         UI_TABS.ESP:Section("Детектор подозрительного поведения")
         UI_TABS.ESP:Label(VisualText(
-            "Это эвристика, не доказательство. Нужны два сигнала. Админ-роли и игровые атрибуты учитываются; неизвестные админовские способности добавь в исключения вручную.",
-            "Heuristics, not proof. Two signals are required. Admin roles and game attributes are respected; add unknown admin abilities to the ignore list manually."
+            "Это эвристика, не доказательство. Устойчивый полёт отмечается отдельно; для остальных случаев нужны два сигнала. Админ-роли и игровые атрибуты учитываются; неизвестные способности добавь в исключения вручную.",
+            "Heuristics, not proof. Sustained flight is flagged on its own; other cases require two signals. Admin roles and game attributes are respected; add unknown abilities to the ignore list manually."
         ))
         UI_TABS.ESP:Toggle("Определять подозрительное движение", false, function(on)
             startESPDetector(on)
