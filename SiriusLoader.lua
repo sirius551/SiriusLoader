@@ -114,7 +114,7 @@ local Config = {
     BindModes = {},
     BindHUDEnabled = false,
     HiddenTabs = {},
-    HiddenTabsVersion = 2,
+    HiddenTabsVersion = 3,
     SectionOrder = {},
     AutoGameProfiles = true,
     GameProfileBindings = {},
@@ -138,7 +138,7 @@ local Config = {
     MenuAnimationMode = "smooth",
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
-    MenuBlurDefaultsVersion = 2,
+    MenuBlurDefaultsVersion = 3,
     WallHopRotationSmoothness = 0.5,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
@@ -172,17 +172,17 @@ pcall(function()
         if type(data) == "table" then
             -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
             -- Without an explicit schema marker, start with every category visible.
-            if tonumber(data.HiddenTabsVersion) ~= 2 then
+            if tonumber(data.HiddenTabsVersion) ~= 3 then
                 data.HiddenTabs = {}
-                data.HiddenTabsVersion = 2
+                data.HiddenTabsVersion = 3
             end
             -- One-time migration: configs created before the blur default was reliable
             -- may contain a stale false value. Persist the new default exactly once.
-            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 2
+            local migrateBlurDefaults = tonumber(data.MenuBlurDefaultsVersion) ~= 3
             if migrateBlurDefaults then
                 data.MenuBlurEnabled = true
                 data.MenuBlurSize = 16
-                data.MenuBlurDefaultsVersion = 2
+                data.MenuBlurDefaultsVersion = 3
             end
             for k, v in pairs(data) do Config[k] = v end
             if migrateBlurDefaults then Config.__SiriusPersistMigration = true end
