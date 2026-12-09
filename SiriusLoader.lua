@@ -12198,7 +12198,8 @@ end)()
             for _, expiresAt in pairs(data.flags) do
                 if expiresAt > now then activeCount += 1 end
             end
-            return activeCount >= 2
+            local sustainedFlight = data.flags.flight and data.flags.flight > now
+            return activeCount >= 2 or sustainedFlight
         end
         ESPIsSuspect = ESPIsSuspectFallback
 
@@ -13625,7 +13626,10 @@ end)()
                     for key, expiry in pairs(data.flags) do
                         if expiry <= now then data.flags[key] = nil else active += 1 end
                     end
-                    if active >= 2 and not (ESPIsTrusted and ESPIsTrusted(player)) then count += 1 end
+                    local sustainedFlight = data.flags.flight and data.flags.flight > now
+                    if (active >= 2 or sustainedFlight) and not (ESPIsTrusted and ESPIsTrusted(player)) then
+                        count += 1
+                    end
                 else
                     ESPDetectionState[player] = nil
                 end
@@ -13659,6 +13663,7 @@ end)()
                     lastTime = now,
                     afkTime = 0,
                     airHover = 0,
+                    airAscent = 0,
                     speedSamples = 0,
                     flingSamples = 0,
                     jumpSamples = 0,
@@ -13696,6 +13701,7 @@ end)()
                 table.clear(data.flags)
                 data.pendingTeleport = nil
                 data.airHover = 0
+                data.airAscent = 0
                 data.speedSamples = 0
                 data.flingSamples = 0
                 data.jumpSamples = 0
@@ -13786,9 +13792,16 @@ end)()
                 else
                     data.airHover = math.max(0, data.airHover - math.max(dt, 0) * 1.5)
                 end
-                if data.airHover >= detectorOptions.FlightTime then
+                if not flightExempt and hum.FloorMaterial == Enum.Material.Air
+                    and velocity.Y > 12 and state ~= Enum.HumanoidStateType.Jumping then
+                    data.airAscent += math.max(dt, 0)
+                else
+                    data.airAscent = math.max(0, data.airAscent - math.max(dt, 0) * 1.5)
+                end
+                if data.airHover >= detectorOptions.FlightTime or data.airAscent >= 1.25 then
                     ESPFlag(data, "flight", now)
                     data.airHover = 0
+                    data.airAscent = 0
                 end
 
                 -- Fling signals are also ignored when ping is unavailable or above the configured limit.
@@ -13887,8 +13900,8 @@ end)()
 
         UI_TABS.ESP:Section("Детектор подозрительного поведения")
         UI_TABS.ESP:Label(VisualText(
-            "Это эвристика, не доказательство. Нужны два сигнала. Админ-роли и игровые атрибуты учитываются; неизвестные админовские способности добавь в исключения вручную.",
-            "Heuristics, not proof. Two signals are required. Admin roles and game attributes are respected; add unknown admin abilities to the ignore list manually."
+            "Это эвристика, не доказательство. Устойчивый полёт отмечается отдельно; для остальных случаев нужны два сигнала. Админ-роли и игровые атрибуты учитываются; неизвестные способности добавь в исключения вручную.",
+            "Heuristics, not proof. Sustained flight is flagged on its own; other cases require two signals. Admin roles and game attributes are respected; add unknown abilities to the ignore list manually."
         ))
         UI_TABS.ESP:Toggle("Определять подозрительное движение", false, function(on)
             startESPDetector(on)
