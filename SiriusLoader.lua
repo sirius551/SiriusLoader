@@ -11579,7 +11579,7 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    local healthInset = math.min(22, math.max(0, h * 0.20))
+                    local healthInset = math.min(22, math.max(0, h * 0.08))
                     local healthTop = boxBaseY + healthInset + healthOffset.Y
                     local healthBottom = boxBaseY + h - healthInset + healthOffset.Y
                     local healthHeight = math.max(1, healthBottom - healthTop)
@@ -11621,7 +11621,7 @@ local function VFXUpdatePlayerOverlay()
                         e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
                         e.healthText.Position = Vector2.new(
                             healthX,
-                            healthTop - healthTextSize - 3
+                            healthTop - healthTextSize * 0.55 - 2
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
