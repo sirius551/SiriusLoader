@@ -17990,6 +17990,81 @@ UI_TABS.Fun:Button(Lang.resetSky, function()
     Notify(Lang.skySec, "Исходное небо восстановлено", 2)
 end)
 
+-- Скин Куркупы: локально применяем внешний Roblox-аватар к своему персонажу.
+local KURKUPA_USER_ID = 2805651611
+local kurkupaApplyToken = 0
+local kurkupaSavedDescription
+local kurkupaOriginalCharacter
+local kurkupaRespawnConn
+
+local function applyKurkupaSkin()
+    kurkupaApplyToken += 1
+    local token = kurkupaApplyToken
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not (character and humanoid) then
+        Notify("Скин Куркупы", "Персонаж ещё не загружен", 3, true)
+        return
+    end
+
+    local ok, description = pcall(function()
+        return Players:GetHumanoidDescriptionFromUserId(KURKUPA_USER_ID)
+    end)
+    if not ok or not description then
+        Notify("Скин Куркупы", "Не удалось получить описание аватара Roblox", 4, true)
+        return
+    end
+    if token ~= kurkupaApplyToken or LocalPlayer.Character ~= character then
+        pcall(function() description:Destroy() end)
+        return
+    end
+
+    if not kurkupaSavedDescription or kurkupaOriginalCharacter ~= character then
+        local savedOk, saved = pcall(function() return humanoid:GetAppliedDescription() end)
+        if savedOk and saved then
+            if kurkupaSavedDescription then pcall(function() kurkupaSavedDescription:Destroy() end) end
+            kurkupaSavedDescription = saved
+            kurkupaOriginalCharacter = character
+        end
+    end
+
+    local applied, applyError = pcall(function()
+        humanoid:ApplyDescription(description)
+    end)
+    pcall(function() description:Destroy() end)
+    if not applied then
+        Notify("Скин Куркупы", "Ошибка применения: " .. tostring(applyError), 4, true)
+        return
+    end
+    Notify("Скин Куркупы", "Аватар применён локально", 3)
+end
+
+local function restoreKurkupaSkin()
+    kurkupaApplyToken += 1
+    if kurkupaRespawnConn then
+        pcall(function() kurkupaRespawnConn:Disconnect() end)
+        kurkupaRespawnConn = nil
+    end
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid and kurkupaSavedDescription and kurkupaOriginalCharacter == character then
+        local ok, err = pcall(function()
+            humanoid:ApplyDescription(kurkupaSavedDescription)
+        end)
+        if not ok then Notify("Скин Куркупы", "Не удалось восстановить исходный аватар: " .. tostring(err), 4, true) end
+    end
+    if kurkupaSavedDescription then
+        pcall(function() kurkupaSavedDescription:Destroy() end)
+        kurkupaSavedDescription = nil
+    end
+    kurkupaOriginalCharacter = nil
+end
+
+UI_TABS.Fun:Button("Скин Куркупы", applyKurkupaSkin, true)
+UI_TABS.Fun:Button("Вернуть исходный скин", restoreKurkupaSkin, true)
+OnUnload(restoreKurkupaSkin)
+
+
 OnUnload(function()
     ksActive, dsActive = false, false
     disconnectKsConns()
