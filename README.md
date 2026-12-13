@@ -10,15 +10,32 @@
 
 ## Contents
 
-1. [Overview](#overview)
-2. [Interface controls](#interface-controls)
-3. [Tabs and features](#tabs-and-features)
-4. [Configuration and profiles](#configuration-and-profiles)
-5. [Keybinds](#keybinds)
-6. [Updates and source loading](#updates-and-source-loading)
-7. [Executor compatibility](#executor-compatibility)
-8. [Diagnostics and troubleshooting](#diagnostics-and-troubleshooting)
-9. [Limitations](#limitations)
+1. [Quick start](#quick-start)
+2. [Overview](#overview)
+3. [Interface controls](#interface-controls)
+4. [Tabs and features](#tabs-and-features)
+5. [Configuration and profiles](#configuration-and-profiles)
+6. [Keybinds](#keybinds)
+7. [Updates and source loading](#updates-and-source-loading)
+8. [Executor compatibility](#executor-compatibility)
+9. [Diagnostics and troubleshooting](#diagnostics-and-troubleshooting)
+10. [Limitations](#limitations)
+
+## Quick start
+
+1. Join a Roblox experience where you are permitted to use client-side tools.
+2. Open a compatible executor and run the loader from the official repository:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusLoader.lua"))()
+```
+
+3. Wait for the interface to initialize. On desktop, use the configured menu key; on touch devices, use the floating **SL** button.
+4. Open **Settings** to choose a theme, language, layout, and menu key. Use **Configs** to save supported settings as a named profile.
+
+The loader requires an environment that can retrieve the source over HTTP and compile/execute Lua code. Individual features may require additional executor APIs; see [Executor compatibility](#executor-compatibility).
+
+Use the raw source and updates from this repository only. Avoid modified copies and do not execute code you have not reviewed.
 
 ## Overview
 
@@ -189,14 +206,15 @@ The detector is heuristic. Lag, game mechanics, vehicles, scripted movement, and
 
 ### Fun
 
-Fun contains cosmetic and entertainment features:
+Fun contains sound, skybox, and avatar-cosmetic tools:
 
-- **Hero Aura:** a local visual aura effect.
-- **Local effects:** configurable visual/particle effects, including particle density.
-- **Kill Sound and Death Sound:** select a built-in sound or enter a custom asset ID; test buttons preview the selected sound where supported.
-- **Sky changer:** choose a sky preset, enter a custom sky asset ID, apply it, or restore the default sky.
-- **Reset Fun Effects:** clears effects controlled by this tab.
-- Shortcuts open Movement and Player animation/emote tools.
+- **Kill Sound:** plays the selected sound when another player in the current server dies. Choose from the built-in sound list or enter a custom Roblox audio asset ID. A test button plays the selected sound immediately.
+- **Death Sound:** plays the selected sound when the local character dies. It has its own built-in list, custom audio asset ID, and test button. While enabled, the feature also suppresses supported default death sounds on the local character; the original sound volumes are restored when the feature is disabled or the hub unloads.
+- **Sky changer:** cycle through the **Pink Sky, Sunset, Minecraft, Old Roblox, Space, and Bloxburg** presets, or enter a custom sky asset ID. Apply the selected sky and use the reset action to restore the sky objects captured when the module initialized.
+- **Kurkupa Skin:** fetches the avatar description for [Roblox user 2805651611](https://www.roblox.com/users/2805651611/profile/) and attempts to apply it to the local character.
+- **Restore original skin:** reapplies the local character's saved appearance description when the original character instance is still available.
+
+The avatar feature changes the local character appearance; it does not change the Roblox account avatar. Avatar retrieval and appearance application can fail or be overridden by the experience. The selected audio asset must be available to the client and permitted by Roblox for playback.
 
 ### Misc
 
