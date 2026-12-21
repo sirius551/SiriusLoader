@@ -11633,10 +11633,10 @@ local function VFXUpdatePlayerOverlay()
                         end
                         -- Keep the HP label above the bar so it does not cover
                         -- the character or move with the current health fill.
-                        e.healthText.Position = Vector2.new(
-                            healthTextX,
-                            healthTop - healthTextSize * 0.5 - 24
-                        )
+                        local healthTextY = healthTop - healthTextSize * 0.5 - 16
+                        -- Keep the HP value below the name pill on small, distant boxes.
+                        healthTextY = math.max(healthTextY, topY + healthTextSize + 4)
+                        e.healthText.Position = Vector2.new(healthTextX, healthTextY)
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
                         e.healthText.Center = true
