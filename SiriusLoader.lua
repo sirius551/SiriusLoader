@@ -11631,10 +11631,11 @@ local function VFXUpdatePlayerOverlay()
                             local maxTextX = math.max(minTextX, viewportWidth - textHalfWidth - 4)
                             healthTextX = math.clamp(healthTextX, minTextX, maxTextX)
                         end
-                        -- Keep the HP label over the filled bar, following its top as health changes.
+                        -- Keep the HP label above the bar so it does not cover
+                        -- the character or move with the current health fill.
                         e.healthText.Position = Vector2.new(
                             healthTextX,
-                            filledTop + healthTextSize * 0.5
+                            healthTop - healthTextSize * 0.5 - 4
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
