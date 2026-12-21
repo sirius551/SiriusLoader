@@ -11635,7 +11635,7 @@ local function VFXUpdatePlayerOverlay()
                         -- the character or move with the current health fill.
                         e.healthText.Position = Vector2.new(
                             healthTextX,
-                            healthTop - healthTextSize * 0.5 - 4
+                            healthTop - healthTextSize * 0.5 - 24
                         )
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
