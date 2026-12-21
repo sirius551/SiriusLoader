@@ -11579,13 +11579,23 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    -- Anchor bar height to the projected head-to-root span. Aggregate
-                    -- model bounds can include accessories and stretch the bar far past
-                    -- the visible character, especially at long distances.
-                    local headScreenPoint = cam:WorldToViewportPoint(head.Position)
-                    local headRootSpan = math.abs(rootScreenPoint.Y - headScreenPoint.Y)
-                    local healthHeight = math.max(2, math.min(h * 0.72, headRootSpan * 1.35))
-                    local healthCenterY = (rootScreenPoint.Y + headScreenPoint.Y) * 0.5
+                    -- Use the projected body endpoints so the bar follows the full
+                    -- character height at every distance without accessory bounds.
+                    local bodyTopPoint = cam:WorldToViewportPoint(
+                        head.Position + Vector3.new(0, head.Size.Y * 0.5, 0)
+                    )
+                    local bodyBottomPoint = cam:WorldToViewportPoint(
+                        root.Position - Vector3.new(0, hum.HipHeight + root.Size.Y * 0.5, 0)
+                    )
+                    local bodyTopY, bodyBottomY
+                    if bodyTopPoint.Z > 0 and bodyBottomPoint.Z > 0 then
+                        bodyTopY, bodyBottomY = bodyTopPoint.Y, bodyBottomPoint.Y
+                    else
+                        bodyTopY, bodyBottomY = topY, bottomY
+                    end
+                    local bodyHeight = math.abs(bodyBottomY - bodyTopY)
+                    local healthHeight = math.max(2, math.min(h * 0.82, bodyHeight * 0.82))
+                    local healthCenterY = (bodyTopY + bodyBottomY) * 0.5
                     local healthTop = healthCenterY - healthHeight * 0.5 + healthOffset.Y
                     local healthBottom = healthTop + healthHeight
                     if e.healthBack then
