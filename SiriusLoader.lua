@@ -11623,7 +11623,9 @@ local function VFXUpdatePlayerOverlay()
                         e.healthText.Text = tostring(math.floor(hum.Health + 0.5))
                         local healthTextWidth = math.max(healthTextSize, #e.healthText.Text * healthTextSize * 0.65)
                         local textHalfWidth = healthTextWidth * 0.5
-                        local healthTextX = healthX
+                        -- Place HP just outside the bar so nearby player labels
+                        -- cannot cover it and overlapping players remain distinguishable.
+                        local healthTextX = healthX - textHalfWidth - healthThickness * 0.5 - 3
                         local currentCamera = workspace.CurrentCamera
                         local viewportWidth = currentCamera and currentCamera.ViewportSize.X or 0
                         if viewportWidth > 0 then
@@ -11631,11 +11633,11 @@ local function VFXUpdatePlayerOverlay()
                             local maxTextX = math.max(minTextX, viewportWidth - textHalfWidth - 4)
                             healthTextX = math.clamp(healthTextX, minTextX, maxTextX)
                         end
-                        -- Keep the HP label above the bar so it does not cover
-                        -- the character or move with the current health fill.
-                        local healthTextY = healthTop - healthTextSize * 0.5 - 16
-                        -- Keep the HP value below the name pill on small, distant boxes.
-                        healthTextY = math.max(healthTextY, topY + healthTextSize + 4)
+                        -- Align the label with the bar's top edge, below the name pill.
+                        local healthTextY = math.max(
+                            healthTop + healthTextSize * 0.5,
+                            topY + healthTextSize + 4
+                        )
                         e.healthText.Position = Vector2.new(healthTextX, healthTextY)
                         e.healthText.Size = healthTextSize
                         e.healthText.Color = Color3.fromRGB(245, 247, 252)
