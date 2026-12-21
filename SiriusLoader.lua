@@ -11579,11 +11579,14 @@ local function VFXUpdatePlayerOverlay()
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = boxBaseX - healthThickness - 9 + healthOffset.X
-                    -- Keep the bar at a stable proportion of the projected character
-                    -- height. Fixed pixel insets made it look increasingly long on
-                    -- distant, smaller targets.
-                    local healthHeight = math.max(1, h * 0.72)
-                    local healthTop = boxBaseY + (h - healthHeight) * 0.5 + healthOffset.Y
+                    -- Anchor bar height to the projected head-to-root span. Aggregate
+                    -- model bounds can include accessories and stretch the bar far past
+                    -- the visible character, especially at long distances.
+                    local headScreenPoint = cam:WorldToViewportPoint(head.Position)
+                    local headRootSpan = math.abs(rootScreenPoint.Y - headScreenPoint.Y)
+                    local healthHeight = math.max(2, math.min(h * 0.72, headRootSpan * 1.35))
+                    local healthCenterY = (rootScreenPoint.Y + headScreenPoint.Y) * 0.5
+                    local healthTop = healthCenterY - healthHeight * 0.5 + healthOffset.Y
                     local healthBottom = healthTop + healthHeight
                     if e.healthBack then
                         e.healthBack.From = Vector2.new(healthX, healthBottom)
