@@ -7400,11 +7400,17 @@ UI_TABS.Fling:Button("Бросить снежок", function()
     firstTween:Play()
     firstTween.Completed:Wait()
     if not ball.Parent then snowballBusy = false return end
-    local flight = TweenService:Create(ball, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+    local arcUp = TweenService:Create(ball, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        CFrame = CFrame.new(midpoint)
+    })
+    arcUp:Play()
+    arcUp.Completed:Wait()
+    if not ball.Parent then snowballBusy = false return end
+    local arcDown = TweenService:Create(ball, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
         CFrame = CFrame.new(endPosition)
     })
-    flight:Play()
-    flight.Completed:Wait()
+    arcDown:Play()
+    arcDown.Completed:Wait()
     if ball.Parent then
         local burst = Instance.new("ParticleEmitter")
         burst.Texture = "rbxasset://textures/particles/sparkles_main.dds"
