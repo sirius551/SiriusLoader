@@ -9635,13 +9635,16 @@ UI_TABS.Movement:Toggle("Ходьба по воздуху", false, function(on)
                 hasAscended = true
                 airWalkY = getFootPlatformY(currentRoot)
             elseif hasAscended then
-                -- Фиксируем платформу только после реального подъёма и
-                -- достижения вершины, а не в первый кадр состояния Jumping.
+                -- Фиксируем платформу после подъёма и достижения вершины.
                 airWalkY = getFootPlatformY(currentRoot)
                 jumpTracking = false
                 hasAscended = false
                 airWalkPlatform.CanCollide = true
             end
+        elseif state == Enum.HumanoidStateType.Freefall then
+            -- Сход с края не вызывает Jumping: включаем платформу и в этом случае.
+            -- Её высота остаётся на уровне, где игрок начал падать.
+            airWalkPlatform.CanCollide = true
         end
 
         airWalkPlatform.CFrame = CFrame.new(
