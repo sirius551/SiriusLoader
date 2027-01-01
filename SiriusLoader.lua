@@ -15955,6 +15955,109 @@ end)()
 
 UI_TABS.Player:Section("Внешний вид (локально)")
 
+-- Применение аватара Roblox по username. Изменение локальное: другие игроки
+-- могут не увидеть его, если игра не поддерживает клиентскую смену внешности.
+local avatarUsername = ""
+local avatarApplyToken = 0
+local avatarSavedDescription
+local avatarSavedCharacter
+
+local function restoreUsernameAvatar()
+    avatarApplyToken += 1
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid and avatarSavedDescription and avatarSavedCharacter == character then
+        local ok, err = pcall(function()
+            humanoid:ApplyDescription(avatarSavedDescription)
+        end)
+        if not ok then
+            Notify("Скин игрока", "Не удалось восстановить исходный аватар: " .. tostring(err), 4, true)
+        end
+    end
+    if avatarSavedDescription then
+        pcall(function() avatarSavedDescription:Destroy() end)
+        avatarSavedDescription = nil
+    end
+    avatarSavedCharacter = nil
+end
+
+local function applyUsernameAvatar()
+    local username = (avatarUsername or ""):match("^%s*(.-)%s*$")
+    if username == "" then
+        Notify("Скин игрока", "Сначала введи username игрока.", 3, true)
+        return
+    end
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not (character and humanoid) then
+        Notify("Скин игрока", "Персонаж ещё не загружен.", 3, true)
+        return
+    end
+
+    avatarApplyToken += 1
+    local token = avatarApplyToken
+    Notify("Скин игрока", "Получаю аватар @" .. username .. "...", 2, true)
+
+    task.spawn(function()
+        local idOk, userId = pcall(function()
+            return Players:GetUserIdFromNameAsync(username)
+        end)
+        if not idOk or type(userId) ~= "number" then
+            if token == avatarApplyToken then
+                Notify("Скин игрока", "Игрок с таким username не найден.", 4, true)
+            end
+            return
+        end
+
+        local descriptionOk, description = pcall(function()
+            return Players:GetHumanoidDescriptionFromUserId(userId)
+        end)
+        if not descriptionOk or not description then
+            if token == avatarApplyToken then
+                Notify("Скин игрока", "Не удалось загрузить аватар Roblox.", 4, true)
+            end
+            return
+        end
+
+        if token ~= avatarApplyToken or LocalPlayer.Character ~= character or not humanoid.Parent then
+            pcall(function() description:Destroy() end)
+            return
+        end
+
+        if not avatarSavedDescription or avatarSavedCharacter ~= character then
+            local savedOk, saved = pcall(function()
+                return humanoid:GetAppliedDescription()
+            end)
+            if savedOk and saved then
+                if avatarSavedDescription then
+                    pcall(function() avatarSavedDescription:Destroy() end)
+                end
+                avatarSavedDescription = saved
+                avatarSavedCharacter = character
+            end
+        end
+
+        local applied, applyError = pcall(function()
+            humanoid:ApplyDescription(description)
+        end)
+        pcall(function() description:Destroy() end)
+        if not applied then
+            Notify("Скин игрока", "Ошибка применения аватара: " .. tostring(applyError), 4, true)
+            return
+        end
+        Notify("Скин игрока", "Аватар @" .. username .. " применён локально.", 3, true)
+    end)
+end
+
+UI_TABS.Player:Input("Username игрока для скина", "Например: Builderman", function(value)
+    avatarUsername = value or ""
+end)
+UI_TABS.Player:Button("Применить скин игрока", applyUsernameAvatar, true)
+UI_TABS.Player:Button("Вернуть свой исходный скин", restoreUsernameAvatar, true)
+OnUnload(restoreUsernameAvatar)
+
+
 -- Цвет всех частей персонажа
 local bodyColorConn
 local savedBodyColors = {}
