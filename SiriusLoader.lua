@@ -6899,7 +6899,10 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-UI_TABS.Fling:Label("Встроенные инструменты Sirius: Touch Fling, Fling All, Loop Fling All и FlingTrap — защита от чужого флинга.")
+local flingIntro = UI_TABS.Fling:Label("Инструменты флинга и защита от чужих импульсов.")
+flingIntro.Size = UDim2.new(1, 0, 0, 34)
+flingIntro.AutomaticSize = Enum.AutomaticSize.None
+flingIntro.TextYAlignment = Enum.TextYAlignment.Center
 UI_TABS.Fling:Section("Защита")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
@@ -7335,6 +7338,90 @@ OnUnload(function()
     flingTrapChild = nil
     if child then CleanupChild(child) end
 end)
+
+UI_TABS.Fling:Section("Снежок · визуальный бросок")
+UI_TABS.Fling:Label("Локальный эффект: снежок летит к выбранному игроку. Попадание и физика других персонажей не затрагиваются.")
+local snowballUsername = ""
+local snowballBusy = false
+UI_TABS.Fling:Input("Username цели", "Например: Builderman", function(value)
+    snowballUsername = tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end)
+local snowballFolder = Instance.new("Folder")
+snowballFolder.Name = "SiriusSnowballVisuals"
+snowballFolder.Parent = workspace
+OnUnload(function()
+    if snowballFolder and snowballFolder.Parent then snowballFolder:Destroy() end
+    snowballBusy = false
+end)
+UI_TABS.Fling:Button("Бросить снежок", function()
+    if snowballBusy then
+        Notify("Снежок", "Предыдущий бросок ещё выполняется.", 2)
+        return
+    end
+    if snowballUsername == "" then error("Введи username игрока", 0) end
+    local target
+    local query = string.lower(snowballUsername)
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and (
+            string.lower(player.Name) == query
+            or string.lower(player.DisplayName) == query
+        ) then
+            target = player
+            break
+        end
+    end
+    if not target then error("Игрок не найден в текущем сервере", 0) end
+    local character = LocalPlayer.Character
+    local targetCharacter = target.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+    if not (root and targetRoot) then error("Персонаж игрока пока недоступен", 0) end
+    snowballBusy = true
+    local hand = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm")
+    local startPosition = hand and hand.Position or (root.Position + root.CFrame.LookVector * 1.5 + Vector3.new(0, 1.5, 0))
+    local ball = Instance.new("Part")
+    ball.Name = "SiriusSnowball"
+    ball.Shape = Enum.PartType.Ball
+    ball.Size = Vector3.new(0.65, 0.65, 0.65)
+    ball.Material = Enum.Material.Snow
+    ball.Color = Color3.fromRGB(235, 245, 255)
+    ball.Anchored = true
+    ball.CanCollide = false
+    ball.CanTouch = false
+    ball.CanQuery = false
+    ball.CastShadow = false
+    ball.CFrame = CFrame.new(startPosition)
+    ball.Parent = snowballFolder
+    local endPosition = targetRoot.Position + Vector3.new(0, 1.2, 0)
+    local midpoint = (startPosition + endPosition) * 0.5 + Vector3.new(0, 2.5, 0)
+    local firstTween = TweenService:Create(ball, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        CFrame = CFrame.new(startPosition + root.CFrame.LookVector * 0.7 + Vector3.new(0, 0.35, 0))
+    })
+    firstTween:Play()
+    firstTween.Completed:Wait()
+    if not ball.Parent then snowballBusy = false return end
+    local flight = TweenService:Create(ball, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+        CFrame = CFrame.new(endPosition)
+    })
+    flight:Play()
+    flight.Completed:Wait()
+    if ball.Parent then
+        local burst = Instance.new("ParticleEmitter")
+        burst.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+        burst.Color = ColorSequence.new(Color3.fromRGB(235, 245, 255))
+        burst.Lifetime = NumberRange.new(0.18, 0.32)
+        burst.Speed = NumberRange.new(2, 5)
+        burst.Rate = 0
+        burst.SpreadAngle = Vector2.new(180, 180)
+        burst.Parent = ball
+        burst:Emit(12)
+        task.delay(0.35, function()
+            if ball and ball.Parent then ball:Destroy() end
+        end)
+    end
+    snowballBusy = false
+    Notify("Снежок", "Визуальный бросок в " .. target.Name, 2)
+end, true)
 
 UI_TABS.Fling:Section("Инструменты")
 local touchFlingEnabled = false
