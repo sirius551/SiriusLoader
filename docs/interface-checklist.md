@@ -1,6 +1,6 @@
 # Stage 4 — Interface
 
-- Display brand: SiriusX / SX. Existing loader path, config keys and storage folder remain unchanged.
+- Display brand: SiriusX / SX. Main source: SiriusX.lua. SiriusLoader.lua remains the compatibility entry point; config keys and storage folder remain unchanged.
 - Home: up to eight unique recent manual actions per session; clicking navigates rather than runs the action.
 - Desktop tooltips: hover over supported control types. Guide covers search, settings and diagnostics.
 - Desktop viewport resize fits the window and switches existing two-column pages to one column below 760 logical pixels. A session initially opened in single-column mode stays single-column; restart to initialize the wide layout.
