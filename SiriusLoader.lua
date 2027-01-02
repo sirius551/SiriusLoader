@@ -7370,14 +7370,14 @@ local function makeSnowPuff(position)
     local emitter = Instance.new("ParticleEmitter")
     emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
     emitter.Color = ColorSequence.new(Color3.fromRGB(235, 245, 255))
-    emitter.Lifetime = NumberRange.new(0.2, 0.45)
-    emitter.Speed = NumberRange.new(3, 7)
+    emitter.Lifetime = NumberRange.new(0.85, 1.4)
+    emitter.Speed = NumberRange.new(1.5, 3.5)
     emitter.SpreadAngle = Vector2.new(180, 180)
     emitter.Rate = 0
     emitter.LightEmission = 0.15
     emitter.Parent = anchor
-    emitter:Emit(18)
-    task.delay(0.7, function()
+    emitter:Emit(26)
+    task.delay(1.8, function()
         if anchor.Parent then anchor:Destroy() end
     end)
 end
@@ -7449,8 +7449,8 @@ local function createSnowballTool()
         projectile.Parent = snowballFolder
 
         local direction = delta.Unit
-        local velocity = direction * 92 + Vector3.new(0, 8, 0)
-        local gravity = Vector3.new(0, -workspace.Gravity, 0)
+        local velocity = direction * 68 + Vector3.new(0, 10, 0)
+        local gravity = Vector3.new(0, -workspace.Gravity * 0.42, 0)
         local elapsed = 0
         local maxFlightTime = 4
         local rayParams = RaycastParams.new()
