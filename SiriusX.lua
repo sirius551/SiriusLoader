@@ -10460,6 +10460,7 @@ OnUnload(stopAirWalk)
 local antiTp = {
     enabled    = false,
     flyActive  = false,
+    glideActive = false,
     preConn    = nil,
     postConn   = nil,
     hpConn     = nil,
@@ -10528,7 +10529,7 @@ local function antiTpAttachToRoot(root, hum)
     end)
 
     antiTp.postConn = RunService.PostSimulation:Connect(function()
-        if not antiTp.enabled then return end
+        if not antiTp.enabled or antiTp.glideActive then return end
 
         local curPos = root.Position
         local dt = antiTp.lastDt or (1/60)
@@ -10819,63 +10820,145 @@ UI_TABS.Movement:Section("Дополнительные режимы полёта
 -- Общий контроллер исключает одновременную работу нескольких дополнительных режимов.
 local extraFlyMode, extraFlyConn = nil, nil
 local extraFlySpeed = 60
-local extraFlyMover = nil
-local function StopExtraFly()
-    antiTp.flyActive = flyEnabled  -- если основной флай ещё активен, не снимаем флаг
+local extraFlyMover, extraFlyAttachment, extraFlyRoot = nil, nil, nil
+local extraFlyToggles = {}
+
+local function ClearExtraFlyMover()
+    antiTp.glideActive = false
+    if extraFlyMover then pcall(function() extraFlyMover:Destroy() end) end
+    if extraFlyAttachment then pcall(function() extraFlyAttachment:Destroy() end) end
+    extraFlyMover, extraFlyAttachment, extraFlyRoot = nil, nil, nil
+end
+
+local function StopExtraFly(expectedMode)
+    if expectedMode and extraFlyMode ~= expectedMode then return end
+    local previousMode = extraFlyMode
+    extraFlyMode = nil
+    antiTp.flyActive = flyEnabled
     if extraFlyConn then
         extraFlyConn:Disconnect()
         extraFlyConn = nil
     end
+    ClearExtraFlyMover()
+    -- This controller never owns Anchored, PlatformStand or humanoid state.
+    -- Do not modify those properties, the character CFrame, or its velocity.
+    local toggle = previousMode and extraFlyToggles[previousMode]
+    if toggle and toggle:Get() then toggle:Set(false, true) end
+end
 
-    if extraFlyMover then
-        pcall(function()
-            extraFlyMover.Velocity = Vector3.zero
-            extraFlyMover:Destroy()
-        end)
-        extraFlyMover = nil
-    end
+local function finiteExtraFlyNumber(value)
+    return value == value and math.abs(value) < math.huge
+end
 
-    local root = GetRoot()
-    local humanoid = GetHum()
-    if root then
-        -- Remove any stale mover left by an interrupted toggle/script reload.
-        for _, child in ipairs(root:GetChildren()) do
-            if child.Name == "SiriusExtraFlyVelocity" then
-                pcall(function() child:Destroy() end)
-            end
+local function extraFlySafeSample(root)
+    local p, v = root.Position, root.AssemblyLinearVelocity
+    return finiteExtraFlyNumber(p.X) and finiteExtraFlyNumber(p.Y) and finiteExtraFlyNumber(p.Z)
+        and finiteExtraFlyNumber(v.X) and finiteExtraFlyNumber(v.Y) and finiteExtraFlyNumber(v.Z)
+        and p.Magnitude < 1e7 and v.Magnitude < 2000
+end
+
+local function AttachExtraFlyMover(mode, root)
+    ClearExtraFlyMover()
+    for _, child in ipairs(root:GetChildren()) do
+        if child.Name == "SiriusExtraFlyVelocity" or child.Name == "SiriusGlideForce"
+            or child.Name == "SiriusGlideAttachment" then
+            pcall(function() child:Destroy() end)
         end
-        root.Anchored = false
-        local velocity = root.AssemblyLinearVelocity
-        -- Do not freeze the character at zero vertical speed: restore gravity.
-        root.AssemblyLinearVelocity = Vector3.new(velocity.X, math.min(velocity.Y, -2), velocity.Z)
     end
-    if humanoid then
-        humanoid.PlatformStand = false
-        humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+    extraFlyRoot = root
+    if mode == "Glide" then
+        extraFlyAttachment = Instance.new("Attachment")
+        extraFlyAttachment.Name = "SiriusGlideAttachment"
+        extraFlyAttachment.Parent = root
+        extraFlyMover = Instance.new("VectorForce")
+        extraFlyMover.Name = "SiriusGlideForce"
+        extraFlyMover.Attachment0 = extraFlyAttachment
+        extraFlyMover.ApplyAtCenterOfMass = true
+        extraFlyMover.RelativeTo = Enum.ActuatorRelativeTo.World
+        extraFlyMover.Force = Vector3.zero
+    else
+        extraFlyMover = Instance.new("BodyVelocity")
+        extraFlyMover.Name = "SiriusExtraFlyVelocity"
+        -- Bound the legacy motor as well; never apply a billion-unit force.
+        extraFlyMover.MaxForce = Vector3.zero
+        extraFlyMover.P = 1200
+        extraFlyMover.Velocity = Vector3.zero
     end
-    extraFlyMode = nil
+    extraFlyMover.Parent = root
+end
+
+local function getGlideForce(h, root, dt)
+    local vY = root.AssemblyLinearVelocity.Y
+    if h.FloorMaterial ~= Enum.Material.Air or vY >= 0 or h.Sit or h.SeatPart
+        or h.PlatformStand or root.Anchored or flyEnabled
+        or root:FindFirstChild("SiriusCFrameFlyVelocity") then
+        return 0
+    end
+    local mass = root.AssemblyMass
+    local gravity = tonumber(workspace.Gravity) or 196.2
+    if not finiteExtraFlyNumber(mass) or mass <= 0 or mass > 5000
+        or not finiteExtraFlyNumber(gravity) or gravity < 0 or gravity > 500
+        or not finiteExtraFlyNumber(dt) or dt <= 0 or dt > 0.1 then
+        return 0
+    end
+    -- Target a gentle descent (-8 studs/s). Do not fight the jump ascent or
+    -- ground movement. The net upward acceleration is limited, and cannot
+    -- reverse the current falling velocity in a normal simulation step.
+    local extraAcceleration = math.min(60, -vY / math.max(dt, 1 / 240))
+    local acceleration = math.clamp(gravity + (-8 - vY) * 4, 0, gravity + extraAcceleration)
+    return math.min(100000, mass * acceleration)
 end
 
 local function StartExtraFly(mode)
+    if extraFlyMode == mode then return end
     StopExtraFly()
     extraFlyMode = mode
-    antiTp.flyActive = true
-    local humanoid, root = GetHum(), GetRoot()
-    if not root then return end
+    antiTp.flyActive = flyEnabled or mode ~= "Glide"
 
-    -- BodyVelocity удерживает заданную скорость и компенсирует гравитацию,
-    -- иначе персонаж постепенно проседает между обновлениями Heartbeat.
-    extraFlyMover = Instance.new("BodyVelocity")
-    extraFlyMover.Name = "SiriusExtraFlyVelocity"
-    extraFlyMover.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-    extraFlyMover.P = 1e5
-    extraFlyMover.Velocity = Vector3.zero
-    extraFlyMover.Parent = root
+    local signal = mode == "Glide" and RunService.PreSimulation or RunService.Heartbeat
+    extraFlyConn = signal:Connect(function(dt)
+        local h, root = GetHum(), GetRoot()
+        if not (h and root and root.Parent and h.Health > 0) then
+            if extraFlyMover then ClearExtraFlyMover() end
+            return
+        end
+        if not extraFlySafeSample(root) then
+            StopExtraFly(mode)
+            Notify("Полёт", "Обнаружены аномальные координаты или скорость. Режим отключён; при необходимости возроди персонажа.", 4, true)
+            return
+        end
+        if extraFlyRoot ~= root or not extraFlyMover or extraFlyMover.Parent ~= root then
+            local ok = pcall(AttachExtraFlyMover, mode, root)
+            if not ok then
+                StopExtraFly(mode)
+                Notify("Полёт", "Не удалось создать безопасный контроллер движения.", 3, true)
+                return
+            end
+        end
 
-    extraFlyConn = RunService.Heartbeat:Connect(function(dt)
-        local h, currentRoot = GetHum(), GetRoot()
+        if mode == "Glide" then
+            local force = getGlideForce(h, root, tonumber(dt) or 0)
+            extraFlyMover.Force = Vector3.new(0, force, 0)
+            antiTp.glideActive = force > 0
+            return
+        end
+
         local camera = workspace.CurrentCamera
-        if not h or not currentRoot or not camera or not extraFlyMover then return end
+        if not camera then return end
+        if flyEnabled or h.Sit or h.SeatPart or root.Anchored
+            or root:FindFirstChild("SiriusCFrameFlyVelocity") then
+            extraFlyMover.MaxForce = Vector3.zero
+            return
+        end
+        local mass = root.AssemblyMass
+        if not finiteExtraFlyNumber(mass) or mass <= 0 or mass > 5000 then
+            extraFlyMover.MaxForce = Vector3.zero
+            return
+        end
+        local gravity = math.clamp(tonumber(workspace.Gravity) or 196.2, 0, 500)
+        local horizontalForce = math.min(100000, mass * 90)
+        local verticalForce = math.min(100000, mass * (gravity + 90))
+        extraFlyMover.MaxForce = Vector3.new(horizontalForce, verticalForce, horizontalForce)
 
         local look = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
         local right = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
@@ -10896,29 +10979,21 @@ local function StartExtraFly(mode)
         local vertical = 0
         if UIS:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
         if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then vertical -= 1 end
-        local horizontal = move.Magnitude > 0.001 and move.Unit * extraFlySpeed or Vector3.zero
-
-        if mode == "Glide" then
-            local currentVelocity = currentRoot.AssemblyLinearVelocity
-            extraFlyMover.Velocity = Vector3.new(horizontal.X, math.max(currentVelocity.Y, -8), horizontal.Z)
-        else
-            extraFlyMover.Velocity = Vector3.new(horizontal.X, vertical * extraFlySpeed, horizontal.Z)
-        end
-
-        if look.Magnitude > 0.001 then
-            currentRoot.CFrame = CFrame.lookAt(currentRoot.Position, currentRoot.Position + look)
-        end
+        local speed = math.clamp(tonumber(extraFlySpeed) or 60, 10, 250)
+        local horizontal = move.Magnitude > 0.001 and move.Unit * speed or Vector3.zero
+        extraFlyMover.Velocity = Vector3.new(horizontal.X, vertical * speed, horizontal.Z)
+        -- Leave horizontal turning to the normal character controller.
     end)
 end
 
-UI_TABS.Movement:Toggle("Glide (планирование)", false, function(on)
-    if on then StartExtraFly("Glide") else StopExtraFly() end
+extraFlyToggles.Glide = UI_TABS.Movement:Toggle("Glide (планирование)", false, function(on)
+    if on then StartExtraFly("Glide") else StopExtraFly("Glide") end
 end)
-UI_TABS.Movement:Toggle("Jetpack (Space вверх)", false, function(on)
-    if on then StartExtraFly("Jetpack") else StopExtraFly() end
+extraFlyToggles.Jetpack = UI_TABS.Movement:Toggle("Jetpack (Space вверх)", false, function(on)
+    if on then StartExtraFly("Jetpack") else StopExtraFly("Jetpack") end
 end)
-UI_TABS.Movement:Toggle("Velocity Fly", false, function(on)
-    if on then StartExtraFly("Velocity") else StopExtraFly() end
+extraFlyToggles.Velocity = UI_TABS.Movement:Toggle("Velocity Fly", false, function(on)
+    if on then StartExtraFly("Velocity") else StopExtraFly("Velocity") end
 end)
 UI_TABS.Movement:Slider("Скорость дополнительных полётов", 10, 250, 60, function(v)
     extraFlySpeed = v
