@@ -19125,7 +19125,7 @@ UI_TABS.Client:Toggle("13. Зеркальное управление (WASD ин�
         local md = h.MoveDirection
         if md.Magnitude > 0.1 then
             local r = GetRoot()
-            if r then r.AssemblyLinearVelocity = Vector3.new(-md.X, r.AssemblyLinearVelocity.Y, -md.Z) * 16 end
+            if r then r.AssemblyLinearVelocity = Vector3.new(-md.X * 16, r.AssemblyLinearVelocity.Y, -md.Z * 16) end
         end
     end)
 end)
