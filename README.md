@@ -8,7 +8,7 @@
 
 > **Important:** Feature availability and behavior depend on the Roblox experience, the current character, and the executor environment. Some options only change what the local client displays; others attempt client/server interactions and may be blocked or handled differently by a particular game. Use the project only in experiences where you are allowed to use and test it. Follow Roblox rules and the rules of the experience. This project is provided without guarantees.
 
-[Feature reference](docs/FUNCTIONS.md) · [Interface checklist](docs/interface-checklist.md)
+[Feature reference](docs/FUNCTIONS.md)
 
 The main source is `SiriusX.lua`. The compatibility loader keeps the name `SiriusLoader.lua`, and preferences still use `SiriusLoader_Config.json`.
 
