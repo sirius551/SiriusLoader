@@ -6389,7 +6389,7 @@ end
     -- ==================== TARGET: ORBIT ====================
     UI_TABS.Target:Section("Орбита")
     local orbitCfg = { speed = 1.2, distance = 6, angle = 0 }
-    UI_TABS.Target:Slider("Скорость орбиты", 0.1, 6, 1.2, function(v) orbitCfg.speed = v end, 1)
+    UI_TABS.Target:Slider("Скорость орбиты", 0.1, 15, 1.2, function(v) orbitCfg.speed = math.clamp(tonumber(v) or 1.2, 0.1, 15) end, 1)
     UI_TABS.Target:Slider("Радиус орбиты (studs)", 2, 20, 6, function(v) orbitCfg.distance = v end, 1)
     UI_TABS.Target:Toggle("Орбита вокруг цели", false, function(on)
         stopMode("orbit")
@@ -6401,7 +6401,7 @@ end
             if not (p and r) then return end
             local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if not tr then return end
-            orbitCfg.angle = orbitCfg.angle + orbitCfg.speed * dt
+            orbitCfg.angle = (orbitCfg.angle + orbitCfg.speed * math.clamp(tonumber(dt) or 0, 0, 0.05)) % (2 * math.pi)
             local ox = math.cos(orbitCfg.angle) * orbitCfg.distance
             local oz = math.sin(orbitCfg.angle) * orbitCfg.distance
             r.CFrame = CFrame.new(tr.Position + Vector3.new(ox, 0, oz), tr.Position)
