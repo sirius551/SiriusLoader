@@ -7344,6 +7344,10 @@ end)
 
 UI_TABS.Fling:Section("Снежок · предмет")
 UI_TABS.Fling:Label("Добавляет локальный снежок в инвентарь Roblox. Бросок и попадания видны только на твоём клиенте.")
+local snowballThrowPower = 50
+UI_TABS.Fling:Slider("Сила броска", 10, 100, 50, function(value)
+    snowballThrowPower = math.clamp(tonumber(value) or 50, 10, 100)
+end)
 local snowballTool, snowballHandle
 local snowballConnections = {}
 local snowballFolder = Instance.new("Folder")
@@ -7449,8 +7453,9 @@ local function createSnowballTool()
         projectile.Parent = snowballFolder
 
         local direction = delta.Unit
-        local velocity = direction * 42 + Vector3.new(0, 6, 0)
-        local gravity = Vector3.new(0, -workspace.Gravity * 0.18, 0)
+        local throwPower = snowballThrowPower / 50
+        local velocity = direction * (42 * throwPower) + Vector3.new(0, 6 * throwPower, 0)
+        local gravity = Vector3.new(0, -workspace.Gravity * (0.18 / throwPower), 0)
         local elapsed = 0
         local maxFlightTime = 4
         local rayParams = RaycastParams.new()
