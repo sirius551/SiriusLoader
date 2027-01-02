@@ -481,9 +481,18 @@ end
 -- ==================== DISPLAY LOCALIZATION ====================
 -- Translates UI text at creation/update time while preserving the original Russian source strings.
 local LocalizationCache = {}
+local function BrandText(value)
+    if type(value) ~= "string" then return value end
+    if value == "SL" then return "SX" end
+    value = value:gsub("SIRIUSLOADER", "SIRIUSX")
+    return (value:gsub("SiriusLoader([%w_%.%/%-]*)", function(suffix)
+        if suffix == "" or suffix == "." then return "SiriusX" .. suffix end
+        return "SiriusLoader" .. suffix
+    end))
+end
 local function LocalizeText(value)
     local language = Config.Language
-    if (language ~= "en" and language ~= "ru") or type(value) ~= "string" or value == "" then return value end
+    if (language ~= "en" and language ~= "ru") or type(value) ~= "string" or value == "" then return BrandText(value) end
     local dictionary = LocalizationCache[language]
     if not dictionary then
     local phrases = {
@@ -899,7 +908,7 @@ local function LocalizeText(value)
         LocalizationCache[language] = dictionary
     end
     local exact = dictionary.phrases[value]
-    if exact then return exact end
+    if exact then return BrandText(exact) end
     local cached = dictionary.results[value]
     if cached ~= nil then return cached end
     local result = value
@@ -911,6 +920,7 @@ local function LocalizeText(value)
     for _, word in ipairs(dictionary.words) do
         if string.find(result, word[1], 1, true) then result = result:gsub(word[2], word[3]) end
     end
+    result = BrandText(result)
     -- Bound memory for rapidly changing numeric/status labels.
     if #value <= 300 then
         if dictionary.count >= 1024 then table.clear(dictionary.results) dictionary.count = 0 end
@@ -954,7 +964,7 @@ local function SetupLang(lang)
     Config.Language = lang
     if lang == "en" then
         Lang = {
-            hubName       = "SiriusLoader",
+            hubName       = "SiriusX",
             by            = "by",
             loading       = "Loading...",
             search        = "🔍 Search all tabs...",
@@ -983,7 +993,7 @@ local function SetupLang(lang)
         }
     else
         Lang = {
-            hubName       = "SiriusLoader",
+            hubName       = "SiriusX",
             by            = "by",
             loading       = "Загрузка...",
             search        = "🔍 Поиск по всем вкладкам...",
@@ -1368,11 +1378,18 @@ local function Notify(title, text, dur, force)
     if not Config.Notifications and not force then return end
     dur = math.max(tonumber(dur) or 3, 1.5)
 
-    local titleText = tostring(title or "SiriusLoader")
+    local titleText = tostring(title or "SiriusX")
     local messageText = tostring(text or "")
     local lowerTitle = string.lower(titleText)
+    local technical = string.lower(messageText)
+    if (lowerTitle:find("error", 1, true) or lowerTitle:find("ошиб", 1, true))
+        and (technical:find("callback", 1, true) or technical:find("stack traceback", 1, true)
+          or technical:find("attempt to", 1, true) or technical:find("bad argument", 1, true)) then
+        ConfigStorage.Diagnostics.Fail("UI", titleText, messageText)
+        messageText = VisualText("Не удалось выполнить действие. См. Diagnostics.", "Action could not complete. See Diagnostics.")
+    end
     local accent = Theme.Accent
-    local iconText = "SL"
+    local iconText = "SX"
     if lowerTitle:find("error", 1, true) or lowerTitle:find("ошиб", 1, true) then
         accent = Color3.fromRGB(245, 86, 95)
         iconText = "!"
@@ -1617,7 +1634,7 @@ New("UIGradient", {Transparency = NumberSequence.new({
 local TitleLabel = New("TextButton", {
     BackgroundTransparency = 1, Position = UDim2.new(0, isMobile and 12 or 18, 0, 0),
     Size = UDim2.new(1, isMobile and -126 or -150, 1, 0),
-    Font = Enum.Font.GothamBold, Text = isMobile and "SiriusLoader" or ("SiriusLoader  |  " .. Author), TextColor3 = Theme.Text,
+    Font = Enum.Font.GothamBold, Text = isMobile and "SiriusX" or ("SiriusX  |  " .. Author), TextColor3 = Theme.Text,
     TextSize = isMobile and 12 or 13, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false,
 }, TopBar)
 
@@ -3291,6 +3308,7 @@ OnUnload(function()
 end)
 
 SelectTab = function(name)
+    if UILists.FeatureUX then UILists.FeatureUX.HideTooltip() end
     if Config.HiddenTabs[name] == true and name ~= "Home" and name ~= "Settings" then name = "Home" end
     if UIState.ActiveTab ~= name and ActiveSliderDrag and ActiveSliderDrag.Release then
         pcall(ActiveSliderDrag.Release)
@@ -3320,6 +3338,110 @@ SelectTab = function(name)
     SearchBox.Text = ""
     ApplySearch()
     RefreshTabs()
+end
+
+UILists.FeatureUX = {Items = {}, Recent = {}, HoverGeneration = 0, Badges = {}}
+do
+    local ux = UILists.FeatureUX
+    function ux.Remember(key)
+        if Unloading or not ux.Items[key] then return end
+        if ux.Recent[1] == key then return end
+        for i = #ux.Recent, 1, -1 do
+            if ux.Recent[i] == key then table.remove(ux.Recent, i) end
+        end
+        table.insert(ux.Recent, 1, key)
+        if #ux.Recent > 8 then table.remove(ux.Recent) end
+        if ux.RefreshRecent then ux.RefreshRecent() end
+    end
+    function ux.Open(key)
+        local record = ux.Items[key]
+        if not record or Config.HiddenTabs[record.tabName] or GlobalSearchUI.Pending then return false end
+        GlobalSearchUI.Navigate(record)
+        return true
+    end
+    function ux.HideTooltip()
+        ux.HoverGeneration += 1
+        if ux.Tooltip then ux.Tooltip.Visible = false end
+    end
+    function ux.Describe(kind, key)
+        if key == "Settings/Ширина меню" or key == "Settings/Высота меню" then
+            return VisualText("Размер окна в пикселях; на маленьком экране автоматически ограничивается.", "Window size in pixels, automatically limited on small screens.")
+        elseif key == "Settings/Масштаб интерфейса" then
+            return VisualText("Изменяет общий размер элементов без изменения настроек вкладок.", "Changes the overall UI scale without changing tab preferences.")
+        elseif key == "Visuals/Celestial · Sirius" or key == "Visuals/Soft Shader · Sirius" then
+            return VisualText("Цветовой пресет. Значок ! предупреждает о возможном наложении.", "Color preset. The ! badge indicates a possible overlap.")
+        end
+        if kind == "toggle" then return VisualText("Нажми, чтобы изменить состояние.", "Click to change state.") end
+        if kind == "slider" then return VisualText("Перетащи ползунок или введи число.", "Drag the slider or enter a value.") end
+        if kind == "choice" then return VisualText("Выбери значение из списка.", "Select a value from the list.") end
+        if kind == "input" then return VisualText("Введи значение в поле.", "Enter a value in the field.") end
+        return VisualText("Нажми для выполнения действия.", "Click to perform the action.")
+    end
+    function ux.Attach(key, record, kind)
+        if record.tabName == "Home" or record.tabName == "Guide" then return end
+        ux.Items[key] = record
+        if isMobile then return end
+        local frame = record.item.Frame
+        Add(frame.MouseEnter:Connect(function()
+            ux.HideTooltip()
+            local generation = ux.HoverGeneration
+            task.delay(0.45, function()
+                if Unloading or generation ~= ux.HoverGeneration or not MainFrame.Visible or not frame.Parent
+                    or not record.tab.Page.Visible then return end
+                local camera = workspace.CurrentCamera
+                if not camera then return end
+                if not ux.Tooltip then
+                    ux.Tooltip = New("TextLabel", {
+                        BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.04,
+                        TextColor3 = Theme.Text, TextWrapped = true, TextSize = 12,
+                        Font = Enum.Font.GothamMedium, ZIndex = 1000, Visible = false,
+                    }, ScreenGui)
+                    Round(ux.Tooltip, 8)
+                end
+                local vp, mouse = camera.ViewportSize, UIS:GetMouseLocation()
+                local width = math.min(260, vp.X - 16)
+                if width < 100 then return end
+                ux.Tooltip.Text = LocalizeText(record.item.Name) .. "\n" .. ux.Describe(kind, key)
+                ux.Tooltip.Size = UDim2.fromOffset(width, 58)
+                ux.Tooltip.Position = UDim2.fromOffset(math.clamp(mouse.X + 12, 8, math.max(8, vp.X-width-8)),
+                    math.clamp(mouse.Y+16, 8, math.max(8, vp.Y-76)))
+                ux.Tooltip.Visible = true
+            end)
+        end))
+        Add(frame.MouseLeave:Connect(ux.HideTooltip))
+    end
+    function ux.ComputeDesktopFit(x, y, preferredW, preferredH, preferredScale)
+        local maxW = math.max(420, math.min(1100, x - 24))
+        local maxH = math.max(340, math.min(900, y - 76))
+        local w = math.clamp(tonumber(preferredW) or 920, 420, maxW)
+        local h = math.clamp(tonumber(preferredH) or 610, 340, maxH)
+        local maxScale = math.max(0.1, math.min(1.4, (x-16)/w, (y-72)/h))
+        local minScale = math.min(0.6, maxScale)
+        return {width=w, height=h, maxWidth=maxW, maxHeight=maxH, minScale=minScale,
+            maxScale=maxScale, scale=math.clamp(tonumber(preferredScale) or 1, minScale, maxScale)}
+    end
+    -- These two visual presets modify overlapping lighting settings.
+    function ux.RefreshConflicts()
+        local count = 0
+        for _, key in ipairs({"Visuals/Celestial · Sirius", "Visuals/Soft Shader · Sirius"}) do
+            local obj = WidgetRegistry[key]
+            if obj and obj:Get() then count += 1 end
+        end
+        for key, badge in pairs(ux.Badges) do
+            local obj = WidgetRegistry[key]
+            badge.Visible = count > 1 and obj ~= nil and obj:Get()
+        end
+    end
+    Add(MainFrame:GetPropertyChangedSignal("Visible"):Connect(ux.HideTooltip))
+    Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(ux.HideTooltip))
+    OnUnload(function()
+        ux.HideTooltip()
+        if ux.Tooltip then ux.Tooltip:Destroy() ux.Tooltip = nil end
+        table.clear(ux.Items)
+        table.clear(ux.Recent)
+        table.clear(ux.Badges)
+        ux.RefreshRecent = nil
+    end)
 end
 
 local function CreateTab(name, icon)
@@ -3382,6 +3504,23 @@ local function CreateTab(name, icon)
     end
 
     local tab = {Page = page, Items = {}, Order = 0}
+    Add(page:GetPropertyChangedSignal("CanvasPosition"):Connect(UILists.FeatureUX.HideTooltip))
+    if dashboardColumns then
+        local wide, stackLayout = true, nil
+        function tab:SetWideColumns(enabled)
+            if wide == enabled then return end
+            wide = enabled
+            if stackLayout then stackLayout:Destroy() stackLayout = nil end
+            for i, column in ipairs(dashboardColumns) do
+                column.Frame.Position = wide and UDim2.new(i == 1 and 0 or 0.5, i == 1 and 0 or 8, 0, 0) or UDim2.fromOffset(0,0)
+                column.Frame.Size = wide and UDim2.new(0.5,-8,0,0) or UDim2.new(1,-8,0,0)
+            end
+            if not wide then
+                stackLayout = New("UIListLayout", {Padding=UDim.new(0,12), SortOrder=Enum.SortOrder.LayoutOrder,
+                    HorizontalAlignment=Enum.HorizontalAlignment.Center}, page)
+            end
+        end
+    end
     UIState.Tabs[name], UIState.TabButtons[name] = tab, btn
     table.insert(UIState.TabOrder, name)
     local currentSectionContainer = page
@@ -3439,8 +3578,8 @@ local function CreateTab(name, icon)
         -- а размеры и перенос регулируются самим виджетом.
         return tostring(value or "")
     end
-    local function register(frame, nm, isSection, sectionContent, collapseState)
-        table.insert(tab.Items, {
+    local function register(frame, nm, isSection, sectionContent, collapseState, kind)
+        local item = {
             Frame = frame,
             Name = nm,
             IsSection = isSection,
@@ -3448,7 +3587,9 @@ local function CreateTab(name, icon)
             SectionName = (not isSection) and currentSectionName or nil,
             Content = isSection and sectionContent or nil,
             CollapseState = isSection and collapseState or nil,
-        })
+        }
+        table.insert(tab.Items, item)
+        if kind then UILists.FeatureUX.Attach(name .. "/" .. nm, {item=item, tab=tab, tabName=name}, kind) end
     end
 
     function tab:Section(text)
@@ -3954,6 +4095,7 @@ local function CreateTab(name, icon)
                 Notify(VisualText("Ошибка", "Error"), VisualText("Функция недоступна. Подробности в Diagnostics.", "Feature unavailable. See Diagnostics."), 4, true)
                 return false
             end
+            UILists.FeatureUX.Remember(name .. "/" .. text)
             task.spawn(function()
                 if Unloading then return end
                 local function traceback(problem)
@@ -3986,7 +4128,7 @@ local function CreateTab(name, icon)
         if not nobind then
             AttachBind(b, name .. "/" .. text, run, UDim2.new(1, -6, 0.5, 0))
         end
-        register(b, text)
+        register(b, text, nil, nil, nil, "button")
         return b
     end
 
@@ -4120,10 +4262,11 @@ local function CreateTab(name, icon)
         Round(box, 5)
         box.FocusLost:Connect(function()
             if Unloading or type(callback) ~= "function" then return end
+            UILists.FeatureUX.Remember(name .. "/" .. text)
             local ok, err = pcall(callback, box.Text)
             if not ok then ConfigStorage.Diagnostics.Fail("Input", name .. "/" .. text, err) end
         end)
-        register(f, text)
+        register(f, text, nil, nil, nil, "input")
         return box
     end
 
@@ -4240,6 +4383,7 @@ local function CreateTab(name, icon)
             state = v and true or false
             render(true)
             if RefreshPinnedPanel then RefreshPinnedPanel() end
+            if UILists.FeatureUX then UILists.FeatureUX.RefreshConflicts() end
             if not silent then dispatch(state)
             else pending = nil obj.DiagnosticStatus = "selected" end
         end
@@ -4287,10 +4431,12 @@ local function CreateTab(name, icon)
                 Notify(text, "Режим Always закрепляет функцию. Сначала смени режим бинда.", 2)
                 return
             end
+            UILists.FeatureUX.Remember(name .. "/" .. text)
             obj:Set(not state)
         end)
 
         AttachBind(f, name .. "/" .. text, function()
+            UILists.FeatureUX.Remember(name .. "/" .. text)
             obj:Set(not state)
             Notify(text, state and "ВКЛ" or "ВЫКЛ", 1.2)
         end, UDim2.new(1, -58, 0.5, 0), obj, text, noBind == true)
@@ -4298,10 +4444,20 @@ local function CreateTab(name, icon)
         render(false)
         if state then dispatch(true) end
         table.insert(Toggles, obj)
-        register(f, text)
+        register(f, text, nil, nil, nil, "toggle")
         -- Регистрируем в реестре конфигов
         local regKey = name .. "/" .. text
         WidgetRegistry[regKey] = obj
+        if regKey == "Visuals/Celestial · Sirius" or regKey == "Visuals/Soft Shader · Sirius" then
+            local ux = UILists.FeatureUX
+            ux.Badges[regKey] = New("TextLabel", {
+                BackgroundColor3=Color3.fromRGB(160,105,20), TextColor3=Color3.fromRGB(255,255,255),
+                Text="!", Font=Enum.Font.GothamBold, TextSize=12, ZIndex=8,
+                Size=UDim2.fromOffset(16,16), Position=UDim2.fromOffset(1,1), Visible=false,
+            }, f)
+            Round(ux.Badges[regKey], 4)
+            ux.RefreshConflicts()
+        end
         return obj
     end
 
@@ -4438,6 +4594,7 @@ local function CreateTab(name, icon)
                 setValue(value, true)
                 Notify("Числовое поле", "Введи корректное число от " .. tostring(min) .. " до " .. tostring(max), 2, true)
             else
+                UILists.FeatureUX.Remember(name .. "/" .. text)
                 setValue(parsed, false)
                 if obj.OnRelease then
                     local ok, err = pcall(obj.OnRelease, value)
@@ -4457,6 +4614,7 @@ local function CreateTab(name, icon)
         end
         local function release()
             if not dragging then return end
+            UILists.FeatureUX.Remember(name .. "/" .. text)
             dragging = false
             if ActiveSliderTouch == myTouchId then ActiveSliderTouch = nil end
             if ActiveSliderDrag and ActiveSliderDrag.Owner == obj then ActiveSliderDrag = nil end
@@ -4501,7 +4659,7 @@ local function CreateTab(name, icon)
         if trackInputArea then trackInputArea.InputBegan:Connect(beginSliderInput) end
 
         setValue(value, true)
-        register(f, text)
+        register(f, text, nil, nil, nil, "slider")
         -- Регистрируем в реестре конфигов
         local regKey = name .. "/" .. text
         WidgetRegistry[regKey] = obj
@@ -4687,6 +4845,7 @@ local function CreateTab(name, icon)
                     Round(row, 6)
                     New("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
                     row.MouseButton1Click:Connect(function()
+                        UILists.FeatureUX.Remember(name .. "/" .. text)
                         if multi then
                             if contains(option.value) then
                                 for i = #selected, 1, -1 do
@@ -4789,7 +4948,7 @@ local function CreateTab(name, icon)
         function obj:DestroyPopup() closePopup() end
         setValue(selected, true)
         OnUnload(function() closePopup(true) end)
-        register(frame, text)
+        register(frame, text, nil, nil, nil, "choice")
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
     end
@@ -4975,7 +5134,7 @@ local function CreateTab(name, icon)
             refreshColor(silent)
         end
         refreshColor(true)
-        register(frame, text)
+        register(frame, text, nil, nil, nil, "choice")
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
     end
@@ -5050,13 +5209,13 @@ local function CreateTab(name, icon)
             }, holder)
             Round(button, 6)
             table.insert(buttons, {Value = choice, Button = button})
-            button.MouseButton1Click:Connect(function() setValue(choice, false) end)
+            button.MouseButton1Click:Connect(function() UILists.FeatureUX.Remember(name .. "/" .. text) setValue(choice, false) end)
         end
         local obj = {Kind = "segmented"}
         function obj:Get() return selected end
         function obj:Set(value, silent) setValue(value, silent) end
         render()
-        register(frame, text)
+        register(frame, text, nil, nil, nil, "choice")
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
     end
@@ -5607,7 +5766,7 @@ FloatBtn = New("TextButton", {
     BackgroundTransparency = 0.04,
     Position = UDim2.new(0, isMobile and 12 or 16, 0.5, isMobile and -28 or -23),
     Size = UDim2.fromOffset(isMobile and 56 or 46, isMobile and 56 or 46),
-    Text = "SL",
+    Text = "SX",
     Font = Enum.Font.GothamBlack,
     TextSize = isMobile and 17 or 15,
     TextColor3 = Theme.Text,
@@ -6051,10 +6210,23 @@ local UI_TABS = {
     Client = CreateTab("Client", "💻"),
     Executor = CreateTab("Executor", "⌨"),
     Diagnostics = CreateTab("Diagnostics", "▣"),
+    Guide = CreateTab("Guide", "?"),
     Settings = CreateTab("Settings", "⚙"),
     Extras = CreateTab("Extras", "✨"),
     Configs = CreateTab("Configs", "💾"),
 }
+
+-- ==================== UI GUIDE ====================
+do
+    local guide = UI_TABS.Guide
+    guide:Section(VisualText("Интерфейс и поиск", "Interface and search"))
+    guide:Label(VisualText("Поиск показывает элементы всех открытых разделов. Нажатие переносит к элементу, но не запускает его.", "Search lists controls from visible sections. Clicking navigates to the control without activating it."))
+    guide:Label(VisualText("На главной странице сохраняется до восьми последних ручных действий за текущий сеанс.", "Home keeps up to eight recent manual actions for this session."))
+    guide:Section(VisualText("Настройки", "Settings"))
+    guide:Label(VisualText("Размер меню и масштаб подстраиваются под окно. Сохранённые настройки не заменяются при временном уменьшении окна.", "Menu size and scale adapt to the window without replacing preferences when temporarily resized."))
+    guide:Section(VisualText("Диагностика", "Diagnostics"))
+    guide:Label(VisualText("В журнале доступны ошибки и состояние модулей. Экспорт отчёта помогает разобраться в сбоях. Значок ! у двух цветовых пресетов означает возможное наложение эффектов.", "The journal displays errors and module status. Export a report to investigate issues. The ! badge on two color presets indicates possible overlapping effects."))
+end
 
 -- ==================== TARGET MODULE ====================
 ;(function()
@@ -6583,6 +6755,32 @@ end)()
     cardText(hero, "SIRIUSLOADER  /  CONTROL CENTER", UDim2.new(0, 18, 0, 12), UDim2.new(1, -36, 0, 18), 10, Theme.Accent, true)
     cardText(hero, "Добро пожаловать!", UDim2.new(0, 18, 0, 32), UDim2.new(1, -36, 0, 30), 21, Theme.Text, true)
     cardText(hero, VisualText("Быстрый доступ к разделам, параметрам сессии и активным функциям.", "Quick access to sections, session details and active features."), UDim2.new(0, 19, 0, 64), UDim2.new(1, -38, 0, 18), 10, Theme.SubText, false)
+
+    local recentCard = makeCard(63, 2)
+    cardText(recentCard, VisualText("НЕДАВНИЕ ДЕЙСТВИЯ", "RECENT ACTIONS"), UDim2.fromOffset(14,8), UDim2.new(1,-28,0,20), 11, Theme.Text, true)
+    local ux = UILists.FeatureUX
+    local empty = cardText(recentCard, VisualText("Пока ничего нет", "No recent actions"), UDim2.fromOffset(14,34), UDim2.new(1,-28,0,20), 11, Theme.SubText)
+    local rows = {}
+    for i=1,8 do
+        local row = New("TextButton", {BackgroundColor3=Theme.ElementHover, TextColor3=Theme.Text,
+            TextSize=11, Font=Enum.Font.GothamMedium, TextTruncate=Enum.TextTruncate.AtEnd,
+            Size=UDim2.new(1,-28,0,26), Position=UDim2.fromOffset(14,32+(i-1)*29),
+            Text="", Visible=false, AutoButtonColor=true}, recentCard)
+        Round(row, 6)
+        Add(row.MouseButton1Click:Connect(function() ux.Open(ux.Recent[i]) end))
+        rows[i] = row
+    end
+    function ux.RefreshRecent()
+        local count = #ux.Recent
+        empty.Visible = count == 0
+        recentCard.Size = UDim2.new(1,0,0,math.max(63,40+count*29))
+        for i,row in ipairs(rows) do
+            local record = ux.Items[ux.Recent[i]]
+            row.Visible = record ~= nil
+            if record then row.Text = LocalizeText(record.item.Name) .. "  ·  " .. record.tabName end
+        end
+    end
+    ux.RefreshRecent()
 
     local statsCard = makeCard(78, 2)
     cardText(statsCard, "СИСТЕМА  /  ОБЗОР", UDim2.new(0, 15, 0, 7), UDim2.new(1, -30, 0, 16), 10, Theme.Accent, true)
@@ -21807,8 +22005,11 @@ local sS = UI_TABS.Settings:Slider("Масштаб интерфейса", isMobi
     Config.Scale = v
     MainScale.Scale = isMobile and math.min(v, 1) or v
 end, 2)
-sS.OnRelease = SaveConfig
-local menuWidthMinimum = isMobile and mobileMinWidth or (dashboardTwoColumns and 760 or 420)
+sS.OnRelease = function()
+    if UILists.RefreshDesktopFit then UILists.RefreshDesktopFit() end
+    SaveConfig()
+end
+local menuWidthMinimum = isMobile and mobileMinWidth or 420
 local sW = UI_TABS.Settings:Slider("Ширина меню", menuWidthMinimum,
     isMobile and mobileMaxWidth or desktopBounds.maxWidth, frameWidth, function(v)
     frameWidth = math.floor(v)
@@ -21820,6 +22021,7 @@ sW.OnRelease = function()
         mobilePreferredWidth = frameWidth
         mobileWidthAutoFit = frameWidth >= mobileMaxWidth - 2
     end
+    if UILists.RefreshDesktopFit then UILists.RefreshDesktopFit() end
     SaveConfig()
     ClampFrameToScreen(MainFrame)
 end
@@ -21834,6 +22036,7 @@ sH.OnRelease = function()
         local viewportHeight = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or bootViewport.Y
         mobilePreferredHeightRatio = frameHeight / math.max(viewportHeight, 1)
     end
+    if UILists.RefreshDesktopFit then UILists.RefreshDesktopFit() end
     SaveConfig()
     ClampFrameToScreen(MainFrame)
 end
@@ -21908,6 +22111,42 @@ if isMobile then
     OnUnload(function()
         if mobileViewportConn then mobileViewportConn:Disconnect() mobileViewportConn = nil end
         if mobileCameraConn then mobileCameraConn:Disconnect() mobileCameraConn = nil end
+    end)
+else
+    local viewportConn
+    local function fitDesktop()
+        local camera = workspace.CurrentCamera
+        if Unloading or not camera or not MainFrame.Parent then return end
+        local vp = camera.ViewportSize
+        if vp.X < 160 or vp.Y < 160 then return end
+        local fit = UILists.FeatureUX.ComputeDesktopFit(vp.X, vp.Y, Config.MenuWidth, Config.MenuHeight, Config.Scale)
+        desktopBounds.maxWidth, desktopBounds.maxHeight, desktopBounds.scaleLimit = fit.maxWidth, fit.maxHeight, fit.maxScale
+        frameWidth, frameHeight = fit.width, fit.height
+        sW:SetBounds(420, fit.maxWidth)
+        sH:SetBounds(340, fit.maxHeight)
+        sS:SetBounds(fit.minScale, fit.maxScale)
+        sW:Set(frameWidth, true)
+        sH:Set(frameHeight, true)
+        sS:Set(fit.scale, true)
+        MainScale.Scale = fit.scale
+        MainFrame.Size = UDim2.fromOffset(frameWidth, minimized and MainFrame.Size.Y.Offset or frameHeight)
+        for _, tab in pairs(UIState.Tabs) do
+            if tab.SetWideColumns then tab:SetWideColumns(frameWidth >= 760) end
+        end
+        UILists.FeatureUX.HideTooltip()
+        task.defer(function() if not Unloading and MainFrame.Parent then ClampFrameToScreen(MainFrame) end end)
+    end
+    UILists.RefreshDesktopFit = fitDesktop
+    local function bind(camera)
+        if viewportConn then viewportConn:Disconnect() end
+        viewportConn = camera and camera:GetPropertyChangedSignal("ViewportSize"):Connect(fitDesktop) or nil
+        fitDesktop()
+    end
+    bind(workspace.CurrentCamera)
+    Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() bind(workspace.CurrentCamera) end))
+    OnUnload(function()
+        if viewportConn then viewportConn:Disconnect() end
+        UILists.RefreshDesktopFit = nil
     end)
 end
 
@@ -22482,14 +22721,14 @@ RunBasicTutorial = function()
             targetName = VisualText("Поиск по всем вкладкам", "Search all tabs"),
         },
         {
-            title = VisualText("Плавающая кнопка SL", "Floating SL button"),
+            title = VisualText("Плавающая кнопка SX", "Floating SX button"),
             body = VisualText(
-                "Кнопка SL остаётся на экране, даже когда основное окно скрыто. Нажми на неё, чтобы открыть меню. Её можно перетаскивать за экраном, не открывая меню случайным движением.",
+                "Кнопка SX остаётся на экране, даже когда основное окно скрыто. Нажми на неё, чтобы открыть меню. Её можно перетаскивать за экраном, не открывая меню случайным движением.",
                 "The SL button stays on screen even when the main window is hidden. Click it to open the menu. You can drag it around without accidentally opening the menu."
             ),
             tag = VisualText("БЫСТРЫЙ ДОСТУП", "QUICK ACCESS"),
             target = FloatBtn,
-            targetName = VisualText("Кнопка SL", "SL button"),
+            targetName = VisualText("Кнопка SX", "SX button"),
         },
         {
             title = VisualText("Настройки", "Settings"),
@@ -22558,7 +22797,7 @@ RunBasicTutorial = function()
         Position = UDim2.new(0, 22, 0, 22),
         Size = UDim2.fromOffset(42, 42),
         Font = Enum.Font.GothamBlack,
-        Text = "SL",
+        Text = "SX",
         TextColor3 = Theme.Text,
         TextSize = 16,
         ZIndex = 904,
@@ -22972,7 +23211,7 @@ TitleLabel.MouseButton1Click:Connect(function()
     task.delay(10, function()
         if thisClickToken == _eggClickToken and not _eggDone then
             _eggClicks = 0
-            if TitleLabel.Parent then TitleLabel.Text = "SiriusLoader  |  " .. Author end
+            if TitleLabel.Parent then TitleLabel.Text = "SiriusX  |  " .. Author end
         end
     end)
     if _eggClicks >= 10 then
@@ -22985,7 +23224,7 @@ TitleLabel.MouseButton1Click:Connect(function()
             TitleLabel.Text = "💀 ты нашёл пасхалку"
             task.wait(1.2)
             if not TitleLabel.Parent then return end
-            TitleLabel.Text = "SiriusLoader  |  " .. Author
+            TitleLabel.Text = "SiriusX  |  " .. Author
             RunOwOEgg()
             task.wait(1)
             _eggDone = false
@@ -23526,7 +23765,7 @@ local function PlayInitialMenuEntrance()
         Position = UDim2.new(0, isMobile and -48 or -58, 0, 0),
         Size = UDim2.fromOffset(46, isMobile and 46 or 48),
         Font = Enum.Font.GothamBlack,
-        Text = "SL",
+        Text = "SX",
         TextColor3 = Theme.Text,
         TextSize = isMobile and 18 or 20,
         TextTransparency = 1,
