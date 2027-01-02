@@ -15629,23 +15629,257 @@ UI_TABS.Player:Button("⚡ Принудительный респавн (мой �
 end)
 
 UI_TABS.Player:Section("Отображение моего персонажа")
-local playerNameplateSaved
-UI_TABS.Player:Toggle("Скрыть свою табличку имени", false, function(on)
-    local h = GetHum()
-    if not h then return end
-    if on then
-        playerNameplateSaved = h.DisplayDistanceType
-        h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-    elseif playerNameplateSaved then
-        h.DisplayDistanceType = playerNameplateSaved
-        playerNameplateSaved = nil
+-- Local privacy mode: never change Player.Name/DisplayName, only the local
+-- humanoid nameplate and identity text inside Roblox's own PlayerList/Escape UI.
+local playerPrivacy = {
+    active = false, humanoid = nil, humanoidOriginal = nil,
+    labels = {}, connections = {}, elapsed = 0,
+    username = "", displayName = "", displayUnique = true, usernameUnique = true,
+}
+local privacyScopes = {
+    playerlistmaster = true, playerlist = true, playerlistcontainer = true,
+    leaderboard = true, playerlistgui = true,
+    settingsclippingshield = true, settingsshield = true, settingshub = true,
+    settingsmenu = true, gamemenu = true, escapemenu = true,
+    playerspage = true, peoplepage = true, robloxmenu = true,
+}
+local function privacyNormalize(text)
+    return string.lower(tostring(text or ""):gsub("<[^>]*>", "")
+        :gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+local function privacyScope(label)
+    local node = label.Parent
+    while node and node ~= CoreGui do
+        if privacyScopes[string.lower(node.Name)] then return node end
+        node = node.Parent
     end
-end)
-OnUnload(function()
+    return nil
+end
+local function privacyIsTextLabel(label)
+    return label:IsA("TextLabel") or label:IsA("TextButton")
+end
+local function privacyRefreshIdentity()
+    playerPrivacy.username = privacyNormalize(LocalPlayer.Name)
+    playerPrivacy.displayName = privacyNormalize(LocalPlayer.DisplayName)
+    playerPrivacy.displayUnique, playerPrivacy.usernameUnique = true, true
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local display = privacyNormalize(player.DisplayName)
+            if display == playerPrivacy.displayName then playerPrivacy.displayUnique = false end
+            if display == playerPrivacy.username then playerPrivacy.usernameUnique = false end
+        end
+    end
+end
+local function privacyIdentityText(text)
+    local value = privacyNormalize(text)
+    local name, display = playerPrivacy.username, playerPrivacy.displayName
+    if value == "" or name == "" then return nil end
+    -- An explicit @handle or combined DisplayName (@handle) is unambiguous.
+    if value == "@" .. name
+        or value == display .. " (@" .. name .. ")"
+        or value == display .. " (" .. name .. ")"
+        or value == display .. " @" .. name
+        or value == display .. " " .. name then
+        return "explicit"
+    end
+    if value == name then return playerPrivacy.usernameUnique and "explicit" or "ambiguous" end
+    if value == display then return playerPrivacy.displayUnique and "explicit" or "ambiguous" end
+    return nil
+end
+local function privacyRowIdentity(label, scope)
+    local id = tostring(LocalPlayer.UserId)
+    local node = label
+    -- A row may expose UserId as an attribute or use p_<UserId> as its name.
+    -- Do not search an entire Players page for a duplicate display name.
+    while node and node ~= scope do
+        local nodeName = string.lower(node.Name)
+        local rowId = node:GetAttribute("UserId") or node:GetAttribute("PlayerId")
+            or nodeName:match("^p_(%d+)$") or nodeName:match("^player[_%-]?(%d+)$")
+            or nodeName:match("^(%d+)$")
+        if rowId ~= nil then return tostring(rowId) == id end
+        local user = node:GetAttribute("Username") or node:GetAttribute("PlayerName")
+        if type(user) == "string" then return privacyNormalize(user) == playerPrivacy.username end
+        if nodeName == "row" or nodeName:match("playerrow") or nodeName:match("playerentry")
+            or nodeName:match("playercell") or nodeName:match("playerlistentry") then
+            local children = node:GetDescendants()
+            if #children <= 40 then
+                for _, child in ipairs(children) do
+                    if child ~= label and privacyIsTextLabel(child)
+                        and privacyIdentityText(child.Text) == "explicit"
+                        and privacyNormalize(child.Text) ~= playerPrivacy.displayName then
+                        return true
+                    end
+                end
+            end
+        end
+        node = node.Parent
+    end
+    return nil
+end
+local function privacyRestoreLabel(label, record)
+    if not record.masked then return end
+    record.applying = true
+    pcall(function()
+        -- Restore only values that still contain our transparent override.
+        if label.TextTransparency == 1 then label.TextTransparency = record.text end
+        if label.TextStrokeTransparency == 1 then label.TextStrokeTransparency = record.stroke end
+    end)
+    for stroke, original in pairs(record.strokes or {}) do
+        pcall(function()
+            if stroke.Transparency == 1 then stroke.Transparency = original end
+        end)
+    end
+    record.strokes = {}
+    record.masked, record.applying = false, false
+end
+local function privacyApplyLabel(label, record)
+    if record.applying then return end
+    local ok, shouldMask = pcall(function()
+        if not playerPrivacy.active or not label.Parent then return false end
+        local scope = privacyScope(label)
+        if not scope then return false end
+        local match = privacyIdentityText(label.Text)
+        if not match then return false end
+        local row = privacyRowIdentity(label, scope)
+        if row == false then return false end
+        return match == "explicit" or row == true
+    end)
+    if not ok or not shouldMask then
+        privacyRestoreLabel(label, record)
+        return
+    end
+    record.applying = true
+    pcall(function()
+        if not record.masked then
+            record.text = label.TextTransparency
+            record.stroke = label.TextStrokeTransparency
+            record.masked = true
+        else
+            -- When CoreGui re-renders a label, retain its latest intended style.
+            if label.TextTransparency ~= 1 then record.text = label.TextTransparency end
+            if label.TextStrokeTransparency ~= 1 then record.stroke = label.TextStrokeTransparency end
+        end
+        label.TextTransparency = 1
+        label.TextStrokeTransparency = 1
+        -- Some CoreGui variants use a contextual UIStroke to outline text.
+        for _, child in ipairs(label:GetChildren()) do
+            if child:IsA("UIStroke") and child.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual then
+                if record.strokes[child] == nil or child.Transparency ~= 1 then
+                    record.strokes[child] = child.Transparency
+                end
+                child.Transparency = 1
+            end
+        end
+    end)
+    record.applying = false
+end
+local function privacyUntrack(label)
+    local record = playerPrivacy.labels[label]
+    if not record then return end
+    for _, connection in ipairs(record.connections) do pcall(function() connection:Disconnect() end) end
+    privacyRestoreLabel(label, record)
+    playerPrivacy.labels[label] = nil
+end
+local function privacyWatchLabel(label)
+    if not playerPrivacy.active then return end
+    local ok, relevant = pcall(function()
+        return privacyIsTextLabel(label) and privacyScope(label) ~= nil
+    end)
+    if not ok or not relevant then return end
+    local record = playerPrivacy.labels[label]
+    if not record then
+        record = {connections = {}, strokes = {}, masked = false, applying = false}
+        playerPrivacy.labels[label] = record
+        for _, property in ipairs({"Text", "TextTransparency", "TextStrokeTransparency"}) do
+            pcall(function()
+                table.insert(record.connections, label:GetPropertyChangedSignal(property):Connect(function()
+                    if playerPrivacy.active then privacyApplyLabel(label, record) end
+                end))
+            end)
+        end
+    end
+    privacyApplyLabel(label, record)
+end
+local function privacyRestoreNameplate()
+    local h = playerPrivacy.humanoid
+    if h and playerPrivacy.humanoidOriginal ~= nil then
+        pcall(function()
+            if h.DisplayDistanceType == Enum.HumanoidDisplayDistanceType.None then
+                h.DisplayDistanceType = playerPrivacy.humanoidOriginal
+            end
+        end)
+    end
+    playerPrivacy.humanoid, playerPrivacy.humanoidOriginal = nil, nil
+end
+local function privacyUpdateNameplate()
     local h = GetHum()
-    if h and playerNameplateSaved then h.DisplayDistanceType = playerNameplateSaved end
-    playerNameplateSaved = nil
-end)
+    if h ~= playerPrivacy.humanoid then
+        privacyRestoreNameplate()
+        if h then
+            playerPrivacy.humanoid = h
+            playerPrivacy.humanoidOriginal = h.DisplayDistanceType
+        end
+    end
+    if h and h.DisplayDistanceType ~= Enum.HumanoidDisplayDistanceType.None then
+        playerPrivacy.humanoidOriginal = h.DisplayDistanceType
+        h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+    end
+end
+local function privacyRescan()
+    if not playerPrivacy.active then return end
+    pcall(privacyUpdateNameplate)
+    privacyRefreshIdentity()
+    -- The exact CoreGui tree varies between Roblox releases. Restrict every
+    -- edit to named PlayerList / settings menu subtrees and this user's text.
+    for label in pairs(playerPrivacy.labels) do
+        local ok, stillRelevant = pcall(function() return label.Parent and privacyScope(label) ~= nil end)
+        if not ok or not stillRelevant then privacyUntrack(label) end
+    end
+    local ok, descendants = pcall(function() return CoreGui:GetDescendants() end)
+    if not ok then return end
+    for _, label in ipairs(descendants) do
+        privacyWatchLabel(label)
+    end
+end
+local function setPlayerPrivacy(on)
+    if not on then
+        playerPrivacy.active = false
+        for _, connection in ipairs(playerPrivacy.connections) do pcall(function() connection:Disconnect() end) end
+        table.clear(playerPrivacy.connections)
+        for label in pairs(playerPrivacy.labels) do privacyUntrack(label) end
+        privacyRestoreNameplate()
+        return
+    end
+    if playerPrivacy.active then return end
+    playerPrivacy.active = true
+    playerPrivacy.elapsed = 0
+    privacyRescan()
+    pcall(function()
+        table.insert(playerPrivacy.connections, CoreGui.DescendantAdded:Connect(function(object)
+            privacyWatchLabel(object)
+            -- A UIStroke can be recreated under an already tracked label.
+            local parent = object.Parent
+            if parent and playerPrivacy.labels[parent] then privacyApplyLabel(parent, playerPrivacy.labels[parent]) end
+        end))
+        table.insert(playerPrivacy.connections, CoreGui.DescendantRemoving:Connect(privacyUntrack))
+    end)
+    pcall(function()
+        table.insert(playerPrivacy.connections, game:GetService("GuiService").MenuOpened:Connect(privacyRescan))
+    end)
+    -- Keep the masking active when Tab/Escape UI is rebuilt, and cover respawns.
+    table.insert(playerPrivacy.connections, RunService.Heartbeat:Connect(function(dt)
+        playerPrivacy.elapsed += dt
+        if playerPrivacy.elapsed < 0.5 then return end
+        playerPrivacy.elapsed = 0
+        privacyRescan()
+    end))
+end
+UI_TABS.Player:Toggle("Скрыть свою табличку имени", false, setPlayerPrivacy)
+UI_TABS.Player:Label(VisualText(
+    "Локально скрывает своё имя над персонажем, в списке игроков и меню Escape.",
+    "Locally hides your nameplate, player-list name and Escape-menu name."
+))
+OnUnload(function() setPlayerPrivacy(false) end)
 
 local playerAccessorySaved = {}
 local function SetOwnAccessoriesHidden(hidden)
