@@ -7509,6 +7509,9 @@ local function runFlingTrap()
     local CONTACT_MEMORY = 1.25
     local SCAN_INTERVAL = 0.10
     local ATTACKER_RADIUS = 28
+    local SHIELD_RADIUS = 40
+    local SHIELD_INTERVAL = 0.10
+    local MAX_SHIELD_PAIRS = 384
     local SNAP_DISTANCE = 1
     local SAFE_POSITION_AGE = 4
     local PROTECTION_TIME = 0.8
@@ -7521,6 +7524,8 @@ local function runFlingTrap()
     local previousHorizontalVelocity = Vector3.zero
     local previousRoot, previousPosition, previousGrounded = nil, nil, nil
     local recentContacts = {}
+    local shieldPairs, shieldCharacter, lastShieldAt = {}, nil, -math.huge
+    local shieldUnavailable = false
     local characterConnections, connectedParts = {}, {}
     local trackedConnections, trackedThreads = {}, {}
     local cachedNearbyAttacker, lastAttackerScan = nil, 0
@@ -7592,6 +7597,115 @@ local function runFlingTrap()
         end
         table.clear(characterConnections)
         table.clear(connectedParts)
+    end
+
+    -- Prevent character-to-character collision locally before it can transfer
+    -- momentum. Never edit another avatar's velocity, mass or CanCollide.
+    local function clearCollisionShield()
+        for _, row in pairs(shieldPairs) do
+            for _, constraint in pairs(row) do
+                pcall(function() constraint:Destroy() end)
+            end
+        end
+        table.clear(shieldPairs)
+        shieldCharacter, lastShieldAt = nil, -math.huge
+    end
+
+    local function collisionParts(character, root)
+        local parts = {root}
+        for _, part in ipairs(character:GetDescendants()) do
+            if part ~= root and part:IsA("BasePart") and part.Parent and part.CanCollide then
+                parts[#parts + 1] = part
+            end
+        end
+        return parts
+    end
+
+    local function refreshCollisionShield(character, root, now)
+        if shieldUnavailable or not active then return end
+        if shieldCharacter ~= character then
+            clearCollisionShield()
+            shieldCharacter = character
+        end
+        if now - lastShieldAt < SHIELD_INTERVAL then return end
+        lastShieldAt = now
+
+        local nearby = {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= lp then
+                local other = player.Character
+                local otherRoot = other and other:FindFirstChild("HumanoidRootPart")
+                if otherRoot and otherRoot:IsA("BasePart") and otherRoot.Parent then
+                    local distance = (root.Position - otherRoot.Position).Magnitude
+                    -- The size allowance covers large colliders whose centers
+                    -- are farther away than their collision surfaces.
+                    local radius = math.max(SHIELD_RADIUS, otherRoot.Size.Magnitude * 0.5 + 12)
+                    if distance <= radius then
+                        nearby[#nearby + 1] = {character = other, root = otherRoot, distance = distance}
+                    end
+                end
+            end
+        end
+        table.sort(nearby, function(x, y) return x.distance < y.distance end)
+
+        -- Build a bounded desired set. Reuse existing pairs, remove outdated
+        -- pairs before creating new ones so the limit also holds during churn.
+        local wanted, count = {}, 0
+        if #nearby > 0 then
+            local localParts = collisionParts(character, root)
+            for _, candidate in ipairs(nearby) do
+                if count >= MAX_SHIELD_PAIRS then break end
+                local remoteParts = collisionParts(candidate.character, candidate.root)
+                for _, remotePart in ipairs(remoteParts) do
+                    for _, localPart in ipairs(localParts) do
+                        if count >= MAX_SHIELD_PAIRS then break end
+                        local row = wanted[localPart]
+                        if not row then row = {} wanted[localPart] = row end
+                        row[remotePart] = true
+                        count += 1
+                    end
+                    if count >= MAX_SHIELD_PAIRS then break end
+                end
+            end
+        end
+
+        for localPart, row in pairs(shieldPairs) do
+            for remotePart, constraint in pairs(row) do
+                if not constraint.Parent or not (wanted[localPart] and wanted[localPart][remotePart]) then
+                    pcall(function() constraint:Destroy() end)
+                    row[remotePart] = nil
+                end
+            end
+            if next(row) == nil then shieldPairs[localPart] = nil end
+        end
+
+        for localPart, row in pairs(wanted) do
+            local existing = shieldPairs[localPart]
+            if not existing then existing = {} shieldPairs[localPart] = existing end
+            for remotePart in pairs(row) do
+                if not existing[remotePart] and localPart.Parent and remotePart.Parent then
+                    local constraint
+                    local ok = pcall(function()
+                        constraint = Instance.new("NoCollisionConstraint")
+                        constraint.Name = "SiriusAntiFlingContact"
+                        constraint.Part0 = localPart
+                        constraint.Part1 = remotePart
+                        constraint.Parent = localPart
+                    end)
+                    if ok and constraint and constraint.Parent then
+                        existing[remotePart] = constraint
+                    else
+                        if constraint then pcall(function() constraint:Destroy() end) end
+                        -- Some environments reject local constraints. Fall back
+                        -- once to impulse recovery instead of retrying per pair.
+                        shieldUnavailable = true
+                        clearCollisionShield()
+                        Notify("Анти-флинг", "Локальная защита от контакта недоступна. Защита от импульсов остаётся включённой.", 3)
+                        return
+                    end
+                end
+            end
+        end
     end
 
     local function getPlayerFromPart(part)
@@ -7744,6 +7858,7 @@ local function runFlingTrap()
 
     local function onCharacterAdded(character)
         if not active then return end
+        clearCollisionShield()
         safeCFrame, lastSafeAt = nil, 0
         previousVelocity = Vector3.zero
         previousHorizontalVelocity = Vector3.zero
@@ -7766,6 +7881,7 @@ local function runFlingTrap()
 
     trackConnection(lp.CharacterRemoving:Connect(function()
         disconnectCharacterConnections()
+        clearCollisionShield()
         safeCFrame, lastSafeAt = nil, 0
         previousRoot, previousPosition, previousGrounded = nil, nil, nil
         cachedNearbyAttacker, lastAttackerScan = nil, 0
@@ -7780,9 +7896,13 @@ local function runFlingTrap()
         local character = lp.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         local root = character and character:FindFirstChild("HumanoidRootPart")
-        if not (root and humanoid and humanoid.Health > 0) then return end
+        if not (root and humanoid and humanoid.Health > 0) then
+            if shieldCharacter then clearCollisionShield() end
+            return
+        end
 
         local now = os.clock()
+        refreshCollisionShield(character, root, now)
         local velocity = root.AssemblyLinearVelocity
         local horizontalVelocity = Vector3.new(velocity.X, 0, velocity.Z)
         local horizontalSpeed = horizontalVelocity.Magnitude
@@ -7869,6 +7989,7 @@ local function runFlingTrap()
         if not active then return end
         active = false
         disconnectCharacterConnections()
+        clearCollisionShield()
         if _G.selfFlingStart == selfFlingStart and _G.selfFlingStop == selfFlingStop then
             _G.selfFlingActive = previousSelfFlingActive
             _G.selfFlingStart = previousSelfFlingStart
