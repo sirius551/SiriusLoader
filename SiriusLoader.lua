@@ -166,10 +166,48 @@ local Config = {
     },
 }
 
+-- Read only valid JSON objects; retain the last known-good file before writing.
+local ConfigStorage = {}
+function ConfigStorage.Read(path, backup)
+    local function read(candidate)
+        if type(readfile) ~= "function" then return nil end
+        local ok, raw = pcall(readfile, candidate)
+        if not ok or type(raw) ~= "string" then return nil end
+        local decoded, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if decoded and type(data) == "table" then return data, raw end
+        return nil
+    end
+    local data, raw = read(path)
+    if data then return data, raw, false end
+    if backup then
+        data, raw = read(path .. ".bak")
+        if data then return data, raw, true end
+    end
+    return nil
+end
+function ConfigStorage.Write(path, data, backup)
+    if type(writefile) ~= "function" then return false, "Сохранение файлов недоступно" end
+    local encoded, payload = pcall(function() return HttpService:JSONEncode(data) end)
+    if not encoded then return false, payload end
+    local _, previous = ConfigStorage.Read(path, false)
+    if previous == payload then return true end
+    if backup and previous then
+        local ok, err = pcall(writefile, path .. ".bak", previous)
+        if not ok then return false, err end
+    end
+    local ok, err = pcall(writefile, path, payload)
+    if ok and type(readfile) == "function" then
+        local verified, raw = ConfigStorage.Read(path, false)
+        if not verified or raw ~= payload then ok, err = false, "Запись не прошла проверку" end
+    end
+    if not ok and previous then pcall(writefile, path, previous) end
+    return ok, err
+end
 pcall(function()
-    if isfile and readfile and isfile(CONFIG_FILE) then
-        local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
-        if type(data) == "table" then
+    local data, _, recovered = ConfigStorage.Read(CONFIG_FILE, true)
+    if type(data) == "table" then
+        if recovered then Config.__SiriusPersistMigration = true end
+        do
             -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
             -- Without an explicit schema marker, start with every category visible.
             if tonumber(data.HiddenTabsVersion) ~= 3 then
@@ -184,7 +222,9 @@ pcall(function()
                 data.MenuBlurSize = 16
                 data.MenuBlurDefaultsVersion = 3
             end
-            for k, v in pairs(data) do Config[k] = v end
+            for k, v in pairs(data) do
+                if type(k) == "string" and k ~= "__SiriusPersistMigration" then Config[k] = v end
+            end
             if migrateBlurDefaults then Config.__SiriusPersistMigration = true end
         end
     end
@@ -747,9 +787,15 @@ end
 
 
 local function SaveConfig()
-    pcall(function()
-        if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end
-    end)
+    local ok, err = ConfigStorage.Write(CONFIG_FILE, Config, true)
+    if not ok and type(writefile) == "function" then
+        local now = os.clock()
+        if not ConfigStorage.LastWarning or now - ConfigStorage.LastWarning > 15 then
+            ConfigStorage.LastWarning = now
+            warn("[SiriusLoader] Не удалось сохранить настройки: " .. tostring(err))
+        end
+    end
+    return ok, err
 end
 if Config.__SiriusPersistMigration then
     Config.__SiriusPersistMigration = nil
@@ -884,7 +930,7 @@ else
         b.MouseButton1Click:Connect(function()
             SetupLang(lang)
             Config.Language = lang
-            pcall(function() if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end end)
+            SaveConfig()
             LangGui:Destroy()
         end)
     end
@@ -896,10 +942,45 @@ else
 end
 
 -- ==================== УТИЛИТЫ ====================
-local UILists = {Conns = {}, Cleanups = {}, AccentObjects = {}}
+local Unloading = false
+local UILists = {Conns = {}, Cleanups = {}, AccentObjects = {}, Closed = false}
 
-local function Add(c) table.insert(UILists.Conns, c) return c end
-local function OnUnload(fn) table.insert(UILists.Cleanups, fn) end
+local function Add(c)
+    if Unloading or UILists.Closed then
+        pcall(function() c:Disconnect() end)
+    elseif c then
+        table.insert(UILists.Conns, c)
+    end
+    return c
+end
+local function OnUnload(fn)
+    if type(fn) ~= "function" then return end
+    if UILists.Closed then pcall(fn) else table.insert(UILists.Cleanups, fn) end
+end
+function UILists.Disconnect()
+    local connections = UILists.Conns
+    UILists.Conns = {}
+    for i = #connections, 1, -1 do
+        pcall(function() connections[i]:Disconnect() end)
+    end
+end
+function UILists.Release()
+    if UILists.Closed then return end
+    UILists.Closed = true
+    Unloading = true
+    UILists.Disconnect()
+    local cleanups = UILists.Cleanups
+    UILists.Cleanups = {}
+    for i = #cleanups, 1, -1 do
+        local ok, err = pcall(cleanups[i])
+        if not ok then warn("[SiriusLoader] Ошибка очистки: " .. tostring(err)) end
+    end
+    table.clear(UILists.AccentObjects)
+end
+-- Also used if initialization fails before the main menu exists.
+if type(ExecutorEnv) == "table" then
+    ExecutorEnv.HubUnload = UILists.Release
+end
 
 -- CurrentCamera может заменяться при респавне и переходах между режимами камеры.
 Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
@@ -1098,6 +1179,7 @@ if not parented or not ScreenGui.Parent then ScreenGui.Parent = PlayerGui end
 -- вместо того чтобы плодить вторые экраны загрузки/окна поверх старых.
 if type(ExecutorEnv) == "table" then
     ExecutorEnv.HubUnload = function()
+        UILists.Release()
         pcall(function() ScreenGui:Destroy() end)
     end
 end
@@ -1122,7 +1204,7 @@ local suppressSnapshotNotifications = false
 local function Notify(title, text, dur, force)
     -- Snapshot restore replays control callbacks to reactivate features.
     -- Do not show their routine state messages as if the user changed settings.
-    if suppressSnapshotNotifications then return end
+    if Unloading or suppressSnapshotNotifications then return end
     if Config.Language == "en" or Config.Language == "ru" then
         title = LocalizeText(title)
         text = LocalizeText(text)
@@ -1773,8 +1855,7 @@ end
 
 local function LoadProfileIndex()
     pcall(function()
-        if type(isfile) ~= "function" or type(readfile) ~= "function" or not isfile(PROFILE_INDEX) then return end
-        local data = HttpService:JSONDecode(readfile(PROFILE_INDEX))
+        local data = ConfigStorage.Read(PROFILE_INDEX, true)
         if type(data) ~= "table" then return end
         local validProfiles = {}
         if type(data.profiles) == "table" then
@@ -1796,14 +1877,10 @@ local function LoadProfileIndex()
 end
 
 local function SaveProfileIndex()
-    if type(writefile) ~= "function" then return false, "writefile недоступен" end
-    local ok, err = pcall(function()
-        writefile(PROFILE_INDEX, HttpService:JSONEncode({
-            profiles = ProfileList,
-            active   = ActiveProfile,
-        }))
-    end)
-    return ok, err
+    return ConfigStorage.Write(PROFILE_INDEX, {
+        profiles = ProfileList,
+        active = ActiveProfile,
+    }, true)
 end
 
 -- Собирает текущее состояние всех зарегистрированных виджетов
@@ -1818,18 +1895,35 @@ end
 
 -- Применяет снапшот к виджетам (silent = не вызывать callbacks)
 local function ApplySnapshot(snap, silent)
+    if Unloading or ConfigStorage.Restoring or type(snap) ~= "table" then return false end
+    ConfigStorage.Restoring = true
     table.clear(HeldBinds)
     local wasSuppressingNotifications = suppressSnapshotNotifications
     if not silent then
         suppressSnapshotNotifications = true
     end
 
-    for key, v in pairs(snap) do
-        local obj = WidgetRegistry[key]
-        if obj then
-            pcall(function()
-                obj:Set(v, silent)
-            end)
+    -- Apply disabled switches first, then parameters, then enabled switches.
+    -- Stable ordering makes repeated profile restoration deterministic.
+    local keys = {}
+    for key in pairs(snap) do
+        if type(key) == "string" and WidgetRegistry[key] then table.insert(keys, key) end
+    end
+    table.sort(keys)
+    for phase = 1, 3 do
+        for _, key in ipairs(keys) do
+            if Unloading then
+                suppressSnapshotNotifications = wasSuppressingNotifications
+                ConfigStorage.Restoring = false
+                return false
+            end
+            local obj, v = WidgetRegistry[key], snap[key]
+            local kind = obj.Kind
+            local valid = kind == "toggle" and type(v) == "boolean"
+                or kind ~= "toggle" and (kind ~= "slider" and kind ~= "progress"
+                or type(v) == "number" and v == v and math.abs(v) < math.huge)
+            local order = kind == "toggle" and (v == false and 1 or 3) or 2
+            if valid and order == phase then pcall(function() obj:Set(v, silent) end) end
         end
     end
     -- Always mode wins over a saved toggle state and is reapplied after profile load.
@@ -1845,6 +1939,8 @@ local function ApplySnapshot(snap, silent)
         task.wait()
         suppressSnapshotNotifications = wasSuppressingNotifications
     end
+    ConfigStorage.Restoring = false
+    return not Unloading
 end
 
 local function SaveProfile(name)
@@ -1860,12 +1956,7 @@ local function SaveProfile(name)
     EnsureProfilesDir()
     local snap = SnapshotState()
     local path = ProfilePath(name)
-    local encodedOk, payload = pcall(function() return HttpService:JSONEncode(snap) end)
-    if not encodedOk then
-        Notify("Ошибка", "Не удалось подготовить конфиг: " .. tostring(payload), 4, true)
-        return false
-    end
-    local writeOk, writeError = pcall(writefile, path, payload)
+    local writeOk, writeError = ConfigStorage.Write(path, snap, false)
     if not writeOk then
         Notify("Ошибка", "Не удалось сохранить конфиг: " .. tostring(writeError), 5, true)
         return false
@@ -1893,14 +1984,9 @@ end
 
 local function LoadProfile(name)
     local path = ProfilePath(name)
-    local ok, data = pcall(function()
-        if isfile and readfile and isfile(path) then
-            return HttpService:JSONDecode(readfile(path))
-        end
-        return nil
-    end)
-    if ok and type(data) == "table" then
-        ApplySnapshot(data, false)
+    local data = ConfigStorage.Read(path, false)
+    if type(data) == "table" then
+        if not ApplySnapshot(data, false) then return false end
         ActiveProfile = name
         SaveProfileIndex()
         Notify("Конфиги", "Загружено: " .. name, 2)
@@ -3838,18 +3924,44 @@ local function CreateTab(name, icon)
         end
         obj.Render = function() render(false) end
 
+        local pending, running, attempted = nil, false, false
+        local function dispatch(nextState)
+            pending = nextState
+            if running then return end
+            running = true
+            task.spawn(function()
+                obj.CallbackThread = coroutine.running()
+                while pending ~= nil and not Unloading do
+                    local requested = pending
+                    pending = nil
+                    attempted = requested or attempted
+                    local ok, err = pcall(callback, requested)
+                    if ok and not requested then attempted = false end
+                    if not ok then warn("[SiriusLoader] " .. text .. ": " .. tostring(err)) end
+                end
+                running, obj.CallbackThread = false, nil
+            end)
+        end
         function obj:Set(v, silent)
+            if Unloading then return end
             state = v and true or false
             render(true)
             if RefreshPinnedPanel then RefreshPinnedPanel() end
-            if not silent then
-                task.spawn(function()
-                    local ok, err = pcall(callback, state)
-                    if not ok then warn("[ScriptHub Toggle Error]: " .. text .. " -> " .. tostring(err)) end
-                end)
-            end
+            if not silent then dispatch(state) else pending = nil end
         end
         function obj:Get() return state end
+        function obj:StopForUnload()
+            local shouldStop = state or attempted or pending == true or running
+            state, pending = false, nil
+            local thread = obj.CallbackThread
+            if thread and thread ~= coroutine.running() then pcall(task.cancel, thread) end
+            running, obj.CallbackThread = false, nil
+            if shouldStop then
+                local ok, err = pcall(callback, false)
+                if not ok then warn("[SiriusLoader] Не удалось отключить " .. text .. ": " .. tostring(err)) end
+            end
+            attempted = false
+        end
 
         local tHovered = false
         local toggleColorTween, toggleStrokeTween
@@ -3889,7 +4001,7 @@ local function CreateTab(name, icon)
         end, UDim2.new(1, -58, 0.5, 0), obj, text, noBind == true)
 
         render(false)
-        if state then task.spawn(function() pcall(callback, state) end) end
+        if state then dispatch(true) end
         table.insert(Toggles, obj)
         register(f, text)
         -- Регистрируем в реестре конфигов
@@ -5481,32 +5593,26 @@ UILists.AnimateModalOut = function(overlay, card)
 end
 
 -- ==================== ПОЛНАЯ ВЫГРУЗКА ====================
-local Unloading = false
 local UnloadConfirmOpen = false
 local function UnloadHub()
     if Unloading then return end
     Unloading = true
-    for id in pairs(HeldBinds) do
-        local obj = BindToggleObjects[id]
-        if obj then pcall(function() obj:Set(false) end) end
-    end
+    -- First stop incoming events and invalidate pending enable operations.
+    UILists.Disconnect()
     table.clear(HeldBinds)
-    pcall(function()
-        Tween(MainFrame, 0.25, {BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 0)})
-    end)
-    task.wait(0.27)
-    -- Останавливаем включённые штатные функции, затем дочерние скрипты.
-    for _, tg in ipairs(Toggles) do pcall(function() if tg:Get() then tg:Set(false) end end) end
-    task.wait(0.05)
-    for i = #UILists.Cleanups, 1, -1 do pcall(UILists.Cleanups[i]) end
-    CleanupChildScripts()
-    for i = #UILists.Conns, 1, -1 do
-        local connection = UILists.Conns[i]
-        if typeof(connection) == "RBXScriptConnection" then pcall(function() connection:Disconnect() end) end
+    for i = #Toggles, 1, -1 do
+        local tg = Toggles[i]
+        if tg.StopForUnload then pcall(function() tg:StopForUnload() end) end
     end
-    UILists.Conns, UILists.Cleanups = {}, {}
+    CleanupChildScripts()
+    UILists.Release()
+    table.clear(Toggles)
+    table.clear(WidgetRegistry)
+    table.clear(Actions)
+    table.clear(BindToggleObjects)
+    table.clear(BgObjects)
     pcall(function() ScreenGui:Destroy() end)
-    if type(ExecutorEnv) == "table" then ExecutorEnv.HubUnload = nil end
+    if type(ExecutorEnv) == "table" and ExecutorEnv.HubUnload == UnloadHub then ExecutorEnv.HubUnload = nil end
     print("[SiriusLoader]: интерфейс и зарегистрированные скрипты выгружены!")
 end
 
@@ -22824,7 +22930,9 @@ end)()
     -- Не требуем getgenv: некоторые executors предоставляют только _G.
     local checkerEnv = (ExecutorEnv) or _G
     checkerEnv.SiriusCheckUpdates = function()
+        if Unloading then return end
         task.spawn(function()
+            if Unloading then return end
             local ok, err = pcall(checkForUpdates, true)
             if not ok then
                 warn("[Sirius Update] Check failed: " .. tostring(err))
@@ -22836,7 +22944,9 @@ end)()
     -- Отдельная кнопка локальной перезагрузки читает Config.SourceFilePath.
     -- Этот SiriusReload по-прежнему предназначен только для получения версии с GitHub.
     checkerEnv.SiriusReload = function()
+        if Unloading then return end
         task.spawn(function()
+            if Unloading then return end
             if updateBusy then
                 Notify("Перезагрузка", "Обновление уже выполняется.", 3, true)
                 return
@@ -22912,9 +23022,14 @@ end)()
             ExecutorEnv.SiriusCheckUpdates = checkerEnv.SiriusCheckUpdates
         end)
     end
+    OnUnload(function()
+        checkerEnv.SiriusCheckUpdates = nil
+        checkerEnv.SiriusReload = nil
+    end)
     task.spawn(function()
         local elapsed = 0
         task.wait(3)
+        if Unloading then return end
         local env = (ExecutorEnv) or _G
         local initialInterval = math.clamp(tonumber(env.SiriusUpdateInterval) or 120, 0, 3600)
         if initialInterval > 0 then checkForUpdates(false) end
@@ -22942,7 +23057,7 @@ pcall(function()
         if type(pending) == "table" then
             task.defer(function()
                 task.wait(0.8)
-                ApplySnapshot(pending, false)
+                if Unloading or not ApplySnapshot(pending, false) then return end
                 pcall(function() delfile("SiriusLoader_PendingRestore.json") end)
                 Notify("Sirius Update", "Обновление завершено. Состояния функций восстановлены.", 4, true)
             end)
