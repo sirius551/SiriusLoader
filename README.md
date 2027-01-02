@@ -43,7 +43,7 @@ Use the raw source and updates from this repository only. Avoid modified copies 
 
 ## Overview
 
-SiriusX is organized into tabs. The Home tab provides a dashboard, while the remaining tabs group related tools. The interface supports desktop and touch layouts, a Dashboard or Classic layout, light and dark themes, accent colors, wallpaper, blur, scaling, menu animations, notifications, and configurable keybinds.
+SiriusX is organized into tabs. The Home tab provides a dashboard, while the remaining tabs group related tools. The interface supports desktop and touch layouts, a Dashboard or Matrix layout, light and dark themes, accent colors, wallpaper, blur, scaling, menu animations, notifications, and configurable keybinds.
 
 The script also includes lifecycle cleanup. When a new copy is launched, it attempts to unload the previous instance and remove leftover interface objects. Unload is intended to disconnect tracked connections, stop managed child scripts, restore temporary changes where cleanup handlers exist, and remove the hub interface.
 
