@@ -7495,38 +7495,29 @@ end)()
 -- ==================== FLING MODULE ====================
 ;(function()
 UI_TABS.Fling:Section("Защита")
+local flingEmergencyBrakeEnabled = false
 local function runFlingTrap()
-    -- Клиентская защита от физического fling: отслеживает контакт, резкий
-    -- импульс относительно WalkSpeed и подозрительное сближение другого игрока.
-    -- Обычная гравитация, прыжок и свободное падение не считаются fling.
+    -- Passive by default: local collision isolation only. Never restore an
+    -- old CFrame or continuously zero the character's velocity.
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local lp = Players.LocalPlayer
     local childContext = SiriusChild
 
-    local CONTACT_MEMORY = 1.25
-    local SCAN_INTERVAL = 0.10
-    local ATTACKER_RADIUS = 28
     local SHIELD_RADIUS = 40
     local SHIELD_INTERVAL = 0.10
     local MAX_SHIELD_PAIRS = 384
-    local SNAP_DISTANCE = 1
-    local SAFE_POSITION_AGE = 4
-    local PROTECTION_TIME = 0.8
+    local BRAKE_COOLDOWN = 0.85
     local NOTIFY_INTERVAL = 1.4
 
     local active = true
-    local safeCFrame, lastSafeAt = nil, 0
-    local protectionUntil, lastNotifyAt = 0, -math.huge
+    local lastBrakeAt, lastNotifyAt = -math.huge, -math.huge
     local previousVelocity = Vector3.zero
-    local previousHorizontalVelocity = Vector3.zero
-    local previousRoot, previousPosition, previousGrounded = nil, nil, nil
-    local recentContacts = {}
+    local previousRoot, previousGrounded = nil, nil
     local shieldPairs, shieldCharacter, lastShieldAt = {}, nil, -math.huge
+    local shieldPartCache = {}
     local shieldUnavailable = false
-    local characterConnections, connectedParts = {}, {}
     local trackedConnections, trackedThreads = {}, {}
-    local cachedNearbyAttacker, lastAttackerScan = nil, 0
     local selfFlingGeneration = 0
 
     local legitimateAttributes = {
@@ -7589,14 +7580,6 @@ local function runFlingTrap()
     _G.selfFlingStart = selfFlingStart
     _G.selfFlingStop = selfFlingStop
 
-    local function disconnectCharacterConnections()
-        for i = #characterConnections, 1, -1 do
-            pcall(function() characterConnections[i]:Disconnect() end)
-        end
-        table.clear(characterConnections)
-        table.clear(connectedParts)
-    end
-
     -- Prevent character-to-character collision locally before it can transfer
     -- momentum. Never edit another avatar's velocity, mass or CanCollide.
     local function clearCollisionShield()
@@ -7606,17 +7589,38 @@ local function runFlingTrap()
             end
         end
         table.clear(shieldPairs)
+        table.clear(shieldPartCache)
         shieldCharacter, lastShieldAt = nil, -math.huge
     end
 
     local function collisionParts(character, root)
-        local parts = {root}
-        for _, part in ipairs(character:GetDescendants()) do
-            if part ~= root and part:IsA("BasePart") and part.Parent and part.CanCollide then
-                parts[#parts + 1] = part
+        -- Humanoid body collisions can change during walking/jumping. Retain
+        -- already observed colliders while nearby to avoid per-step churn.
+        local record = shieldPartCache[character]
+        if not record then
+            record = {parts = {}, known = {}}
+            shieldPartCache[character] = record
+        end
+        local function add(part)
+            if not record.known[part] then
+                record.known[part] = true
+                record.parts[#record.parts + 1] = part
             end
         end
-        return parts
+        add(root)
+        for _, part in ipairs(character:GetDescendants()) do
+            if part:IsA("BasePart") and part.Parent and part.CanCollide then
+                add(part)
+            end
+        end
+        for i = #record.parts, 1, -1 do
+            local part = record.parts[i]
+            if not part.Parent or not part:IsDescendantOf(character) then
+                record.known[part] = nil
+                table.remove(record.parts, i)
+            end
+        end
+        return record.parts
     end
 
     local function refreshCollisionShield(character, root, now)
@@ -7628,21 +7632,26 @@ local function runFlingTrap()
         if now - lastShieldAt < SHIELD_INTERVAL then return end
         lastShieldAt = now
 
-        local nearby = {}
+        local nearby, retainedCharacters = {}, {[character] = true}
         for _, player in ipairs(Players:GetPlayers()) do
             if player ~= lp then
                 local other = player.Character
                 local otherRoot = other and other:FindFirstChild("HumanoidRootPart")
-                if otherRoot and otherRoot:IsA("BasePart") and otherRoot.Parent then
+                if otherRoot and otherRoot:IsA("BasePart") and otherRoot.Parent
+                    and not (root.AssemblyRootPart and root.AssemblyRootPart == otherRoot.AssemblyRootPart) then
                     local distance = (root.Position - otherRoot.Position).Magnitude
                     -- The size allowance covers large colliders whose centers
                     -- are farther away than their collision surfaces.
                     local radius = math.max(SHIELD_RADIUS, otherRoot.Size.Magnitude * 0.5 + 12)
                     if distance <= radius then
                         nearby[#nearby + 1] = {character = other, root = otherRoot, distance = distance}
+                        retainedCharacters[other] = true
                     end
                 end
             end
+        end
+        for cachedCharacter in pairs(shieldPartCache) do
+            if not retainedCharacters[cachedCharacter] then shieldPartCache[cachedCharacter] = nil end
         end
         table.sort(nearby, function(x, y) return x.distance < y.distance end)
 
@@ -7698,7 +7707,7 @@ local function runFlingTrap()
                         -- once to impulse recovery instead of retrying per pair.
                         shieldUnavailable = true
                         clearCollisionShield()
-                        Notify("Анти-флинг", "Локальная защита от контакта недоступна. Защита от импульсов остаётся включённой.", 3)
+                        Notify("Анти-флинг", "Локальная защита от столкновений недоступна.", 3)
                         return
                     end
                 end
@@ -7706,78 +7715,29 @@ local function runFlingTrap()
         end
     end
 
-    local function getPlayerFromPart(part)
-        local node = part
-        while node and node ~= workspace do
-            if node:IsA("Model") then
-                local player = Players:GetPlayerFromCharacter(node)
-                if player and player ~= lp then return player end
-            end
-            node = node.Parent
-        end
-        return nil
-    end
-
-    local function rememberContact(hit)
-        if not active or not hit then return end
-        local player = getPlayerFromPart(hit)
-        if player then recentContacts[player] = os.clock() end
-    end
-
-    local function connectTouchPart(part)
-        if not active or not part or not part:IsA("BasePart") or connectedParts[part] then return end
-        connectedParts[part] = true
-        -- Эти соединения живут только до следующего CharacterAdded; cleanupFlingTrap
-        -- отключает их напрямую, чтобы список ChildScript не разрастался при респавнах.
-        table.insert(characterConnections, part.Touched:Connect(rememberContact))
-    end
-
-    local function setupTouchDetect(character)
-        disconnectCharacterConnections()
-        if not active or not character then return end
-        for _, part in ipairs(character:GetDescendants()) do connectTouchPart(part) end
-        table.insert(characterConnections, character.DescendantAdded:Connect(connectTouchPart))
-    end
-
-    local function getRecentAttacker(now)
-        local newestPlayer, newestTime = nil, 0
-        for player, touchedAt in pairs(recentContacts) do
-            if player.Parent ~= Players or now - touchedAt > CONTACT_MEMORY then
-                recentContacts[player] = nil
-            elseif touchedAt > newestTime then
-                newestPlayer, newestTime = player, touchedAt
-            end
-        end
-        return newestPlayer
-    end
-
-    local function scanNearbyFlinger(root)
-        local bestPlayer, bestScore = nil, -math.huge
+    -- Emergency braking needs strong evidence from another nearby avatar,
+    -- rather than mere proximity, normal contact or our own high speed.
+    local function hasNearbyThreat(root)
         for _, player in ipairs(Players:GetPlayers()) do
             if player ~= lp then
-                local character = player.Character
-                local otherRoot = character and character:FindFirstChild("HumanoidRootPart")
-                if otherRoot then
+                local other = player.Character
+                local otherRoot = other and other:FindFirstChild("HumanoidRootPart")
+                if otherRoot and otherRoot:IsA("BasePart") and otherRoot.Parent
+                    and not (root.AssemblyRootPart and root.AssemblyRootPart == otherRoot.AssemblyRootPart) then
                     local offset = root.Position - otherRoot.Position
-                    local distance = offset.Magnitude
-                    if distance > 0.1 and distance <= ATTACKER_RADIUS then
-                        local otherVelocity = otherRoot.AssemblyLinearVelocity
-                        local relativeVelocity = otherVelocity - root.AssemblyLinearVelocity
-                        local closingSpeed = relativeVelocity:Dot(offset.Unit)
-                        local otherSpeed = otherVelocity.Magnitude
-                        -- Не считаем человека, который просто быстро пробегает рядом:
-                        -- он должен действительно быстро сближаться с локальным персонажем.
-                        if otherSpeed >= 55 and closingSpeed >= 38 then
-                            local score = closingSpeed + otherSpeed * 0.15 - distance * 1.1
-                            if score > bestScore then
-                                bestPlayer, bestScore = player, score
-                            end
+                    local radius = math.clamp(otherRoot.Size.Magnitude * 0.5 + 6, 9, 28)
+                    if offset.Magnitude <= radius then
+                        local speed = otherRoot.AssemblyLinearVelocity
+                        local spin = otherRoot.AssemblyAngularVelocity.Magnitude
+                        local closing = offset.Magnitude > 0.1 and speed:Dot(offset.Unit) or speed.Magnitude
+                        if spin >= 65 or (speed.Magnitude >= 95 and closing >= 55) then
+                            return true
                         end
                     end
                 end
             end
         end
-        return bestPlayer
+        return false
     end
 
     local function hasLegitimateMotion(character, humanoid)
@@ -7816,78 +7776,23 @@ local function runFlingTrap()
         return math.max(0, tonumber(humanoid.JumpPower) or 50)
     end
 
-    local function rememberMotion(root, velocity, horizontalVelocity, grounded)
-        previousRoot, previousPosition = root, root.CFrame.Position
-        previousVelocity, previousHorizontalVelocity = velocity, horizontalVelocity
-        previousGrounded = grounded
-    end
-
-    local function zeroAssemblyMotion(root)
-        if not root or not root.Parent then return end
-        pcall(function()
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end)
-    end
-
-    local function restoreSafePosition(root, now)
-        if not safeCFrame or now - lastSafeAt > SAFE_POSITION_AGE then return false end
-        if (root.Position - safeCFrame.Position).Magnitude < SNAP_DISTANCE then return false end
-        local ok = pcall(function() root.CFrame = safeCFrame end)
-        return ok
-    end
-
-    local function protectFromFling(root, now, reason)
-        if not active or not root or not root.Parent then return end
-        -- Повторный импульс во время cooldown не игнорируется: cooldown ограничивает
-        -- только уведомления, а не саму защиту.
-        protectionUntil = math.max(protectionUntil, now + PROTECTION_TIME)
-        local restored = restoreSafePosition(root, now)
-        zeroAssemblyMotion(root)
-        rememberMotion(root, Vector3.zero, Vector3.zero, restored or previousGrounded == true)
-        table.clear(recentContacts)
-        cachedNearbyAttacker = nil
-        if now - lastNotifyAt >= NOTIFY_INTERVAL then
-            lastNotifyAt = now
-            local detail = restored and "Позиция восстановлена" or "Импульс остановлен"
-            Notify("Анти-флинг", detail .. (reason and (" · " .. reason) or ""), 1.5)
-        end
-    end
-
-    local function onCharacterAdded(character)
-        if not active then return end
-        clearCollisionShield()
-        safeCFrame, lastSafeAt = nil, 0
+    local function resetMotion()
+        previousRoot, previousGrounded = nil, nil
         previousVelocity = Vector3.zero
-        previousHorizontalVelocity = Vector3.zero
-        previousRoot, previousPosition, previousGrounded = nil, nil, nil
-        cachedNearbyAttacker, lastAttackerScan = nil, 0
-        protectionUntil = 0
-        table.clear(recentContacts)
-        schedule(0.25, function()
-            if not active or lp.Character ~= character then return end
-            local root = character:FindFirstChild("HumanoidRootPart")
-            if root and not safeCFrame then
-                local humanoid = character:FindFirstChildOfClass("Humanoid")
-                if humanoid and humanoid.FloorMaterial ~= Enum.Material.Air then
-                    safeCFrame, lastSafeAt = root.CFrame, os.clock()
-                end
-            end
-            setupTouchDetect(character)
-        end)
+        lastBrakeAt = -math.huge
     end
 
-    trackConnection(lp.CharacterRemoving:Connect(function()
-        disconnectCharacterConnections()
+    local function rememberMotion(root, velocity, grounded)
+        previousRoot, previousVelocity, previousGrounded = root, velocity, grounded
+    end
+
+    local function resetCharacter()
         clearCollisionShield()
-        safeCFrame, lastSafeAt = nil, 0
-        previousRoot, previousPosition, previousGrounded = nil, nil, nil
-        cachedNearbyAttacker, lastAttackerScan = nil, 0
-        protectionUntil = 0
-        table.clear(recentContacts)
-    end))
-    trackConnection(lp.CharacterAdded:Connect(onCharacterAdded))
-    if lp.Character then onCharacterAdded(lp.Character) end
+        resetMotion()
+    end
+
+    trackConnection(lp.CharacterRemoving:Connect(resetCharacter))
+    trackConnection(lp.CharacterAdded:Connect(resetCharacter))
 
     trackConnection(RunService.Heartbeat:Connect(function(dt)
         if not active then return end
@@ -7896,97 +7801,79 @@ local function runFlingTrap()
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if not (root and humanoid and humanoid.Health > 0) then
             if shieldCharacter then clearCollisionShield() end
+            if previousRoot then resetMotion() end
             return
         end
 
         local now = os.clock()
+        if humanoid.Sit or humanoid.SeatPart then
+            if shieldCharacter then clearCollisionShield() end
+            if previousRoot then resetMotion() end
+            return
+        end
         refreshCollisionShield(character, root, now)
+
+        -- Default mode makes no changes to movement, not even in a crowded
+        -- server. The optional brake is intentionally conservative.
+        if not flingEmergencyBrakeEnabled then
+            if previousRoot then resetMotion() end
+            return
+        end
+
         local velocity = root.AssemblyLinearVelocity
-        local horizontalVelocity = Vector3.new(velocity.X, 0, velocity.Z)
-        local horizontalSpeed = horizontalVelocity.Magnitude
-        local angularSpeed = root.AssemblyAngularVelocity.Magnitude
         local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
-        local state = humanoid:GetState()
+        local rawDt = tonumber(dt) or 0
+        if hasLegitimateMotion(character, humanoid) or previousRoot ~= root
+            or rawDt <= 0 or rawDt > 0.2 then
+            rememberMotion(root, velocity, grounded)
+            return
+        end
+        if now - lastBrakeAt < BRAKE_COOLDOWN then
+            rememberMotion(root, velocity, grounded)
+            return
+        end
+
         local expectedSpeed = getExpectedSpeed(humanoid)
         local gravity = math.max(0, tonumber(workspace.Gravity) or 196.2)
-        local rawDt = tonumber(dt) or (1 / 60)
-        local safeDt = math.clamp(rawDt, 1 / 240, 0.5)
-        local validSample = previousRoot == root and rawDt > 0 and rawDt <= 0.25
-
-        if hasLegitimateMotion(character, humanoid) then
-            -- Explicit movement overrides must not be dragged back by an old
-            -- recovery window or checkpoint.
-            protectionUntil = 0
-            safeCFrame, lastSafeAt = nil, 0
-            table.clear(recentContacts)
-            cachedNearbyAttacker = nil
-            rememberMotion(root, velocity, horizontalVelocity, grounded)
-            return
-        end
-
-        -- Measure velocity changes, not frame-normalized acceleration alone:
-        -- normal walking can start/stop abruptly and falling speed is unbounded.
-        local horizontalDelta = validSample and (horizontalVelocity - previousHorizontalVelocity).Magnitude or 0
-        local expectedVerticalDelta = validSample and not grounded and not previousGrounded and -gravity * safeDt or 0
-        local verticalResidual = validSample and velocity.Y - previousVelocity.Y - expectedVerticalDelta or 0
         local jumpSpeed = getJumpSpeed(humanoid, gravity)
-        local jumpLimit = math.max(30, jumpSpeed * 1.25 + 12)
-        local ordinaryLaunch = (previousGrounded or humanoid.Jump or state == Enum.HumanoidStateType.Jumping)
-            and velocity.Y >= -18 and velocity.Y <= jumpLimit
-        -- FloorMaterial can update after the landing velocity has already
-        -- settled; treat a downward-to-rest transition as a possible landing.
-        local ordinaryLanding = math.abs(velocity.Y) <= 18 and (grounded or previousVelocity.Y < -18)
-        local verticalImpulse = validSample and not ordinaryLaunch and not ordinaryLanding
-            and math.abs(verticalResidual) >= math.max(22, jumpSpeed * 0.35)
-        local horizontalImpulse = validSample and horizontalDelta >= math.max(14, expectedSpeed * 0.45)
-
-        local recentAttacker = getRecentAttacker(now)
-        if now - lastAttackerScan >= SCAN_INTERVAL then
-            lastAttackerScan = now
-            cachedNearbyAttacker = scanNearbyFlinger(root)
-        end
-        local attackerDetected = recentAttacker ~= nil or cachedNearbyAttacker ~= nil
-        local contactHorizontal = horizontalSpeed >= math.max(32, expectedSpeed * 1.35 + 12)
-            and horizontalImpulse
-        local contactImpulse = attackerDetected and (
-            contactHorizontal or verticalImpulse or angularSpeed >= 45
-        )
-        local suddenImpulse = (horizontalSpeed > math.max(58, expectedSpeed * 1.65 + 22) and horizontalImpulse)
-            or (verticalImpulse and (velocity.Y > math.max(85, jumpLimit + 22) or verticalResidual <= -70))
-            or (angularSpeed >= 100 and horizontalSpeed >= 35)
-        -- Do not treat a long natural fall as extreme merely because of -Y.
-        local extremeImpulse = horizontalSpeed >= math.max(210, expectedSpeed * 2.0 + 45)
-            or velocity.Y >= math.max(210, jumpLimit * 2.5)
-            or (angularSpeed >= 190 and horizontalSpeed >= 75)
-
-        -- A confirmed recovery may still receive a replicated position snap.
-        -- Only repeat the correction for an implausible displacement; ordinary
-        -- walking, jumping and falling remain free during the recovery window.
-        local recoverySnap = now < protectionUntil and validSample and previousPosition
-            and (root.Position - previousPosition).Magnitude
-                > math.max(6, (velocity.Magnitude + previousVelocity.Magnitude) * safeDt * 0.5 + 4)
-        if contactImpulse or suddenImpulse or extremeImpulse or recoverySnap then
-            local reason = recentAttacker and "контакт с игроком"
-                or cachedNearbyAttacker and "быстрое сближение игрока"
-                or recoverySnap and "повторный скачок позиции"
-                or "резкий физический импульс"
-            protectFromFling(root, now, reason)
+        local horizontal = Vector3.new(velocity.X, 0, velocity.Z)
+        local oldHorizontal = Vector3.new(previousVelocity.X, 0, previousVelocity.Z)
+        local predictedY = previousVelocity.Y
+        if not grounded and not previousGrounded then predictedY = predictedY - gravity * rawDt end
+        local residualY = velocity.Y - predictedY
+        local badHorizontal = horizontal.Magnitude >= math.max(115, expectedSpeed * 2.4 + 45)
+            and (horizontal - oldHorizontal).Magnitude >= math.max(70, expectedSpeed * 1.2)
+        local badVertical = (velocity.Y >= math.max(115, jumpSpeed * 2 + 25) and residualY >= 70)
+            or (velocity.Y < -125 and residualY <= -110)
+        local badSpin = root.AssemblyAngularVelocity.Magnitude >= 180
+        if (badHorizontal or badVertical or badSpin) and hasNearbyThreat(root) then
+            lastBrakeAt = now
+            local correctedHorizontal = horizontal
+            if badHorizontal then
+                local limit = math.max(32, expectedSpeed * 1.3 + 8)
+                correctedHorizontal = oldHorizontal.Magnitude > limit and oldHorizontal.Unit * limit or oldHorizontal
+            end
+            local correctedY = badVertical and math.min(predictedY, jumpSpeed * 1.25 + 12) or velocity.Y
+            local corrected = Vector3.new(correctedHorizontal.X, correctedY, correctedHorizontal.Z)
+            -- Never manipulate position, anchoring, humanoid state or unrelated
+            -- velocity components. At most one corrective action per cooldown.
+            local ok = pcall(function()
+                if badHorizontal or badVertical then root.AssemblyLinearVelocity = corrected end
+                if badSpin then root.AssemblyAngularVelocity = Vector3.zero end
+            end)
+            if ok and now - lastNotifyAt >= NOTIFY_INTERVAL then
+                lastNotifyAt = now
+                Notify("Анти-флинг", "Экстренное торможение импульса", 1.5)
+            end
+            rememberMotion(root, root.AssemblyLinearVelocity, grounded)
             return
         end
-
-        -- The checkpoint is updated only after the sample passed detection.
-        -- Ground height is unrestricted: maps can legitimately be below zero.
-        if grounded and math.abs(velocity.Y) < 18 and angularSpeed < 45
-            and horizontalSpeed < math.max(90, expectedSpeed * 1.7 + 30) then
-            safeCFrame, lastSafeAt = root.CFrame, now
-        end
-        rememberMotion(root, velocity, horizontalVelocity, grounded)
+        rememberMotion(root, velocity, grounded)
     end))
 
     local function cleanupFlingTrap()
         if not active then return end
         active = false
-        disconnectCharacterConnections()
         clearCollisionShield()
         if _G.selfFlingStart == selfFlingStart and _G.selfFlingStop == selfFlingStop then
             _G.selfFlingActive = previousSelfFlingActive
@@ -8043,7 +7930,7 @@ local function setFlingTrapEnabled(enabled)
                 end
             end
             if flingTrapChild == child and not child.Stopped then
-                Notify("Анти-флинг включён", "Защита отслеживает подозрительные физические импульсы.", 3, true)
+                Notify("Анти-флинг включён", "Локальная защита от столкновений.", 3, true)
             end
         end)
     else
@@ -8059,6 +7946,10 @@ flingTrapToggle = UI_TABS.Fling:Toggle(
     false,
     setFlingTrapEnabled,
     true)
+
+UI_TABS.Fling:Toggle("Анти-флинг · экстренное торможение", false, function(enabled)
+    flingEmergencyBrakeEnabled = enabled == true
+end, true)
 
 OnUnload(function()
     local child = flingTrapChild
