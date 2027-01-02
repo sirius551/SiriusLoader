@@ -456,8 +456,9 @@ if not validMenuAnimations[Config.MenuAnimation] then Config.MenuAnimation = "bo
 local dashboardMode = Config.InterfaceStyle == "dashboard"
 Config.MatrixHiddenTabs = type(Config.MatrixHiddenTabs) == "table" and Config.MatrixHiddenTabs or {}
 local desktopBounds = {
+    style = Config.InterfaceStyle,
     compact = Config.InterfaceStyle == "matrix",
-    maxWidth = math.min(dashboardMode and 1100 or 1600, math.max(420, bootViewport.X - 24)),
+    maxWidth = math.min(dashboardMode and 1400 or 1800, math.max(420, bootViewport.X - 24)),
     maxHeight = math.min(900, math.max(340, bootViewport.Y - 76)),
     scaleLimit = 1.4,
 }
@@ -471,10 +472,10 @@ else
     frameWidth = math.clamp(tonumber(Config.MenuWidth) or frameWidth, 420, desktopBounds.maxWidth)
     frameHeight = math.clamp(tonumber(Config.MenuHeight) or frameHeight, 340, desktopBounds.maxHeight)
     if dashboardMode then
-        frameWidth = math.min(math.max(frameWidth, math.min(920, desktopBounds.maxWidth)), desktopBounds.maxWidth)
+        frameWidth = math.min(math.max(frameWidth, math.min(1150, desktopBounds.maxWidth)), desktopBounds.maxWidth)
         frameHeight = math.min(math.max(frameHeight, math.min(610, desktopBounds.maxHeight)), desktopBounds.maxHeight)
     else
-        frameWidth = math.min(desktopBounds.maxWidth, desktopBounds.compact and desktopBounds.maxWidth or math.max(frameWidth, 1240))
+        frameWidth = math.min(desktopBounds.maxWidth, desktopBounds.compact and desktopBounds.maxWidth or math.max(frameWidth, 1380))
         frameHeight = math.min(desktopBounds.maxHeight, desktopBounds.compact and desktopBounds.maxHeight or math.max(frameHeight, 620))
     end
     -- Масштаб ограничен размерами экрана, чтобы окно не уходило за его края.
@@ -1959,6 +1960,49 @@ OnUnload(function() table.clear(UILists.Metrics.listeners) end)
 
 -- ==================== БИБЛИОТЕКА ЭЛЕМЕНТОВ ====================
 local UIState = {Tabs = {}, TabButtons = {}, TabOrder = {}, ActiveTab = nil}
+Config.StyleTabOrders = type(Config.StyleTabOrders) == "table" and Config.StyleTabOrders or {}
+Config.StyleTours = type(Config.StyleTours) == "table" and Config.StyleTours or {dashboard = Config.TutorialCompleted == true}
+function UIState.ApplyOrder(saved)
+    local order, seen = {}, {}
+    local function append(name)
+        if type(name) == "string" and UIState.Tabs[name] and not seen[name] then
+            seen[name] = true
+            order[#order + 1] = name
+        end
+    end
+    if type(saved) == "table" then
+        for _, name in ipairs(saved) do append(name) end
+    end
+    for _, name in ipairs(UIState.DefaultOrder) do append(name) end
+    UIState.TabOrder = order
+    for index, name in ipairs(order) do
+        UIState.TabButtons[name].LayoutOrder = index
+        local row = UIState.OrderRows and UIState.OrderRows[name]
+        if row then
+            row.Frame.LayoutOrder = index
+            row.Up.Visible = index > 1
+            row.Down.Visible = index < #order
+        end
+    end
+    if UILists.Matrix then
+        UILists.Matrix.Sync()
+        if UILists.Matrix.AlignStrip and UIState.ActiveTab then
+            task.defer(function()
+                if not Unloading then UILists.Matrix.AlignStrip(UIState.TabButtons[UIState.ActiveTab], Sidebar.CanvasPosition.X, false) end
+            end)
+        end
+    end
+end
+function UIState.MoveTab(name, delta)
+    local order = table.clone(UIState.TabOrder)
+    local i = table.find(order, name)
+    if not i or not order[i + delta] then return end
+    order[i], order[i + delta] = order[i + delta], order[i]
+    Config.StyleTabOrders[desktopBounds.style] = order
+    UIState.ApplyOrder(order)
+    if UILists.Matrix then UILists.Matrix.Focus("Settings") end
+    SaveConfig()
+end
 -- Matrix uses the existing live tab pages, never duplicate widgets or callbacks.
 if not dashboardMode then
     local matrix = {Panels = {}, Gap = 4, HeaderHeight = isMobile and 34 or 23, ViewWidth = 0, ViewHeight = 0}
@@ -1975,10 +2019,14 @@ if not dashboardMode then
     GlobalSearchUI.Results.BackgroundTransparency = 0.04
     BindBg(GlobalSearchUI.Results, "BackgroundColor3", THEMES.dark.Background, THEMES.light.Background)
     TitleLabel.Text = "SiriusX"
-    TitleLabel.Size = UDim2.fromOffset(68, bodyTop)
-    TitleLabel.Position = UDim2.fromOffset(7, 0)
+    TitleLabel.Size = UDim2.fromOffset(78, bodyTop)
+    TitleLabel.TextSize = 14
+    TitleLabel.ZIndex = 6
+    TitleLabel.TextWrapped = false
+    TitleLabel.ClipsDescendants = true
+    TitleLabel.Position = UDim2.fromOffset(10, 0)
     SearchBox.Parent = TopBar
-    SearchBox.Position = UDim2.fromOffset(78, 8)
+    SearchBox.Position = UDim2.fromOffset(98, 8)
     SearchBox.Size = UDim2.new(1, -390, 0, 30)
     SearchBox.ZIndex = 5
     SearchBox.PlaceholderText = VisualText("Поиск по всем функциям", "Search all features")
@@ -1990,7 +2038,7 @@ if not dashboardMode then
         Name = "MatrixBoard", BackgroundTransparency = 1, BorderSizePixel = 0,
         Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), CanvasPosition = Vector2.zero,
         AutomaticCanvasSize = Enum.AutomaticSize.None, ScrollingDirection = Enum.ScrollingDirection.X,
-        ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.Accent,
+        ScrollBarThickness = 0, ScrollBarImageColor3 = Theme.Accent,
         ClipsDescendants = true, Active = true,
     }, Pages)
     matrix.Board = board
@@ -2033,13 +2081,7 @@ if not dashboardMode then
         if height <= 1 then height = math.max(1, frameHeight - 160) end
         matrix.ViewWidth, matrix.ViewHeight = width, height
         local x, y, columnWidth = 0, 0, 0
-        local order = {"Home"}
         for _, name in ipairs(UIState.TabOrder) do
-            if name ~= "Home" and name ~= "Settings" then table.insert(order, name) end
-        end
-        table.insert(order, "Settings")
-        -- Home stays at the starting edge, including after a resize.
-        for _, name in ipairs(desktopBounds.compact and order or UIState.TabOrder) do
             local record = matrix.Panels[name]
             if record then
                 local enabled = name == "Home" or name == "Settings" or (dashboardMode and Config.HiddenTabs or desktopBounds.compact and Config.MatrixHiddenTabs or Config.MatrixClassicHidden)[name] ~= true
@@ -2093,14 +2135,17 @@ if not dashboardMode then
         if persist then SaveConfig() end
     end
 
-    function matrix.Focus(name)
+    function matrix.Focus(name, animate)
         if matrix.StopScroll then matrix.StopScroll() end
         local record = matrix.Panels[name]
         if not record then return end
         if record.Collapsed or record.Moving then matrix.SetCollapsed(name, false, true) else matrix.Sync() end
         if not record.Frame.Visible then return end
         local left, right = board.CanvasPosition.X, board.CanvasPosition.X + matrix.ViewWidth
-        if name == "Home" and desktopBounds.compact then
+        if animate and matrix.ClassicSlide then
+            local x = record.X - (matrix.ViewWidth - record.Width) * 0.5
+            matrix.ClassicSlide("BoardMotion", board, {CanvasPosition=Vector2.new(math.clamp(x,0,math.max(0,matrix.CanvasWidth-matrix.ViewWidth)),0)}, true)
+        elseif record.X == 0 and desktopBounds.compact then
             board.CanvasPosition = Vector2.zero
         elseif record.X < left or record.X + record.Width > right then
             local maxX = math.max(0, matrix.CanvasWidth - matrix.ViewWidth)
@@ -2210,12 +2255,15 @@ if not dashboardMode then
         local home = tool(function() help.Visible=false matrix.Open("Home") end)
         local settings = tool(function() help.Visible=false matrix.Open("Settings") end)
         local guide = tool(function() help.Visible = not help.Visible end)
+        matrix.Nav = {Left=left, Right=right, Home=home, Settings=settings, Guide=guide}
         local function layoutBar()
             local w = MainFrame.Size.X.Offset
+            local tiny = w < 368
             local wide = w >= 680
-            local narrow = w < 430
+            local narrow = w < 488
             local x = isMobile and -118 or -100
             local function place(button, label, width)
+                if tiny then width = math.max(16, math.floor((w - 214) / 5) - 3) end
                 x = x - width - 4
                 button.Text = label
                 button.Size = UDim2.fromOffset(width, 30)
@@ -2228,8 +2276,8 @@ if not dashboardMode then
             place(left, wide and VisualText("‹ Назад","‹ Back") or "‹", wide and 68 or 26)
             local inset = narrow and 38 or 0
             SearchBox.Parent = narrow and Body or TopBar
-            SearchBox.Position = UDim2.fromOffset(narrow and 0 or 78, narrow and 3 or 8)
-            SearchBox.Size = UDim2.new(1, narrow and 0 or x - 86, 0, 30)
+            SearchBox.Position = UDim2.fromOffset(narrow and 0 or 98, narrow and 3 or 8)
+            SearchBox.Size = UDim2.new(1, narrow and 0 or x - 108, 0, 30)
             Content.Position = UDim2.fromOffset(0, 3 + inset)
             Content.Size = UDim2.new(1, 0, 1, -3 - inset)
             help.Size = UDim2.fromOffset(math.min(530, w - 8), narrow and 172 or 130)
@@ -2241,9 +2289,53 @@ if not dashboardMode then
         Add(board.InputBegan:Connect(stopScroll))
         OnUnload(stopScroll)
     end
+    if not desktopBounds.compact then
+        local rail = New("Frame", {BackgroundTransparency=1, ClipsDescendants=true, BorderSizePixel=0,
+            Position=UDim2.fromOffset(8,isMobile and 48 or 38), Size=UDim2.new(1,-16,0,2), ZIndex=6}, Body)
+        local line = New("Frame", {BorderSizePixel=0, Size=UDim2.fromOffset(0,2), ZIndex=7}, rail)
+        BindAccent(line,"BackgroundColor3")
+        function matrix.StopScroll()
+            for _, key in ipairs({"BoardMotion","StripMotion","LineMotion"}) do
+                if matrix[key] then matrix[key]:Cancel() matrix[key]=nil end
+            end
+        end
+        function matrix.ClassicSlide(key, object, props, animate)
+            if matrix[key] then matrix[key]:Cancel() matrix[key]=nil end
+            if animate and MainFrame.Visible and matrix.Duration(1)>0 then
+                matrix[key]=Tween(object,matrix.Duration(0.26),props,Enum.EasingStyle.Quart,Enum.EasingDirection.Out)
+            else
+                for prop,value in pairs(props) do object[prop]=value end
+            end
+        end
+        function matrix.AlignStrip(button, target, animate)
+            local scale = math.max(0.01,MainScale.Scale)
+            local x = (button.AbsolutePosition.X - Sidebar.AbsolutePosition.X)/scale + Sidebar.CanvasPosition.X
+            local width = button.AbsoluteSize.X/scale
+            matrix.ClassicSlide("StripMotion",Sidebar,{CanvasPosition=Vector2.new(target,0)},animate)
+            matrix.ClassicSlide("LineMotion",line,{Position=UDim2.fromOffset(x-target+5,0),
+                Size=UDim2.fromOffset(math.max(0,width-10),2)},animate)
+        end
+        local function manual()
+            matrix.StopScroll()
+            local button = UIState.TabButtons[UIState.ActiveTab]
+            if button then matrix.AlignStrip(button,Sidebar.CanvasPosition.X,false) end
+        end
+        Add(Sidebar.InputBegan:Connect(manual))
+        Add(board.InputBegan:Connect(manual))
+        Add(Sidebar:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+            local button = UIState.TabButtons[UIState.ActiveTab]
+            if not button or (matrix.StripMotion and matrix.StripMotion.PlaybackState == Enum.PlaybackState.Playing) then return end
+            line.Position = UDim2.fromOffset((button.AbsolutePosition.X-Sidebar.AbsolutePosition.X)/math.max(0.01,MainScale.Scale)+5,0)
+        end))
+        Add(SidebarLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            task.defer(function() if not Unloading then manual() end end)
+        end))
+        OnUnload(matrix.StopScroll)
+    end
     Add(board:GetPropertyChangedSignal("AbsoluteSize"):Connect(matrix.Queue))
     Add(board:GetPropertyChangedSignal("CanvasPosition"):Connect(matrix.UpdatePages))
 end
+
 local ButtonHeightRefreshers = setmetatable({}, {__mode = "k"})
 local Toggles = {}
 local Listening = false
@@ -3617,7 +3709,7 @@ OnUnload(function()
     table.clear(GlobalSearchUI.NameCache)
 end)
 
-SelectTab = function(name)
+SelectTab = function(name, animate)
     if UILists.FeatureUX then UILists.FeatureUX.HideTooltip() end
     if (dashboardMode and Config.HiddenTabs or desktopBounds.compact and Config.MatrixHiddenTabs or Config.MatrixClassicHidden)[name] == true and name ~= "Home" and name ~= "Settings" then name = "Home" end
     if UIState.ActiveTab ~= name and ActiveSliderDrag and ActiveSliderDrag.Release then
@@ -3626,13 +3718,16 @@ SelectTab = function(name)
     UIState.ActiveTab = name
     if not desktopBounds.compact and (isMobile or UILists.Matrix) and UIState.TabButtons[name] then
         task.defer(function()
+            if Unloading or UIState.ActiveTab ~= name then return end
             local selectedButton = UIState.TabButtons[name]
             if selectedButton and selectedButton.Parent == Sidebar then
                 local scale = math.max(MainScale.Scale, 0.01)
                 local relativeX = (selectedButton.AbsolutePosition.X - Sidebar.AbsolutePosition.X) / scale + Sidebar.CanvasPosition.X
                 local targetX = math.max(0, relativeX - (Sidebar.AbsoluteSize.X - selectedButton.AbsoluteSize.X) * 0.5 / scale)
                 local maxX = math.max(0, (Sidebar.AbsoluteCanvasSize.X - Sidebar.AbsoluteSize.X) / scale)
-                Sidebar.CanvasPosition = Vector2.new(math.clamp(targetX, 0, maxX), 0)
+                local x = math.clamp(targetX, 0, maxX)
+                if UILists.Matrix then UILists.Matrix.AlignStrip(selectedButton, x, animate)
+                else Sidebar.CanvasPosition = Vector2.new(x, 0) end
             end
         end)
     end
@@ -3642,7 +3737,7 @@ SelectTab = function(name)
     end
     SearchBox.Text = ""
     ApplySearch()
-    if UILists.Matrix then UILists.Matrix.Focus(name) end
+    if UILists.Matrix then UILists.Matrix.Focus(name, animate) end
     RefreshTabs()
 end
 
@@ -3651,7 +3746,7 @@ if UILists.Matrix then
         SelectTab(name)
         if name == "Home" or name == "Settings" then
             task.defer(function()
-                if not Unloading then UILists.Matrix.Focus(name) end
+                if not Unloading and UIState.ActiveTab == name then UILists.Matrix.Focus(name) end
             end)
         end
     end
@@ -3727,7 +3822,7 @@ do
         Add(frame.MouseLeave:Connect(ux.HideTooltip))
     end
     function ux.ComputeDesktopFit(x, y, preferredW, preferredH, preferredScale)
-        local maxW = math.max(420, math.min(dashboardMode and 1100 or 1600, x - 24))
+        local maxW = math.max(420, math.min(dashboardMode and 1400 or 1800, x - 24))
         local maxH = math.max(340, math.min(900, y - 76))
         local w = math.clamp(tonumber(preferredW) or 920, 420, maxW)
         local h = math.clamp(tonumber(preferredH) or 610, 340, maxH)
@@ -3890,7 +3985,7 @@ local function CreateTab(name, icon)
         tabHovered = false
         refreshTabColor()
     end)
-    btn.MouseButton1Click:Connect(function() SelectTab(name) end)
+    btn.MouseButton1Click:Connect(function() SelectTab(name, true) end)
 
     local function nextOrder() tab.Order += 1 return tab.Order end
     local function mobileDisplayText(value, _maxLength)
@@ -4282,6 +4377,29 @@ local function CreateTab(name, icon)
             end
         end
         return false
+    end
+
+    function tab:TabOrderEditor()
+        local list = New("Frame", {BackgroundTransparency=1, Size=UDim2.new(1,0,0,0),
+            AutomaticSize=Enum.AutomaticSize.Y, LayoutOrder=nextOrder()}, currentSectionContainer)
+        New("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,2)}, list)
+        UIState.OrderRows = {}
+        for _, id in ipairs(UIState.TabOrder) do
+            local row = New("Frame", {Size=UDim2.new(1,0,0,isMobile and 40 or 30),
+                BackgroundColor3=Theme.Top, BorderSizePixel=0}, list)
+            New("TextLabel", {Text=id, Font=Enum.Font.GothamMedium, TextSize=12,
+                TextXAlignment=Enum.TextXAlignment.Left, TextColor3=Theme.Text, BackgroundTransparency=1,
+                Position=UDim2.fromOffset(6,0), Size=UDim2.new(1,-90,1,0)}, row)
+            local function arrow(label,x,delta)
+                local button = New("TextButton", {Text=label, TextColor3=Theme.Text, TextSize=17,
+                    BackgroundColor3=Theme.Background, BorderSizePixel=0,
+                    Position=UDim2.new(1,x,0,1), Size=UDim2.new(0,38,1,-2)}, row)
+                button.Activated:Connect(function() UIState.MoveTab(id,delta) end)
+                return button
+            end
+            UIState.OrderRows[id]={Frame=row, Up=arrow("↑",-80,-1), Down=arrow("↓",-40,1)}
+        end
+        UIState.ApplyOrder(UIState.TabOrder)
     end
 
     function tab:Label(text, rawText)
@@ -6661,6 +6779,25 @@ local UI_TABS = {
     Configs = CreateTab("Configs", "💾"),
 }
 
+UIState.DefaultOrder = table.clone(UIState.TabOrder)
+if desktopBounds.compact then
+    table.remove(UIState.DefaultOrder, table.find(UIState.DefaultOrder, "Settings"))
+    table.insert(UIState.DefaultOrder, "Settings")
+end
+do
+    local hidden = dashboardMode and Config.HiddenTabs or desktopBounds.compact and Config.MatrixHiddenTabs or Config.MatrixClassicHidden
+    local allHidden = true
+    for _, id in ipairs(UIState.DefaultOrder) do
+        if id ~= "Home" and id ~= "Settings" and hidden[id] ~= true then allHidden = false break end
+    end
+    if allHidden then
+        table.clear(hidden)
+        for _, button in pairs(UIState.TabButtons) do button.Visible = true end
+        SaveConfig()
+    end
+end
+UIState.ApplyOrder(Config.StyleTabOrders[desktopBounds.style])
+
 -- ==================== UI GUIDE ====================
 do
     local guide = UI_TABS.Guide
@@ -7537,25 +7674,17 @@ end)()
         end
     end, true)
 
-    UI_TABS.Configs:Button("♻ Выключить все переключатели", function()
-        -- Пересоздаём UI: перезапускаем хаб (если есть unload)
-        -- Или просто применяем пустой снапшот (все виджеты вернутся к default при следующем Set)
-        -- Turn off registered boolean toggles only; keep sliders and other values unchanged.
+        local protected = {Home=true, Settings=true, Configs=true, Guide=true, Diagnostics=true}
         for key, obj in pairs(WidgetRegistry) do
-            pcall(function()
-                -- Toggle controls return a boolean; slider controls return a number and are preserved.
-                local v = obj:Get()
-                if type(v) == "boolean" then
-                    obj:Set(false)
-                end
-                -- Слайдеры не сбрасываем до 0 — это может сломать движение
-                -- Пользователь может отключить нужные тоглы вручную
-            end)
+            local category = tostring(key):match("^([^/]+)/")
+            if category and not protected[category] and obj.Kind == "toggle" then
+                pcall(function() if obj:Get() then obj:Set(false) end end)
+            end
         end
         ActiveProfile = nil
         SaveProfileIndex()
         RebuildProfileList()
-        Notify("Конфиги", "Все тоглы выключены", 2)
+        Notify("Конфиги", VisualText("Игровые функции выключены. Настройки меню сохранены.", "Gameplay toggles disabled. Menu preferences preserved."), 2)
     end, true)
 
     UI_TABS.Configs:Section("Автопрофили игр")
@@ -9608,7 +9737,7 @@ UI_TABS.Rage:Toggle("Контроль в воздухе (auto-strafe)", true, fu
 UI_TABS.Rage:Toggle("Принудительный авто-прыжок", false, function(v) bh.forceJump = v end, true)
 
 UI_TABS.Rage:Section("Anti-Aim")
-local aa = {mode = 1, speed = 30, jitter = 60, conn = nil}
+local aa = {mode = 1, speed = 30, jitter = 80, conn = nil}
 local aaModes = {"Backward", "Spin", "Jitter", "Sideways", "Random"}
 local aaBtn
 aaBtn = UI_TABS.Rage:Button("Режим: Backward (нажми для смены)", function()
@@ -9647,7 +9776,7 @@ UI_TABS.Rage:Toggle("Anti-Aim", false, function(on)
 end)
 OnUnload(StopAA)
 UI_TABS.Rage:Slider("Скорость Spin", 5, 90, 30, function(v) aa.speed = v end)
-UI_TABS.Rage:Slider("Угол Jitter", 10, 180, 60, function(v) aa.jitter = v end)
+UI_TABS.Rage:Slider("Угол Jitter", 10, 180, 80, function(v) aa.jitter = v end)
 
 UI_TABS.Rage:Section("Fake Lag")
 local fl = {
@@ -11712,40 +11841,34 @@ UI_TABS.Movement:Toggle("Long Jump (ускорение при прыжке)", fa
     if longJumpConn then longJumpConn:Disconnect() longJumpConn = nil end
     if not on then return end
 
-    local wasAirborne = false
-    local boostDirection = Vector3.zero
-    local boostedThisJump = false
+    local previous, airborne, deadline = nil, false, 0
     longJumpConn = RunService.Heartbeat:Connect(function()
         local r, h = GetRoot(), GetHum()
-        if not (r and h and h.Health > 0) then
-            wasAirborne, boostedThisJump = false, false
-            boostDirection = Vector3.zero
+        if not (r and h and h.Health > 0) or h.Sit or r.Anchored then
+            previous, airborne, deadline = nil, false, 0
             return
         end
-
-        local airborne = h.FloorMaterial == Enum.Material.Air
+        if previous ~= h then previous, airborne, deadline = h, false, 0 end
+        local state = h:GetState()
+        local jumping = state == Enum.HumanoidStateType.Jumping
+        if not jumping and (h.FloorMaterial ~= Enum.Material.Air or state ~= Enum.HumanoidStateType.Freefall) then
+            airborne, deadline = false, 0
+            return
+        end
+        local v = r.AssemblyLinearVelocity
+        local now = os.clock()
+        if not airborne and (jumping or v.Y > 2) then
+            deadline = now + 0.25
+        end
+        airborne = true
         local move = h.MoveDirection
-
-        -- Запоминаем направление, пока игрок ещё на земле, чтобы не потерять
-        -- ввод в первый кадр прыжка.
-        if not airborne and move.Magnitude > 0.05 then
-            boostDirection = move.Unit
-            boostedThisJump = false
+        if now >= deadline or move.Magnitude < 0.05 or v.Y < 0 then return end
+        local speed = h.WalkSpeed * longJumpMultiplier
+        local horizontal = Vector3.new(v.X, 0, v.Z)
+        if horizontal.Magnitude < speed then
+            local boost = move.Unit * speed
+            r.AssemblyLinearVelocity = Vector3.new(boost.X, v.Y, boost.Z)
         end
-
-        if airborne and not wasAirborne and not boostedThisJump then
-            local velocity = r.AssemblyLinearVelocity
-            local horizontal = Vector3.new(velocity.X, 0, velocity.Z)
-            local direction = move.Magnitude > 0.05 and move.Unit or boostDirection
-            if direction.Magnitude > 0.05 then
-                local targetSpeed = math.max(horizontal.Magnitude, h.WalkSpeed) * longJumpMultiplier
-                local boosted = direction.Unit * targetSpeed
-                r.AssemblyLinearVelocity = Vector3.new(boosted.X, velocity.Y, boosted.Z)
-                boostedThisJump = true
-            end
-        end
-
-        wasAirborne = airborne
     end)
 end)
 OnUnload(function() if longJumpConn then longJumpConn:Disconnect() longJumpConn = nil end end)
@@ -12540,6 +12663,10 @@ local function VFXMeasureLabel(drawing, text, textSize, minWidth, minHeight)
 end
 
 local function VFXRemoveDrawings()
+    for _, entry in pairs(VFXHighlights) do
+        for _, obj in ipairs(entry.objects) do pcall(function() obj:Remove() end) end
+    end
+    table.clear(VFXHighlights)
     for _, obj in ipairs(VFXDrawings) do pcall(function() obj:Remove() end) end
     table.clear(VFXDrawings)
 end
@@ -12638,53 +12765,57 @@ local function VFXCreatePlayerDrawings()
     entry.name = VFXDrawing("Text")
     entry.distanceBack = VFXCreatePill()
     entry.distance = VFXDrawing("Text")
+    -- Drawing proxies can themselves be tables. Track the actual allocations.
+    entry.objects = VFXDrawings
+    VFXDrawings = {}
     return entry
 end
 
 local function VFXHideEntry(e)
-    if not e then return end
-    for _, obj in pairs(e) do
-        if type(obj) == "table" then
-            for _, child in pairs(obj) do
-                if child then pcall(function() child.Visible = false end) end
-            end
-        elseif obj then
-            pcall(function() obj.Visible = false end)
-        end
-    end
+    if not e or e.hidden then return end
+    for _, obj in ipairs(e.objects) do pcall(function() obj.Visible = false end) end
+    e.hidden = true
 end
 
 local function VFXRemoveEntry(e)
-    if not e then return end
-    for _, obj in pairs(e) do
-        if type(obj) == "table" then
-            for _, child in pairs(obj) do
-                if child then pcall(function() child:Remove() end) end
-            end
-        elseif obj then
-            pcall(function() obj:Remove() end)
-        end
-    end
+    for _, obj in ipairs(e.objects) do pcall(function() obj:Remove() end) end
+    table.clear(e.objects)
 end
+
+function VFX.HideOverlay()
+    for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+end
+function VFX.ResetOverlay()
+    VFX.HideOverlay()
+    VFXRemoveDrawings()
+    VFXLastStep, VFXOverlayErrorReported = 0, false
+end
+VFX.Focused = true
+table.insert(VFXConns, UIS.WindowFocusReleased:Connect(function()
+    VFX.Focused = false
+    VFX.HideOverlay()
+end))
+table.insert(VFXConns, UIS.WindowFocused:Connect(function()
+    VFX.Focused = true
+    VFXLastStep = 0
+end))
+table.insert(VFXConns, Players.PlayerRemoving:Connect(function(player)
+    local entry = VFXHighlights[player]
+    if entry then VFXHideEntry(entry) VFXRemoveEntry(entry) VFXHighlights[player] = nil end
+end))
 
 local function VFXUpdatePlayerOverlay()
     -- Executor Drawing overlays render above CoreGui/ScreenGui, so DisplayOrder
     -- cannot make the menu cover them. Hide player overlays while the full menu
     -- is open; they automatically return after the close animation finishes.
-    if MainFrame and MainFrame.Visible and not minimized then
-        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
-        return
-    end
-    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
-        for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
-        return
-    end
-    if not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function" then
-        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+    if not VFX.Focused or (MainFrame and MainFrame.Visible and not minimized)
+        or not VFXDrawingApi or type(VFXDrawingApi.new) ~= "function"
+        or not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
+        VFX.HideOverlay()
         return
     end
     local cam = workspace.CurrentCamera
-    if not cam then return end
+    if not cam then VFX.HideOverlay() return end
     local viewport = cam.ViewportSize
     local center = Vector2.new(viewport.X / 2, viewport.Y)
     local localRoot = GetRoot()
@@ -12773,7 +12904,7 @@ local function VFXUpdatePlayerOverlay()
                         intersectsViewport = right > 0 and left < viewport.X and bottomY > 0 and topY < viewport.Y
                     end
                 end
-                local rootScreenPoint = cam:WorldToViewportPoint(root.Position)
+                local rootScreenPoint, rootOnScreen = cam:WorldToViewportPoint(root.Position)
                 if left and right and rootScreenPoint.Z > 0 then
                     if VFX.BoxStyle ~= "Box3D" then
                         local projectedWidth = math.max(8, right - left)
@@ -12786,8 +12917,9 @@ local function VFXUpdatePlayerOverlay()
                 local headPos = cam:WorldToViewportPoint(head.Position)
                 local distance = localRoot and (localRoot.Position - root.Position).Magnitude or math.huge
                 local inRange = distance >= ESPMinDistance and distance <= ESPMaxDistance
-                local visible = intersectsViewport and inRange and bottomY > topY
+                local visible = rootOnScreen and rootScreenPoint.Z > 0 and intersectsViewport and inRange and bottomY > topY
                 if visible then
+                    e.hidden = false
                     local manuallyMarked = ESPIsManualMarked and ESPIsManualMarked(player) or false
                     local suspicious = (ESPIsSuspect and ESPIsSuspect(player) or false) or manuallyMarked
                     local teamColor = VFX.TeamColors and VFXGetPlayerColor(player) or nil
@@ -13116,6 +13248,7 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function()
     if tick() - VFXLastStep < overlayInterval then return end
     VFXLastStep = tick()
     local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay)
+    if not overlayOk then VFX.HideOverlay() end
     if overlayOk then
         VFXOverlayErrorReported = false
     elseif not VFXOverlayErrorReported then
@@ -13366,8 +13499,7 @@ OnUnload(function()
     table.clear(VFXConns)
     VFXRemoveDrawings()
     VFXDestroyParts()
-    for _, obj in pairs(VFXHighlights) do pcall(function() if typeof(obj) == "Instance" then obj:Destroy() end end) end
-    table.clear(VFXHighlights)
+
     for _, obj in pairs(VFXGui) do pcall(function() obj:Destroy() end) end
     table.clear(VFXGui)
     for _, obj in pairs(VFXEffects) do
@@ -13840,6 +13972,13 @@ end)()
             end
             ESPApplyChamsVisuals(player)
         end
+
+        UI_TABS.ESP:Button(VisualText("Перезагрузить ESP", "Reload ESP"), function()
+            VFX.ResetOverlay()
+            for player in pairs(ESPChams) do ESPRemoveChams(player) end
+            refreshAllESPVisuals()
+            Notify("ESP", VisualText("Отрисовка перезапущена", "Overlay restarted"), 2)
+        end, true)
 
         UI_TABS.ESP:Toggle(VisualText("Чамсы", "Chams"), false, function(on)
             VFX.Chams = on
@@ -15610,6 +15749,11 @@ end)()
 ;(function()
 UI_TABS.Fun:Section("Собственные локальные эффекты Sirius")
 local heroAuraEnabled = false
+local heroColor = Color3.fromRGB(80,155,255)
+if type(Config.HeroAuraRGB) == "table" then
+    local rgb = Config.HeroAuraRGB
+    heroColor = Color3.fromRGB(tonumber(rgb[1]) or 80, tonumber(rgb[2]) or 155, tonumber(rgb[3]) or 255)
+end
 local heroAuraCharacterConnection
 
 local function clearHeroAura(character)
@@ -15634,8 +15778,8 @@ local function applyHeroAura(character)
 
     local highlight = Instance.new("Highlight")
     highlight.Name = "SiriusHeroAuraHighlight"
-    highlight.FillColor = Color3.fromRGB(80, 155, 255)
-    highlight.OutlineColor = Color3.fromRGB(190, 225, 255)
+    highlight.FillColor = heroColor
+    highlight.OutlineColor = heroColor:Lerp(Color3.new(1,1,1),0.55)
     highlight.FillTransparency = 0.72
     highlight.OutlineTransparency = 0.08
     highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -15656,8 +15800,8 @@ local function applyHeroAura(character)
     trail.Attachment0 = top
     trail.Attachment1 = bottom
     trail.Color = ColorSequence.new(
-        Color3.fromRGB(85, 165, 255),
-        Color3.fromRGB(190, 225, 255)
+        heroColor,
+        heroColor:Lerp(Color3.new(1,1,1),0.55)
     )
     trail.Transparency = NumberSequence.new(0.12, 1)
     trail.Lifetime = 0.45
@@ -15667,7 +15811,7 @@ local function applyHeroAura(character)
 
     local light = Instance.new("PointLight")
     light.Name = "SiriusHeroAuraLight"
-    light.Color = Color3.fromRGB(105, 175, 255)
+    light.Color = heroColor
     light.Brightness = 0.7
     light.Range = 10
     light.Parent = root
@@ -15696,6 +15840,22 @@ local function setHeroAuraEnabled(enabled)
 end
 
 UI_TABS.Fun:Toggle("Hero Aura · локально", false, setHeroAuraEnabled)
+UI_TABS.Fun:ColorPicker(VisualText("Цвет Hero Aura","Hero Aura color"),heroColor,function(color)
+    heroColor = color
+    local rgb = {math.round(color.R*255),math.round(color.G*255),math.round(color.B*255)}
+    Config.HeroAuraRGB = rgb
+    task.delay(0.35,function() if Config.HeroAuraRGB == rgb and not Unloading then SaveConfig() end end)
+    local char = LocalPlayer.Character
+    if not heroAuraEnabled or not char then return end
+    local bright = color:Lerp(Color3.new(1,1,1),0.55)
+    local highlight = char:FindFirstChild("SiriusHeroAuraHighlight")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local trail = root and root:FindFirstChild("SiriusHeroAuraTrail")
+    local light = root and root:FindFirstChild("SiriusHeroAuraLight")
+    if highlight then highlight.FillColor, highlight.OutlineColor = color, bright end
+    if trail then trail.Color = ColorSequence.new(color,bright) end
+    if light then light.Color = color end
+end)
 UI_TABS.Fun:Button("Открыть инструменты движения", function() SelectTab("Movement") end, true)
 UI_TABS.Fun:Button("Открыть эмоции и анимации", function() SelectTab("Player") end, true)
 OnUnload(function()
@@ -19550,77 +19710,110 @@ end)
 
 -- Скин Куркупы: локально применяем внешний Roblox-аватар к своему персонажу.
 local KURKUPA_USER_ID = 2805651611
-local kurkupaApplyToken = 0
-local kurkupaSavedDescription
-local kurkupaOriginalCharacter
-local kurkupaRespawnConn
-
-local function applyKurkupaSkin()
-    kurkupaApplyToken += 1
-    local token = kurkupaApplyToken
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if not (character and humanoid) then
-        Notify("Скин Куркупы", "Персонаж ещё не загружен", 3, true)
-        return
+do
+    local token, cleanup = 0, nil
+    local function restore()
+        token = token + 1
+        if cleanup then cleanup() cleanup = nil end
     end
-
-    local ok, description = pcall(function()
-        return Players:GetHumanoidDescriptionFromUserId(KURKUPA_USER_ID)
-    end)
-    if not ok or not description then
-        Notify("Скин Куркупы", "Не удалось получить описание аватара Roblox", 4, true)
-        return
-    end
-    if token ~= kurkupaApplyToken or LocalPlayer.Character ~= character then
-        pcall(function() description:Destroy() end)
-        return
-    end
-
-    if not kurkupaSavedDescription or kurkupaOriginalCharacter ~= character then
-        local savedOk, saved = pcall(function() return humanoid:GetAppliedDescription() end)
-        if savedOk and saved then
-            if kurkupaSavedDescription then pcall(function() kurkupaSavedDescription:Destroy() end) end
-            kurkupaSavedDescription = saved
-            kurkupaOriginalCharacter = character
+    local function apply()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then
+            Notify("Скин Куркупы", "Дождись появления персонажа", 3, true)
+            return
+        end
+        restore()
+        local request = token
+        local rig = hum.RigType
+        local ok, avatar = pcall(function()
+            local description = Players:GetHumanoidDescriptionFromUserId(KURKUPA_USER_ID)
+            local created, model = pcall(function()
+                return Players:CreateHumanoidModelFromDescriptionAsync(description, rig)
+            end)
+            if not created then
+                created, model = pcall(function()
+                    return Players:CreateHumanoidModelFromDescription(description, rig)
+                end)
+            end
+            description:Destroy()
+            if created then return model end
+        end)
+        if request ~= token or Unloading or LocalPlayer.Character ~= char or hum.Health <= 0 then
+            if ok and avatar then avatar:Destroy() end
+            return
+        end
+        if not ok or not avatar then
+            Notify("Скин Куркупы", "Roblox не загрузил модель аватара", 4, true)
+            return
+        end
+        local links, hidden, connections = {}, {}, {}
+        cleanup = function()
+            for _, c in ipairs(connections) do c:Disconnect() end
+            for part, value in pairs(hidden) do
+                if part.Parent then part.LocalTransparencyModifier = value end
+            end
+            avatar:Destroy()
+        end
+        local ready, err = pcall(function()
+            avatar.Name = "SiriusLocalAvatar"
+            local visualHum = avatar:FindFirstChildOfClass("Humanoid")
+            if visualHum then
+                visualHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                visualHum.EvaluateStateMachine = false
+                visualHum.RequiresNeck = false
+            end
+            for _, part in ipairs(avatar:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
+                    part.Massless = true
+                    if part.Parent == avatar then
+                        local source = char:FindFirstChild(part.Name)
+                        assert(source and source:IsA("BasePart"), "Unsupported character rig")
+                        part.Anchored = true
+                        links[part] = source
+                    end
+                elseif part:IsA("Motor6D") or part:IsA("BaseScript") or part:IsA("Animator") then
+                    part:Destroy()
+                end
+            end
+            assert(next(links), "Empty avatar")
+            local function track(part)
+                if part:IsA("BasePart") and (part.Parent == char or part:FindFirstAncestorOfClass("Accessory")) then
+                    hidden[part] = part.LocalTransparencyModifier
+                end
+            end
+            local function update()
+                if LocalPlayer.Character ~= char or not char.Parent or hum.Health <= 0 then restore() return end
+                local cam = workspace.CurrentCamera
+                local firstPerson = cam and (cam.CFrame.Position - cam.Focus.Position).Magnitude < 1
+                for part, source in pairs(links) do
+                    if not source.Parent then restore() return end
+                    part.CFrame = source.CFrame
+                end
+                for part in pairs(hidden) do part.LocalTransparencyModifier = 1 end
+                local parent = not firstPerson and workspace or nil
+                if avatar.Parent ~= parent then avatar.Parent = parent end
+            end
+            for _, part in ipairs(char:GetDescendants()) do track(part) end
+            connections[1] = char.DescendantAdded:Connect(track)
+            connections[2] = char.DescendantRemoving:Connect(function(part)
+                if hidden[part] ~= nil then part.LocalTransparencyModifier = hidden[part] hidden[part] = nil end
+            end)
+            connections[3] = hum.Died:Connect(restore)
+            connections[4] = RunService.RenderStepped:Connect(update)
+            update()
+        end)
+        if not ready then
+            restore()
+            warn("[SiriusX] " .. tostring(err))
+            Notify("Скин Куркупы", "Модель несовместима с этим персонажем", 4, true)
         end
     end
-
-    local applied, applyError = pcall(function()
-        humanoid:ApplyDescription(description)
-    end)
-    pcall(function() description:Destroy() end)
-    if not applied then
-        Notify("Скин Куркупы", "Ошибка применения: " .. tostring(applyError), 4, true)
-        return
-    end
-    Notify("Скин Куркупы", "Аватар применён локально", 3)
+    UI_TABS.Fun:Button("Скин Куркупы", apply, true)
+    UI_TABS.Fun:Button("Вернуть исходный скин", restore, true)
+    OnUnload(restore)
 end
-
-local function restoreKurkupaSkin()
-    kurkupaApplyToken += 1
-    if kurkupaRespawnConn then
-        pcall(function() kurkupaRespawnConn:Disconnect() end)
-        kurkupaRespawnConn = nil
-    end
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if humanoid and kurkupaSavedDescription and kurkupaOriginalCharacter == character then
-        local ok, err = pcall(function()
-            humanoid:ApplyDescription(kurkupaSavedDescription)
-        end)
-        if not ok then Notify("Скин Куркупы", "Не удалось восстановить исходный аватар: " .. tostring(err), 4, true) end
-    end
-    if kurkupaSavedDescription then
-        pcall(function() kurkupaSavedDescription:Destroy() end)
-        kurkupaSavedDescription = nil
-    end
-    kurkupaOriginalCharacter = nil
-end
-
-UI_TABS.Fun:Button("Скин Куркупы", applyKurkupaSkin, true)
-UI_TABS.Fun:Button("Вернуть исходный скин", restoreKurkupaSkin, true)
-OnUnload(restoreKurkupaSkin)
 
 
 OnUnload(function()
@@ -23169,6 +23362,8 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     Config.MatrixCollapsed = {}
     Config.MatrixHiddenTabs = {}
     Config.MatrixClassicHidden = {}
+    Config.StyleTabOrders = {}
+    UIState.ApplyOrder(nil)
     Config.MatrixClassicCollapsed = {}
     for tabName, tabButton in pairs(UIState.TabButtons) do
         if tabButton and tabButton.Parent then tabButton.Visible = true end
@@ -23203,7 +23398,7 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     Config.WallpaperFilePath = ""
     Config.WallpaperFileAnimated = false
     if wallpaperAnimatedToggle then wallpaperAnimatedToggle:Set(false, true) end
-    Config.MenuWidth = isMobile and mobileDefaultWidth or math.clamp(math.min(920, desktopBounds.maxWidth), 420, desktopBounds.maxWidth)
+    Config.MenuWidth = isMobile and mobileDefaultWidth or math.min(desktopBounds.compact and desktopBounds.maxWidth or dashboardMode and 1150 or 1360, desktopBounds.maxWidth)
     Config.MenuHeight = isMobile and mobileDefaultHeight or math.clamp(math.min(610, desktopBounds.maxHeight), 340, desktopBounds.maxHeight)
     frameWidth = isMobile and math.clamp(math.min(Config.MenuWidth, mobileMaxWidth), mobileMinWidth, mobileMaxWidth) or Config.MenuWidth
     frameHeight = isMobile and math.clamp(math.min(math.max(Config.MenuHeight, math.floor(bootViewport.Y * 0.78)), mobileMaxHeight), mobileMinHeight, mobileMaxHeight) or Config.MenuHeight
@@ -23249,7 +23444,25 @@ UI_TABS.Settings:Button("English interface", function()
     Notify("Language", "Interface switched to English. Restart the script to fully apply.", 4, true)
 end, true)
 
+UI_TABS.Settings:Section(VisualText("Порядок вкладок", "Tab order"))
+UI_TABS.Settings:Button(VisualText("Вернуть исходный порядок","Restore default order"),function()
+    Config.StyleTabOrders[desktopBounds.style]=nil
+    UIState.ApplyOrder(nil)
+    if UILists.Matrix then UILists.Matrix.Focus("Settings") end
+    SaveConfig()
+end,true)
+UI_TABS.Settings:TabOrderEditor()
 UI_TABS.Settings:Section("Видимость вкладок")
+UI_TABS.Settings:Button(VisualText("Показать все вкладки", "Show all tabs"), function()
+    local hidden = dashboardMode and Config.HiddenTabs or desktopBounds.compact and Config.MatrixHiddenTabs or Config.MatrixClassicHidden
+    table.clear(hidden)
+    for id, toggle in pairs(hiddenTabToggles) do
+        UIState.TabButtons[id].Visible = true
+        toggle:Set(true,true)
+    end
+    if UILists.Matrix then UILists.Matrix.Sync() UILists.Matrix.Focus("Settings") end
+    SaveConfig()
+end, true)
 UI_TABS.Settings:Label("Скрывай категории, которыми не пользуешься. Home и Settings останутся доступными.")
 table.clear(hiddenTabToggles)
 for _, tabName in ipairs(UIState.TabOrder) do
@@ -23349,6 +23562,36 @@ RunBasicTutorial = function()
             tag = VisualText("ЗАВЕРШЕНИЕ", "FINISH"),
         },
     }
+
+    local orderStep = {tag="SiriusX",title=VisualText("Настрой вкладки","Organize tabs"),
+        body=VisualText("В настройках меняй порядок стрелками ↑ и ↓ или скрой лишние вкладки. У каждого стиля свой порядок.",
+            "Use ↑ and ↓ in Settings to reorder tabs or hide unused tabs. Each style saves its own order."),
+        target=desktopBounds.compact and UILists.Matrix.Nav.Settings or UIState.TabButtons.Settings}
+    if desktopBounds.compact then
+        pages = {
+            {tag="MATRIX", title="SiriusX · Matrix", target=TitleLabel,
+                body=VisualText("Каждая колонка — отдельная вкладка. Прокручивай список внутри колонки. Нажми на заголовок раздела, чтобы свернуть его.",
+                "Each column is a tab. Scroll inside it and click section headers to collapse them.")},
+            {tag="MATRIX", title=VisualText("Навигация","Navigation"), target=UILists.Matrix.Nav.Right,
+                body=VisualText("Стрелки сверху сдвигают колонки. Кнопка «Главная» возвращает к обзору.",
+                "Use the arrows to move between columns. Home takes you back to the overview.")},
+            {tag="MATRIX", title=VisualText("Управление","Controls"), target=UILists.Matrix.Nav.Guide,
+                body=VisualText("Цветом отмечены включённые функции. Нажми на строку, чтобы переключить её. Здесь можно открыть подсказку.",
+                "Enabled features are highlighted. Click a row to toggle it. Open this help button for controls.")},
+            pages[5], orderStep, pages[6], pages[8]}
+    elseif UILists.Matrix then
+        pages = {
+            {tag="CLASSIC", title="SiriusX · Matrix Classic", target=Sidebar,
+                body=VisualText("Выбирай вкладки под заголовком. Подчёркивание и колонки плавно смещаются к выбранной вкладке.",
+                "Select tabs below the title. The underline and columns slide to your selection.")},
+            {tag="CLASSIC", title=VisualText("Колонки","Columns"), target=Pages,
+                body=VisualText("Прокручивай каждую колонку отдельно. Кнопка в её заголовке сворачивает список.",
+                "Scroll each column independently. Use its header button to collapse the list.")},
+            pages[5], orderStep, pages[6], pages[8]}
+    else
+        pages[1].title = "SiriusX · Dashboard"
+        pages[7] = orderStep
+    end
 
     local overlay = New("Frame", {
         Name = "SiriusFirstRunTutorial",
@@ -23577,7 +23820,8 @@ RunBasicTutorial = function()
     local function finishTutorial()
         if finished then return end
         finished = true
-        Config.TutorialCompleted = true
+        Config.StyleTours[desktopBounds.style] = true
+        if dashboardMode then Config.TutorialCompleted = true end
         SaveConfig()
         tutorialActive = false
         if tutorialOverlay == overlay then tutorialOverlay = nil end
@@ -23618,7 +23862,7 @@ RunBasicTutorial = function()
 
         -- Если элемент находится в боковой панели, прокручиваем её до него.
         if target.Parent == Sidebar then
-            if isMobile then
+            if isMobile or UILists.Matrix then
                 local relativeX = target.AbsolutePosition.X - Sidebar.AbsolutePosition.X
                 local desiredX = Sidebar.CanvasPosition.X + relativeX
                     - math.max(0, (Sidebar.AbsoluteSize.X - target.AbsoluteSize.X) * 0.5)
@@ -23679,7 +23923,7 @@ RunBasicTutorial = function()
     Tween(cardScale, 0.34, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 end
 
-UI_TABS.Settings:Button(VisualText("Повторить базовый туториал", "Replay basic tutorial"), function()
+UI_TABS.Settings:Button(VisualText("Повторить обучение", "Replay tutorial") .. " · " .. desktopBounds.style, function()
     RunBasicTutorial()
 end, true)
 
@@ -24459,13 +24703,13 @@ local function PlayInitialMenuEntrance()
     ClampFrameToScreen(MainFrame)
 end
 
-SelectTab("Home")
+SelectTab(UIState.TabOrder[1] or "Home")
 task.defer(function()
     if Sidebar and Sidebar.Parent then
-        Sidebar.CanvasPosition = Vector2.zero
+        if not UILists.Matrix then Sidebar.CanvasPosition = Vector2.zero end
         if SidebarLayout then
             local content = SidebarLayout.AbsoluteContentSize
-            if isMobile then
+            if isMobile or UILists.Matrix then
                 Sidebar.CanvasSize = UDim2.new(0, content.X + 12, 0, 0)
             else
                 Sidebar.CanvasSize = UDim2.new(0, 0, 0, content.Y + 18)
@@ -24500,13 +24744,12 @@ task.spawn(function()
     end
     if not ScreenGui.Parent then return end
     Notify("SiriusLoader загружен", "Меню: " .. Config.ToggleKey .. " или ☰", 3)
-    if not Config.TutorialCompleted then
+    if not Config.StyleTours[desktopBounds.style] then
         task.wait(0.28)
         local tutorialOk, tutorialError = pcall(RunBasicTutorial)
         if not tutorialOk then
             warn("[SiriusLoader Tutorial] " .. tostring(tutorialError))
-            Config.TutorialCompleted = true
-            SaveConfig()
+            tutorialActive = false
         end
     end
 end)
