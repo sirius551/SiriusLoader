@@ -912,10 +912,10 @@ local isLightTheme = false
 local THEMES
 local BindBg
 
-local function New(class, props, parent)
+local function New(class, props, parent, rawText)
     local o = Instance.new(class)
     for k, v in pairs(props or {}) do
-        if (Config.Language == "en" or Config.Language == "ru") and (k == "Text" or k == "PlaceholderText") and type(v) == "string" then
+        if (Config.Language == "en" or Config.Language == "ru") and (k == "Text" or k == "PlaceholderText") and type(v) == "string" and not (rawText and k == "Text") then
             v = LocalizeText(v)
         end
         o[k] = v
@@ -924,6 +924,7 @@ local function New(class, props, parent)
         for _, property in ipairs({"Text", "PlaceholderText"}) do
             pcall(function()
                 o:GetPropertyChangedSignal(property):Connect(function()
+                    if rawText and property == "Text" then return end
                     if Config.Language ~= "en" and Config.Language ~= "ru" then return end
                     local current = o[property]
                     local translated = LocalizeText(current)
@@ -974,6 +975,54 @@ local function Tween(o, t, props, style, dir)
     tw:Play()
     return tw
 end
+
+-- Event-driven microanimations: cancel stale transitions even for instant updates.
+UILists.MotionTweens = setmetatable({}, {__mode = "k"})
+function UILists.MotionDuration(seconds)
+    if Config.MenuAnimation == "none" then return 0 end
+    local profile = Config.MenuAnimationMode
+    local speed = profile == "minimal" and 0.42 or profile == "snappy" and 0.62 or 1
+    return seconds * speed * (isMobile and 0.8 or 1)
+end
+function UILists.MotionCancel(object, channel)
+    local channels = UILists.MotionTweens[object]
+    local previous = channels and channels[channel]
+    if previous then
+        channels[channel] = nil
+        pcall(function() previous:Cancel() end)
+    end
+end
+function UILists.Motion(object, channel, seconds, props, style, direction)
+    if not object or not object.Parent then return end
+    UILists.MotionCancel(object, channel)
+    local duration = UILists.MotionDuration(seconds)
+    local changed = false
+    for key, value in pairs(props) do
+        if object[key] ~= value then changed = true break end
+    end
+    if not changed then return end
+    if duration <= 0 then
+        for key, value in pairs(props) do object[key] = value end
+        return
+    end
+    local channels = UILists.MotionTweens[object]
+    if not channels then
+        channels = {}
+        UILists.MotionTweens[object] = channels
+    end
+    local animation = Tween(object, duration, props, style or Enum.EasingStyle.Quint, direction)
+    channels[channel] = animation
+    animation.Completed:Connect(function()
+        if channels[channel] == animation then channels[channel] = nil end
+    end)
+    return animation
+end
+OnUnload(function()
+    for object, channels in pairs(UILists.MotionTweens) do
+        for channel in pairs(channels) do UILists.MotionCancel(object, channel) end
+    end
+    table.clear(UILists.MotionTweens)
+end)
 
 local function BindAccent(inst, prop)
     table.insert(UILists.AccentObjects, {inst, prop})
@@ -1443,11 +1492,14 @@ end
 
 local function MakeDraggable(handle, target)
     local dragging, dragInput, dragStart, startPosition
+    local dragGeneration = 0
     handle.Active = true
     handle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
             if dragging or UIS:GetFocusedTextBox() then return end
+            UILists.MotionCancel(target, "drag-settle")
+            dragGeneration += 1
             dragging = true
             dragInput = input
             dragStart = input.Position
@@ -1475,7 +1527,26 @@ local function MakeDraggable(handle, target)
         if mouseReleased or touchReleased then
             dragging = false
             dragInput, dragStart, startPosition = nil, nil, nil
-            task.defer(function() ClampFrameToScreen(target) end)
+            -- Keep direct pointer tracking; animate only the correction at an edge.
+            local generation = dragGeneration
+            task.defer(function()
+                if dragging or generation ~= dragGeneration or not target.Parent then return end
+                local before = target.Position
+                ClampFrameToScreen(target)
+                local corrected = target.Position
+                if before ~= corrected and UILists.MotionDuration(0.18) > 0 then
+                    target.Position = before
+                    UILists.Motion(target, "drag-settle", 0.18, {Position = corrected})
+                end
+            end)
+        end
+    end))
+    Add(UIS.WindowFocusReleased:Connect(function()
+        dragGeneration += 1
+        if dragging then
+            dragging = false
+            dragInput, dragStart, startPosition = nil, nil, nil
+            if target.Parent then ClampFrameToScreen(target) end
         end
     end))
 end
@@ -1595,20 +1666,26 @@ local SearchBox = New("TextBox", {
     Size = UDim2.new(1, 0, 0, isMobile and 40 or (dashboardMode and 32 or 36)),
     Font = Enum.Font.Gotham, PlaceholderText = Lang.search or "⌕  Search...", PlaceholderColor3 = Theme.SubText,
     Text = "", TextColor3 = Theme.Text, TextSize = isMobile and 13 or 11, ClearTextOnFocus = false,
-}, Content)
+}, Content, true)
 Round(SearchBox, 11)
-New("UIStroke", {
+UILists.SearchStroke = New("UIStroke", {
     Color = Theme.ElementHover,
     Transparency = dashboardMode and 1 or 0.62,
     Thickness = 1,
 }, SearchBox)
+SearchBox.Focused:Connect(function()
+    UILists.Motion(UILists.SearchStroke, "search-focus", 0.16, {Color = Theme.Accent, Transparency = 0.22})
+end)
+SearchBox.FocusLost:Connect(function()
+    UILists.Motion(UILists.SearchStroke, "search-focus", 0.16, {Color = Theme.ElementHover, Transparency = dashboardMode and 1 or 0.62})
+end)
 BindBg(SearchBox, "BackgroundColor3", THEMES.dark.Element, THEMES.light.Element)
 
 local pagesTop = dashboardMode and 78 or 42
 local Pages = New("Frame", {
     BackgroundTransparency = 1,
     Position = UDim2.new(0, 0, 0, pagesTop),
-    Size = UDim2.new(1, 0, 1, -pagesTop),
+    Size = UDim2.new(1, 0, 1, -pagesTop), ClipsDescendants = true,
 }, Content)
 
 -- Единая выдача поиска по всем категориям, не только по активной вкладке.
@@ -1619,29 +1696,25 @@ GlobalSearchUI.Results = New("ScrollingFrame", {
     Position = UDim2.new(0, 0, 0, pagesTop),
     Size = UDim2.new(1, 0, 1, -pagesTop),
     ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.Accent,
-    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    Visible = false,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
+    ClipsDescendants = true, Visible = false,
 }, Content)
-New("UIListLayout", {
-    Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder,
-    HorizontalAlignment = Enum.HorizontalAlignment.Center,
-}, GlobalSearchUI.Results)
-New("UIPadding", {
-    PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 7),
-    PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 10),
-}, GlobalSearchUI.Results)
 GlobalSearchUI.Header = New("TextLabel", {
     Name = "GlobalSearchHeader", BackgroundTransparency = 1,
-    Size = UDim2.new(1, -8, 0, 26), LayoutOrder = 1,
+    Position = UDim2.fromOffset(4, 6), Size = UDim2.new(1, -12, 0, 26),
     Font = Enum.Font.GothamBold, Text = VisualText("Результаты по всем вкладкам", "Results across all tabs"),
     TextColor3 = Theme.SubText, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-}, GlobalSearchUI.Results)
+}, GlobalSearchUI.Results, true)
 GlobalSearchUI.Empty = New("TextLabel", {
     Name = "GlobalSearchEmpty", BackgroundTransparency = 1,
-    Size = UDim2.new(1, -8, 0, 52), LayoutOrder = 2, Visible = false,
+    Position = UDim2.fromOffset(4, 36), Size = UDim2.new(1, -12, 0, 52), Visible = false,
     Font = Enum.Font.Gotham, Text = VisualText("Ничего не найдено. Попробуй другое название.", "No results. Try another search."),
     TextColor3 = Theme.SubText, TextSize = 12, TextWrapped = true,
-}, GlobalSearchUI.Results)
+}, GlobalSearchUI.Results, true)
+GlobalSearchUI.Rows, GlobalSearchUI.Matches = {}, {}
+GlobalSearchUI.NameCache = setmetatable({}, {__mode = "k"})
+GlobalSearchUI.Generation, GlobalSearchUI.Pending = 0, false
+GlobalSearchUI.Query, GlobalSearchUI.RowStart, GlobalSearchUI.RowStride = "", 36, 53
 
 -- Нижняя панель (FPS / Ping)
 local Footer = New("TextLabel", {
@@ -2657,31 +2730,8 @@ end
 
 local function RefreshTabs()
     for name, btn in pairs(UIState.TabButtons) do
-        local sel = (UIState.ActiveTab == name)
-        if dashboardMode then
-            Tween(btn, 0.2, {
-                BackgroundColor3 = Theme.ElementHover,
-                BackgroundTransparency = sel and 0 or 1,
-                TextColor3 = sel and Theme.Text or Theme.SubText,
-            })
-            local rail = btn:FindFirstChild("DashboardActiveRail")
-            if rail then rail.Visible = sel end
-        else
-            local idleColor = Theme.Element
-            local selectedColor = Theme.Background:Lerp(Theme.Accent, 0.23)
-            Tween(btn, 0.22, {
-                BackgroundColor3 = sel and selectedColor or idleColor,
-                BackgroundTransparency = sel and 0.02 or 0.18,
-                TextColor3 = sel and Theme.Accent:Lerp(Theme.Text, 0.42) or Theme.SubText,
-            }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            local stroke = btn:FindFirstChild("ClassicTabStroke")
-            if stroke then
-                Tween(stroke, 0.22, {
-                    Transparency = sel and 0.48 or 0.94,
-                    Color = sel and Theme.Accent or Theme.ElementHover,
-                }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-            end
-        end
+        local tab = UIState.Tabs[name]
+        if tab and tab.RefreshMotion then tab.RefreshMotion() end
     end
 end
 
@@ -2689,6 +2739,13 @@ local SiriusThemeHooks = {}
 local ToggleThemeRefreshers = {}
 
 local function ApplyFullTheme(light)
+    local switching = isLightTheme ~= light and MainFrame.Visible and UILists.MotionDuration(0.2) > 0
+    local surfaces = {MainFrame, TopBar, Sidebar, SearchBox, WallpaperTint}
+    local previousColors = {}
+    for _, surface in ipairs(surfaces) do
+        previousColors[surface] = surface.BackgroundColor3
+        UILists.MotionCancel(surface, "theme-surface")
+    end
     local previousText = Theme.Text
     local previousSubText = Theme.SubText
     isLightTheme = light
@@ -2769,6 +2826,18 @@ local function ApplyFullTheme(light)
         Sidebar.BackgroundTransparency = light and 0 or (dashboardMode and 0 or 0.12)
         SearchBox.BackgroundTransparency = light and 0 or (dashboardMode and 0 or 0.04)
     end
+    -- Animate only the five major surfaces, not hundreds of hidden widgets.
+    if switching then
+        for _, surface in ipairs(surfaces) do
+            local target = surface.BackgroundColor3
+            surface.BackgroundColor3 = previousColors[surface]
+            UILists.Motion(surface, "theme-surface", 0.24, {BackgroundColor3 = target})
+        end
+    end
+    UILists.Motion(UILists.SearchStroke, "search-focus", 0.16, {
+        Color = SearchBox:IsFocused() and Theme.Accent or Theme.ElementHover,
+        Transparency = SearchBox:IsFocused() and 0.22 or (dashboardMode and 1 or 0.62),
+    })
     -- Перекрашиваем таб-кнопки через RefreshTabs чтобы активный таб
     -- и SubText получили правильные цвета для новой темы.
     RefreshTabs()
@@ -2785,146 +2854,215 @@ end
 
 local SelectTab -- forward declaration: global search results navigate to their owning tab
 
-local function ApplySearch()
-    local q = string.lower(tostring(SearchBox.Text or "")):match("^%s*(.-)%s*$") or ""
-    local function matches(value)
-        if q == "" then return true end
-        local original = tostring(value or "")
-        if string.find(string.lower(original), q, 1, true) then return true end
-        local localized = LocalizeText(original)
-        return type(localized) == "string" and string.find(string.lower(localized), q, 1, true) ~= nil
-    end
-
-    -- Ненулевой запрос ищет по всему реестру всех вкладок. Сами панели вкладок
-    -- временно скрываются, а выбор результата открывает нужный раздел и элемент.
-    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
-        if child.Name == "GlobalSearchResultRow" then child:Destroy() end
-    end
-    if q ~= "" then
-        for _, tab in pairs(UIState.Tabs) do
-            if tab.Page then tab.Page.Visible = false end
+-- UTF-8 case folding for the Russian/English search; string.lower alone
+-- cannot fold Cyrillic uppercase characters.
+function GlobalSearchUI.Normalize(value)
+    local result = string.lower(tostring(value or "")):match("^%s*(.-)%s*$") or ""
+    if not result:find("[\128-\255]") then return result end
+    local chars = {}
+    local ok = pcall(function()
+        for _, code in utf8.codes(result) do
+            if code >= 0x410 and code <= 0x42F then code += 32
+            elseif code == 0x401 then code = 0x451 end
+            chars[#chars + 1] = utf8.char(code)
         end
-        GlobalSearchUI.Results.Visible = true
-        local resultCount = 0
-        for _, tabName in ipairs(UIState.TabOrder) do
-            local tab = UIState.Tabs[tabName]
-            if tab then
-                for _, item in ipairs(tab.Items) do
-                    if item.Frame and item.Frame.Parent and (matches(item.Name) or matches(tabName)) then
-                        resultCount += 1
-                        local row = New("TextButton", {
-                            Name = "GlobalSearchResultRow",
-                            BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.08,
-                            BorderSizePixel = 0, AutoButtonColor = false,
-                            Size = UDim2.new(1, -8, 0, 46), LayoutOrder = resultCount + 2,
-                            Text = "",
-                        }, GlobalSearchUI.Results)
-                        Round(row, 10)
-                        New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.62, Thickness = 1}, row)
-                        New("TextLabel", {
-                            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 0),
-                            Size = UDim2.new(1, -112, 1, 0),
-                            Font = Enum.Font.GothamMedium, Text = tostring(item.Name or ""),
-                            TextColor3 = Theme.Text, TextSize = 12, TextWrapped = true,
-                            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
-                        }, row)
-                        local category = New("TextLabel", {
-                            BackgroundColor3 = Theme.Background, BackgroundTransparency = 0.12,
-                            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0),
-                            Size = UDim2.fromOffset(86, 24),
-                            Font = Enum.Font.GothamBold, Text = tostring(tabName),
-                            TextColor3 = Theme.Accent, TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd,
-                            TextXAlignment = Enum.TextXAlignment.Center,
-                        }, row)
-                        Round(category, 7)
+    end)
+    return ok and table.concat(chars) or result
+end
 
-                        local targetItem, targetTab = item, tab
-                        row.MouseButton1Click:Connect(function()
-                            if not SelectTab then return end
-                            SelectTab(tabName)
-                            task.spawn(function()
-                                RunService.RenderStepped:Wait()
-                                RunService.RenderStepped:Wait()
-                                if not targetItem.Frame or not targetItem.Frame.Parent or not targetTab.Page then return end
-
-                                -- Если результат находится внутри свёрнутой карточки, раскрываем её.
-                                if targetItem.Section then
-                                    for _, sectionItem in ipairs(targetTab.Items) do
-                                        if sectionItem.IsSection and sectionItem.Frame == targetItem.Section then
-                                            local state, content = sectionItem.CollapseState, sectionItem.Content
-                                            if state then
-                                                state.Collapsed = false
-                                                state.Generation = (state.Generation or 0) + 1
-                                                if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
-                                            end
-                                            if content then
-                                                content.Visible = true
-                                                content.AutomaticSize = Enum.AutomaticSize.Y
-                                                content.Size = UDim2.new(1, 0, 0, 0)
-                                            end
-                                            for _, descendant in ipairs(sectionItem.Frame:GetDescendants()) do
-                                                if descendant:IsA("TextLabel") and (descendant.Text == ">" or descendant.Text == "v") then
-                                                    descendant.Text = "v"
-                                                end
-                                            end
-                                            break
-                                        end
-                                    end
-                                end
-
-                                RunService.RenderStepped:Wait()
-                                local page = targetTab.Page
-                                local relativeY = targetItem.Frame.AbsolutePosition.Y - page.AbsolutePosition.Y
-                                local desiredY = page.CanvasPosition.Y + relativeY - 18
-                                local maxY = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteSize.Y)
-                                page.CanvasPosition = Vector2.new(page.CanvasPosition.X, math.clamp(desiredY, 0, maxY))
-                            end)
-                        end)
+function GlobalSearchUI.Navigate(result)
+    if not result or not SelectTab or GlobalSearchUI.Pending then return end
+    local item, tab, name = result.item, result.tab, result.tabName
+    if not item.Frame or not item.Frame.Parent then return end
+    SelectTab(name)
+    task.spawn(function()
+        RunService.RenderStepped:Wait()
+        RunService.RenderStepped:Wait()
+        if UIState.ActiveTab ~= name or SearchBox.Text ~= "" or not item.Frame.Parent or not tab.Page.Parent then return end
+        if item.Section then
+            for _, section in ipairs(tab.Items) do
+                if section.IsSection and section.Frame == item.Section then
+                    local state, content = section.CollapseState, section.Content
+                    if state then
+                        state.Collapsed = false
+                        state.Generation = (state.Generation or 0) + 1
+                        if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
                     end
+                    if content then
+                        content.Visible = true
+                        content.AutomaticSize = Enum.AutomaticSize.Y
+                        content.Size = UDim2.new(1, 0, 0, 0)
+                    end
+                    for _, descendant in ipairs(section.Frame:GetDescendants()) do
+                        if descendant:IsA("TextLabel") and (descendant.Text == ">" or descendant.Text == "v") then
+                            descendant.Text, descendant.Rotation = ">", 90
+                        end
+                    end
+                    break
                 end
             end
         end
-        GlobalSearchUI.Empty.Visible = resultCount == 0
-        GlobalSearchUI.Empty.LayoutOrder = 2
-        return
-    end
+        RunService.RenderStepped:Wait()
+        if UIState.ActiveTab ~= name or SearchBox.Text ~= "" or not item.Frame.Parent then return end
+        local page = tab.Page
+        local relativeY = item.Frame.AbsolutePosition.Y - page.AbsolutePosition.Y
+        local desiredY = page.CanvasPosition.Y + relativeY - 18
+        local maxY = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteSize.Y)
+        page.CanvasPosition = Vector2.new(page.CanvasPosition.X, math.clamp(desiredY, 0, maxY))
+    end)
+end
 
-    GlobalSearchUI.Results.Visible = false
-    for name, tab in pairs(UIState.Tabs) do
-        if tab.Page then tab.Page.Visible = (name == UIState.ActiveTab) end
-    end
+function GlobalSearchUI.NewRow()
+    local row = New("TextButton", {
+        Name = "GlobalSearchResultRow", BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.08,
+        BorderSizePixel = 0, AutoButtonColor = false, Size = UDim2.new(1, -12, 0, 46),
+        Text = "", Visible = false,
+    }, GlobalSearchUI.Results, true)
+    Round(row, 10)
+    New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.62, Thickness = 1}, row)
+    local title = New("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -112, 1, 0),
+        Font = Enum.Font.GothamMedium, Text = "", TextColor3 = Theme.Text, TextSize = 12, TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+    }, row, true)
+    local category = New("TextLabel", {
+        BackgroundColor3 = Theme.Background, BackgroundTransparency = 0.12,
+        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0), Size = UDim2.fromOffset(86, 24),
+        Font = Enum.Font.GothamBold, Text = "", TextColor3 = Theme.Accent, TextSize = 9,
+        TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Center,
+    }, row, true)
+    Round(category, 7)
+    local record = {frame = row, title = title, category = category}
+    row.MouseButton1Click:Connect(function() GlobalSearchUI.Navigate(record.result) end)
+    table.insert(GlobalSearchUI.Rows, record)
+    return record
+end
 
-    -- Сброс запроса возвращает обычное содержимое активной вкладки с учётом сворачивания.
-    local tab = UIState.Tabs[UIState.ActiveTab]
-    if not tab then return end
-    if dashboardMode then
-        for _, item in ipairs(tab.Items) do
-            if item.Frame then item.Frame.Visible = true end
-            if item.IsSection and item.Content and item.CollapseState then
-                local state, content = item.CollapseState, item.Content
-                state.Generation += 1
-                if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
-                if state.Collapsed then
-                    content.Visible = false
-                    content.AutomaticSize = Enum.AutomaticSize.None
-                    content.Size = UDim2.new(1, 0, 0, 0)
-                else
-                    content.Visible = true
-                    content.AutomaticSize = Enum.AutomaticSize.Y
-                    content.Size = UDim2.new(1, 0, 0, 0)
-                end
-            end
+-- Only a viewport-sized pool exists regardless of how many results match.
+-- Scrolling reuses the same rows and their event handlers.
+function GlobalSearchUI.RenderRows()
+    local ui = GlobalSearchUI
+    local page = ui.Results
+    local count = not ui.Pending and page.Visible and #ui.Matches or 0
+    local first = math.max(1, math.floor((page.CanvasPosition.Y - ui.RowStart) / ui.RowStride))
+    local capacity = math.ceil(math.max(0, page.AbsoluteSize.Y) / ui.RowStride) + 3
+    local needed = math.min(capacity, math.max(0, count - first + 1))
+    for i = 1, needed do
+        local record = ui.Rows[i] or ui.NewRow()
+        local index = first + i - 1
+        local result = ui.Matches[index]
+        if record.result ~= result then
+            record.result = result
+            record.title.Text, record.category.Text = result.display, result.category
+            record.category.TextColor3 = Theme.Accent
         end
-    else
-        for _, item in ipairs(tab.Items) do
-            if item.Frame then item.Frame.Visible = true end
-        end
+        record.frame.Position = UDim2.fromOffset(4, ui.RowStart + (index - 1) * ui.RowStride)
+        record.frame.Visible = true
+    end
+    for i = needed + 1, #ui.Rows do
+        ui.Rows[i].result = nil
+        ui.Rows[i].frame.Visible = false
     end
 end
 
-SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch)
+function GlobalSearchUI.Begin(query)
+    local ui = GlobalSearchUI
+    ui.Generation += 1
+    ui.Query = query
+    ui.Pending = query ~= ""
+    ui.Matches = {}
+    ui.Empty.Visible = false
+    if query ~= "" then
+        for _, tab in pairs(UIState.Tabs) do
+            if tab.Page and tab.Page.Visible then tab.Page.Visible = false end
+        end
+        ui.Results.Visible = true
+        ui.Header.Text = VisualText("Поиск…", "Searching…")
+        ui.Results.CanvasPosition = Vector2.zero
+        ui.Results.CanvasSize = UDim2.fromOffset(0, 46)
+    else
+        ui.Results.Visible = false
+        -- Search only hides whole pages, so existing collapsed sections and
+        -- intentionally hidden controls must not be reset when the query clears.
+        for name, tab in pairs(UIState.Tabs) do
+            if tab.Page then tab.Page.Visible = name == UIState.ActiveTab end
+        end
+    end
+    ui.RenderRows()
+    return ui.Generation
+end
+
+function GlobalSearchUI.Filter(query, generation)
+    local ui = GlobalSearchUI
+    if generation ~= ui.Generation or not ui.Results.Parent then return end
+    local matches = {}
+    local language = Config.Language
+    local budgetStart = os.clock()
+    for _, name in ipairs(UIState.TabOrder) do
+        local tab = UIState.Tabs[name]
+        if tab then
+            local tabCache = ui.NameCache[tab]
+            if not tabCache or tabCache.language ~= language or tabCache.source ~= name then
+                local category = LocalizeText(name)
+                tabCache = {source = name, language = language, display = category,
+                    normalized = ui.Normalize(name), localized = ui.Normalize(category)}
+                ui.NameCache[tab] = tabCache
+            end
+            local category = tabCache.display
+            local tabMatches = tabCache.normalized:find(query, 1, true) or tabCache.localized:find(query, 1, true)
+            for _, item in ipairs(tab.Items) do
+                if generation ~= ui.Generation or not ui.Results.Parent then return end
+                if item.Frame and item.Frame.Parent then
+                    local source = tostring(item.Name or "")
+                    local cached = ui.NameCache[item]
+                    if not cached or cached.source ~= source or cached.language ~= language then
+                        local display = LocalizeText(source)
+                        cached = {source = source, language = language, display = display,
+                            normalized = ui.Normalize(source), localized = ui.Normalize(display)}
+                        ui.NameCache[item] = cached
+                    end
+                    if tabMatches or cached.normalized:find(query, 1, true) or cached.localized:find(query, 1, true) then
+                        matches[#matches + 1] = {item = item, tab = tab, tabName = name, display = cached.display, category = category}
+                    end
+                end
+                -- First search may build hundreds of cached translations. Yield
+                -- after a small CPU budget rather than freezing a render frame.
+                if os.clock() - budgetStart >= 0.002 then
+                    RunService.Heartbeat:Wait()
+                    budgetStart = os.clock()
+                end
+            end
+        end
+    end
+    if generation ~= ui.Generation or not ui.Results.Parent then return end
+    ui.Matches, ui.Pending = matches, false
+    ui.Header.Text = VisualText("Результаты: ", "Results: ") .. tostring(#matches)
+    ui.Empty.Visible = #matches == 0
+    ui.Results.CanvasSize = UDim2.fromOffset(0, ui.RowStart + math.max(1, #matches) * ui.RowStride + 10)
+    ui.RenderRows()
+end
+
+local function ApplySearch()
+    local query = GlobalSearchUI.Normalize(SearchBox.Text)
+    local generation = GlobalSearchUI.Begin(query)
+    if query ~= "" then
+        task.delay(isMobile and 0.16 or 0.12, function()
+            GlobalSearchUI.Filter(query, generation)
+        end)
+    end
+end
+
+Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch))
+Add(GlobalSearchUI.Results:GetPropertyChangedSignal("CanvasPosition"):Connect(GlobalSearchUI.RenderRows))
+Add(GlobalSearchUI.Results:GetPropertyChangedSignal("AbsoluteSize"):Connect(GlobalSearchUI.RenderRows))
+OnUnload(function()
+    GlobalSearchUI.Generation += 1
+    GlobalSearchUI.Pending = false
+    table.clear(GlobalSearchUI.Matches)
+end)
 
 SelectTab = function(name)
+    local previousTab = UIState.ActiveTab
     if Config.HiddenTabs[name] == true and name ~= "Home" and name ~= "Settings" then name = "Home" end
     if UIState.ActiveTab ~= name and ActiveSliderDrag and ActiveSliderDrag.Release then
         pcall(ActiveSliderDrag.Release)
@@ -2933,26 +3071,29 @@ SelectTab = function(name)
     if isMobile and UIState.TabButtons[name] then
         task.defer(function()
             local selectedButton = UIState.TabButtons[name]
-            if selectedButton and selectedButton.Parent == Sidebar then
+            if UIState.ActiveTab == name and selectedButton and selectedButton.Parent == Sidebar then
                 local relativeX = selectedButton.AbsolutePosition.X - Sidebar.AbsolutePosition.X
                 local targetX = math.max(0, relativeX - (Sidebar.AbsoluteSize.X - selectedButton.AbsoluteSize.X) * 0.5)
                 local maxX = math.max(0, Sidebar.AbsoluteCanvasSize.X - Sidebar.AbsoluteSize.X)
-                Sidebar.CanvasPosition = Vector2.new(math.clamp(targetX, 0, maxX), 0)
+                UILists.Motion(Sidebar, "tab-scroll", 0.22, {CanvasPosition = Vector2.new(math.clamp(targetX, 0, maxX), 0)})
             end
         end)
     end
     if PageTitle then PageTitle.Text = name end
     for n, t in pairs(UIState.Tabs) do
         t.Page.Visible = (n == name)
-        if n == name and not dashboardMode then
-            t.Page.Position = UDim2.new(0, 7, 0, 0)
-            Tween(t.Page, 0.2, {Position = UDim2.new(0, 0, 0, 0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        elseif not dashboardMode then
-            t.Page.Position = UDim2.new(0, 0, 0, 0)
+        if n ~= name or previousTab ~= name then
+            UILists.Motion(t.Page, "tab-page", 0, {Position = UDim2.new(0, 0, 0, 0)})
         end
     end
     SearchBox.Text = ""
     ApplySearch()
+    local selected = UIState.Tabs[name]
+    if selected and previousTab and previousTab ~= name and UILists.MotionDuration(0.22) > 0 then
+        local offset = Config.MenuAnimationMode == "minimal" and 3 or (isMobile and 5 or 9)
+        selected.Page.Position = dashboardMode and UDim2.fromOffset(0, offset) or UDim2.fromOffset(offset, 0)
+        UILists.Motion(selected.Page, "tab-page", 0.22, {Position = UDim2.fromOffset(0, 0)})
+    end
     RefreshTabs()
 end
 
@@ -3027,8 +3168,9 @@ local function CreateTab(name, icon)
     local activeRail = dashboardMode and New("Frame", {
         Name = "DashboardActiveRail",
         BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
-        Position = UDim2.new(0, 4, 0.5, -9), Size = UDim2.new(0, 3, 0, 18),
-        Visible = false, ZIndex = 4,
+        Position = UDim2.new(0, 4, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.fromOffset(3, 4), BackgroundTransparency = 1,
+        Visible = true, ZIndex = 4,
     }, btn) or nil
     if activeRail then
         Round(activeRail, 2)
@@ -3039,24 +3181,32 @@ local function CreateTab(name, icon)
         if not btn or not btn.Parent then return end
         local sel = (UIState.ActiveTab == name)
         if dashboardMode then
-            btn.BackgroundColor3 = Theme.ElementHover
-            btn.BackgroundTransparency = sel and 0 or (tabHovered and 0.55 or 1)
-            btn.TextColor3 = sel and Theme.Text or Theme.SubText
-            if activeRail then activeRail.Visible = sel end
+            UILists.Motion(btn, "tab-color", 0.18, {
+                BackgroundColor3 = Theme.ElementHover,
+                BackgroundTransparency = sel and 0 or (tabHovered and 0.55 or 1),
+                TextColor3 = sel and Theme.Text or Theme.SubText,
+            })
+            if activeRail then
+                UILists.Motion(activeRail, "tab-rail", 0.22, {
+                    Size = UDim2.fromOffset(3, sel and 18 or 4),
+                    BackgroundTransparency = sel and 0 or 1,
+                })
+            end
         else
             local selectedColor = Theme.Background:Lerp(Theme.Accent, 0.23)
-            Tween(btn, 0.2, {
+            UILists.Motion(btn, "tab-color", 0.2, {
                 BackgroundColor3 = sel and selectedColor or Theme.Element,
                 BackgroundTransparency = sel and 0.02 or (tabHovered and 0.04 or 0.18),
                 TextColor3 = sel and Theme.Accent:Lerp(Theme.Text, 0.42) or Theme.SubText,
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            Tween(tabStroke, 0.2, {
+            UILists.Motion(tabStroke, "tab-color", 0.2, {
                 Color = sel and Theme.Accent or Theme.ElementHover,
                 Transparency = sel and 0.48 or 0.94,
             }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
     end
 
+    tab.RefreshMotion = refreshTabColor
     btn.MouseEnter:Connect(function()
         tabHovered = true
         refreshTabColor()
@@ -3312,7 +3462,7 @@ local function CreateTab(name, icon)
             local arrow = New("TextLabel", {
                 BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
                 Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.new(0, 20, 0, 24),
-                Font = Enum.Font.GothamBold, Text = "v", TextColor3 = Theme.SubText,
+                Font = Enum.Font.GothamBold, Text = ">", Rotation = 90, TextColor3 = Theme.SubText,
                 TextSize = 16, TextXAlignment = Enum.TextXAlignment.Center,
             }, header)
             BindBg(arrow, "TextColor3", THEMES.dark.SubText, THEMES.light.SubText)
@@ -3335,7 +3485,7 @@ local function CreateTab(name, icon)
                     pcall(function() collapseState.Tween:Cancel() end)
                     collapseState.Tween = nil
                 end
-                arrow.Text = collapseState.Collapsed and ">" or "v"
+                UILists.Motion(arrow, "section-arrow", animate and 0.2 or 0, {Rotation = collapseState.Collapsed and 0 or 90})
 
                 -- Во время поиска раскрываем совпадения, но сохраняем исходное состояние секции.
                 if SearchBox.Text ~= "" then
@@ -3604,10 +3754,14 @@ local function CreateTab(name, icon)
             return true
         end
 
+        local clickGeneration = 0
         b.MouseButton1Click:Connect(function()
+            clickGeneration += 1
+            local generation = clickGeneration
             clicking = true
             refreshColor()
             task.delay(0.18, function()
+                if generation ~= clickGeneration then return end
                 clicking = false
                 refreshColor()
             end)
@@ -3827,11 +3981,11 @@ local function CreateTab(name, icon)
         local obj = {Kind = "toggle"}
         local function render(animate)
             local t = animate and 0.24 or 0
-            Tween(sw, t, {
+            UILists.Motion(sw, "toggle-state", t, {
                 BackgroundColor3 = state and Theme.Accent
                     or (dashboardMode and Color3.fromRGB(60, 60, 75) or Color3.fromRGB(66, 72, 86)),
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            Tween(knob, t, {
+            UILists.Motion(knob, "toggle-state", t, {
                 Position = state and UDim2.new(1, isMobile and -21 or (dashboardMode and -18 or -19), 0.5, knobY)
                     or UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, knobY),
             }, dashboardMode and Enum.EasingStyle.Quad or Enum.EasingStyle.Back, Enum.EasingDirection.Out)
@@ -3976,12 +4130,12 @@ local function CreateTab(name, icon)
         BindAccent(fill, "BackgroundColor3")
         Round(fill, 3)
         local sliderKnob = nil
-        if not dashboardMode then
+        do
             sliderKnob = New("Frame", {
                 BackgroundColor3 = Theme.Text, BorderSizePixel = 0,
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Position = UDim2.new(0, 0, 0.5, 0),
-                Size = UDim2.new(0, 13, 0, 13),
+                Size = UDim2.fromOffset(dashboardMode and 10 or 13, dashboardMode and 10 or 13),
                 ZIndex = 3,
             }, track)
             Round(sliderKnob, 7)
@@ -3993,12 +4147,14 @@ local function CreateTab(name, icon)
             return math.floor(v * m + 0.5) / m
         end
         local obj = {Kind = "slider", Min = min, Max = max, OnRelease = (nil :: any)}
-        local function setValue(v, silent)
+        local function setValue(v, silent, animate)
             v = tonumber(v) or value or min
             value = fmt(math.clamp(v, min, max))
             local a = max == min and 0 or (value - min) / (max - min)
-            fill.Size = UDim2.new(a, 0, 1, 0)
-            if sliderKnob then sliderKnob.Position = UDim2.new(a, 0, 0.5, 0) end
+            UILists.Motion(fill, "slider-value", animate and 0.16 or 0, {Size = UDim2.new(a, 0, 1, 0)})
+            if sliderKnob then
+                UILists.Motion(sliderKnob, "slider-value", animate and 0.16 or 0, {Position = UDim2.new(a, 0, 0.5, 0)})
+            end
             local displayText = string.format("%." .. tostring(decimals) .. "f", value)
             if decimals > 0 then
                 displayText = displayText:gsub("0+$", ""):gsub("%.$", "")
@@ -4009,7 +4165,7 @@ local function CreateTab(name, icon)
                 if not ok then warn("[ScriptHub Slider Error]: " .. text .. " -> " .. tostring(err)) end
             end
         end
-        function obj:Set(v, silent) setValue(v, silent) end
+        function obj:Set(v, silent) setValue(v, silent, not silent and page.Visible) end
         function obj:Get() return value end
         function obj:SetBounds(nextMin, nextMax)
             nextMin = tonumber(nextMin) or min
@@ -4031,7 +4187,7 @@ local function CreateTab(name, icon)
                 setValue(value, true)
                 Notify("Числовое поле", "Введи корректное число от " .. tostring(min) .. " до " .. tostring(max), 2, true)
             else
-                setValue(parsed, false)
+                setValue(parsed, false, true)
                 if obj.OnRelease then
                     local ok, err = pcall(obj.OnRelease, value)
                     if not ok then warn("[SiriusLoader Slider Input Error]: " .. tostring(err)) end
@@ -4042,6 +4198,12 @@ local function CreateTab(name, icon)
         end)
 
         local dragging = false
+        local function animateSliderThumb(active)
+            if not sliderKnob then return end
+            local idle = dashboardMode and 10 or 13
+            local size = active and (idle + 5) or idle
+            UILists.Motion(sliderKnob, "slider-press", 0.16, {Size = UDim2.fromOffset(size, size)})
+        end
         local myTouchId = nil  -- TouchInputObject, захваченный этим слайдером
         local function fromInput(x)
             local trackWidth = math.max(track.AbsoluteSize.X, 1)
@@ -4051,6 +4213,7 @@ local function CreateTab(name, icon)
         local function release()
             if not dragging then return end
             dragging = false
+            animateSliderThumb(false)
             if ActiveSliderTouch == myTouchId then ActiveSliderTouch = nil end
             if ActiveSliderDrag and ActiveSliderDrag.Owner == obj then ActiveSliderDrag = nil end
             myTouchId = nil
@@ -4073,6 +4236,7 @@ local function CreateTab(name, icon)
                 return
             end
             page.ScrollingEnabled = false
+            animateSliderThumb(true)
             ActiveSliderDrag = {
                 Owner = obj,
                 Touch = myTouchId,
@@ -4081,6 +4245,7 @@ local function CreateTab(name, icon)
                 Cancel = function()
                     if dragging then
                         dragging = false
+                        animateSliderThumb(false)
                         page.ScrollingEnabled = true
                     end
                     if ActiveSliderTouch == myTouchId then ActiveSliderTouch = nil end
@@ -4150,6 +4315,19 @@ local function CreateTab(name, icon)
             TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
         }, frame)
         Round(chooseButton, 7)
+        local choiceStroke = New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.75, Thickness = 1}, chooseButton)
+        local choiceHovered, choiceOpen = false, false
+        local function refreshChoiceMotion()
+            UILists.Motion(chooseButton, "choice-color", 0.16, {
+                BackgroundColor3 = choiceOpen and Theme.ElementHover or (choiceHovered and Theme.Element or Theme.Top),
+            })
+            UILists.Motion(choiceStroke, "choice-stroke", 0.16, {
+                Color = (choiceOpen or choiceHovered) and Theme.Accent or Theme.ElementHover,
+                Transparency = choiceOpen and 0.15 or (choiceHovered and 0.45 or 0.75),
+            })
+        end
+        chooseButton.MouseEnter:Connect(function() choiceHovered = true; refreshChoiceMotion() end)
+        chooseButton.MouseLeave:Connect(function() choiceHovered = false; refreshChoiceMotion() end)
 
         local selected = multi and {} or nil
         if multi then
@@ -4202,6 +4380,9 @@ local function CreateTab(name, icon)
         local function closePopup(instant)
             local oldPopup, oldOverlay = popup, overlay
             popup, overlay = nil, nil
+            choiceOpen = false
+            refreshChoiceMotion()
+            if oldOverlay then pcall(function() oldOverlay.Interactable = false end) end
             if not oldPopup and oldOverlay then
                 pcall(function() oldOverlay:Destroy() end)
                 return
@@ -4278,6 +4459,12 @@ local function CreateTab(name, icon)
                         TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, ZIndex = 904,
                     }, scroll)
                     Round(row, 6)
+                    row.MouseEnter:Connect(function()
+                        UILists.Motion(row, "choice-hover", 0.12, {BackgroundColor3 = chosen and Theme.Accent or Theme.ElementHover, BackgroundTransparency = 0})
+                    end)
+                    row.MouseLeave:Connect(function()
+                        UILists.Motion(row, "choice-hover", 0.12, {BackgroundColor3 = chosen and Theme.Accent or Theme.Element, BackgroundTransparency = chosen and 0.12 or 0.08})
+                    end)
                     New("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 6)}, row)
                     row.MouseButton1Click:Connect(function()
                         if multi then
@@ -4308,7 +4495,10 @@ local function CreateTab(name, icon)
             scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(layout.AbsoluteContentSize.Y + 4, 0))
         end
         local function openPopup()
+            if popup then closePopup(false) return end
             closePopup(true)
+            choiceOpen = true
+            refreshChoiceMotion()
             local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
             local popupMargin = isMobile and 10 or 20
             local availableWidth = math.max(1, viewport.X - popupMargin * 2)
@@ -5429,53 +5619,55 @@ UILists.AnimateModalIn = function(overlay, card, targetSize, targetPosition, ove
     local overlayAlpha = overlayTargetTransparency == nil and 0.24 or overlayTargetTransparency
     local compact = UDim2.new(targetSizeValue.X.Scale, math.floor(targetSizeValue.X.Offset * 0.92),
         targetSizeValue.Y.Scale, math.floor(targetSizeValue.Y.Offset * 0.92))
+    local cardAlpha = card.BackgroundTransparency
+    if UILists.MotionDuration(0.24) <= 0 then
+        overlay.BackgroundTransparency = overlayAlpha
+        card.Size, card.Position = targetSizeValue, targetPositionValue
+        return
+    end
     overlay.BackgroundTransparency = 1
     card.BackgroundTransparency = 1
     card.Size = compact
     card.Position = targetPositionValue + UDim2.fromOffset(0, 10)
-    local descendants = card:GetDescendants()
-    for _, child in ipairs(descendants) do
+    for _, child in ipairs(card:GetDescendants()) do
+        local target = {}
         if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-            child.TextTransparency = 1
-            child.TextStrokeTransparency = 1
-            if child:IsA("TextButton") or child:IsA("TextBox") then child.BackgroundTransparency = 1 end
+            target.TextTransparency = child.TextTransparency
+            target.TextStrokeTransparency = child.TextStrokeTransparency
         elseif child:IsA("ImageLabel") or child:IsA("ImageButton") then
-            child.ImageTransparency = 1
-            if child:IsA("ImageButton") then child.BackgroundTransparency = 1 end
+            target.ImageTransparency = child.ImageTransparency
         elseif child:IsA("UIStroke") then
-            child.Transparency = 1
+            target.Transparency = child.Transparency
+        end
+        if child:IsA("GuiObject") then target.BackgroundTransparency = child.BackgroundTransparency end
+        for property in pairs(target) do child[property] = 1 end
+        if next(target) then
+            UILists.Motion(child, "modal-content", 0.18, target, Enum.EasingStyle.Quad)
         end
     end
-    Tween(overlay, 0.2, {BackgroundTransparency = overlayAlpha}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    Tween(card, 0.24, {BackgroundTransparency = 0, Size = targetSizeValue, Position = targetPositionValue}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-    for _, child in ipairs(descendants) do
-        if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-            Tween(child, 0.18, {TextTransparency = 0, TextStrokeTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-            if child:IsA("TextButton") or child:IsA("TextBox") then Tween(child, 0.18, {BackgroundTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out) end
-        elseif child:IsA("ImageLabel") or child:IsA("ImageButton") then
-            Tween(child, 0.18, {ImageTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-            if child:IsA("ImageButton") then Tween(child, 0.18, {BackgroundTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out) end
-        elseif child:IsA("UIStroke") then
-            Tween(child, 0.18, {Transparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        end
-    end
+    UILists.Motion(overlay, "modal", 0.2, {BackgroundTransparency = overlayAlpha}, Enum.EasingStyle.Quad)
+    UILists.Motion(card, "modal", 0.24, {BackgroundTransparency = cardAlpha, Size = targetSizeValue, Position = targetPositionValue}, Enum.EasingStyle.Quint)
+
 end
 
 UILists.AnimateModalOut = function(overlay, card)
     if not overlay or not overlay.Parent or not card or not card.Parent then return end
-    Tween(overlay, 0.16, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    UILists.Motion(overlay, "modal", 0.16, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
     local size = card.Size
     local compact = UDim2.new(size.X.Scale, math.floor(size.X.Offset * 0.94), size.Y.Scale, math.floor(size.Y.Offset * 0.94))
-    Tween(card, 0.18, {BackgroundTransparency = 1, Size = compact, Position = card.Position + UDim2.fromOffset(0, 7)}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    UILists.Motion(card, "modal", 0.18, {BackgroundTransparency = 1, Size = compact, Position = card.Position + UDim2.fromOffset(0, 7)}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
     for _, child in ipairs(card:GetDescendants()) do
+        local target = {}
         if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-            Tween(child, 0.13, {TextTransparency = 1, TextStrokeTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-            if child:IsA("TextButton") or child:IsA("TextBox") then Tween(child, 0.13, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In) end
+            target.TextTransparency, target.TextStrokeTransparency = 1, 1
         elseif child:IsA("ImageLabel") or child:IsA("ImageButton") then
-            Tween(child, 0.13, {ImageTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-            if child:IsA("ImageButton") then Tween(child, 0.13, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In) end
+            target.ImageTransparency = 1
         elseif child:IsA("UIStroke") then
-            Tween(child, 0.13, {Transparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            target.Transparency = 1
+        end
+        if child:IsA("GuiObject") then target.BackgroundTransparency = 1 end
+        if next(target) then
+            UILists.Motion(child, "modal-content", 0.13, target, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
         end
     end
 end
