@@ -7099,6 +7099,8 @@ local function runFlingTrap()
         local expected = tonumber(humanoid.WalkSpeed) or 16
         local configured = tonumber(ExecutorEnv.SiriusExpectedWalkSpeed)
         if configured and configured > 0 then expected = math.max(expected, configured) end
+        local bunnyhopExpected = tonumber(ExecutorEnv.SiriusBunnyhopExpectedSpeed)
+        if bunnyhopExpected and bunnyhopExpected > 0 then expected = math.max(expected, bunnyhopExpected) end
         return math.clamp(expected, 12, 420)
     end
 
@@ -8347,6 +8349,7 @@ local function bhRefreshLabel()
     bhLabel.Text = ("Скорость: %d / %d"):format(math.floor(bh.cur + 0.5), bh.progressive and bh.limit or bh.fixed)
 end
 UI_TABS.Rage:Toggle("Bunnyhop (держи Space)", false, function(on)
+    ExecutorEnv.SiriusBunnyhopExpectedSpeed = nil
     if bh.conn then bh.conn:Disconnect() bh.conn = nil end
     if bh.respawnConn then bh.respawnConn:Disconnect() bh.respawnConn = nil end
     bh.cur = bh.base
@@ -8376,6 +8379,7 @@ UI_TABS.Rage:Toggle("Bunnyhop (держи Space)", false, function(on)
     bh.conn = RunService.Heartbeat:Connect(function(dt)
         local h, r = GetHum(), GetRoot()
         if not (h and r) or h.Health <= 0 then return end
+        ExecutorEnv.SiriusBunnyhopExpectedSpeed = bh.cur
 
         if h ~= lastHumanoid then
             lastHumanoid = h
@@ -8452,6 +8456,7 @@ UI_TABS.Rage:Toggle("Bunnyhop (держи Space)", false, function(on)
     bh.respawnConn = respawnConn
 end)
 OnUnload(function()
+    ExecutorEnv.SiriusBunnyhopExpectedSpeed = nil
     if bh.conn then bh.conn:Disconnect() bh.conn = nil end
     if bh.respawnConn then bh.respawnConn:Disconnect() bh.respawnConn = nil end
 end)
