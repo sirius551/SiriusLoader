@@ -8698,130 +8698,190 @@ UI_TABS.Rage:Toggle("Игнорировать свою команду", true, fu
 
 UI_TABS.Rage:Section("Hitbox Expander")
 
--- Имена частей тела R6 + R15
+-- Only the invisible root or local query proxies are enlarged. Never resize
+-- rendered body parts, meshes, accessory handles, or tools.
 local HB_BODY_PARTS = {
-    "HumanoidRootPart",
-    "Head",
-    "Torso", "UpperTorso", "LowerTorso",
-    "Left Arm", "Right Arm",
-    "Left Leg", "Right Leg",
+    "Head", "Torso", "UpperTorso", "LowerTorso",
+    "Left Arm", "Right Arm", "Left Leg", "Right Leg",
     "LeftUpperArm", "LeftLowerArm", "LeftHand",
     "RightUpperArm", "RightLowerArm", "RightHand",
     "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
     "RightUpperLeg", "RightLowerLeg", "RightFoot",
 }
-
 local hb = {
-    size      = 10,
-    orig      = {},      -- [part] = {Size, Transparency, CanCollide}
-    conn      = nil,
-    allParts  = false,   -- расширять все BasePart или только именованные
-    teamCheck = true,    -- не трогать союзников
-    visible   = false,   -- показывать хитбокс (полупрозрачный) или скрыть (Transparency=1)
+    size = 10, entries = {}, conn = nil, allParts = false,
+    teamCheck = true, show = false, elapsed = 0,
 }
 
-local function RestorePart(part, d)
-    if part and part.Parent then
-        part.Size         = d.Size
-        part.Transparency = d.Transparency
-        part.CanCollide   = d.CanCollide
+local function isSameTeam(p)
+    return hb.teamCheck and LocalPlayer.Team ~= nil and p.Team == LocalPlayer.Team
+end
+local function hbSize(original)
+    return Vector3.new(math.max(hb.size, original.X), math.max(hb.size, original.Y), math.max(hb.size, original.Z))
+end
+local function hbBox(record, part)
+    if hb.show then
+        if not record.box or not record.box.Parent then
+            local box = Instance.new("SelectionBox")
+            box.Name = "SiriusExpandedHitboxBox"
+            box.Adornee = part
+            box.Color3 = Color3.fromRGB(255, 255, 255)
+            box.LineThickness = 0.045
+            box.SurfaceTransparency = 1
+            box.Parent = part
+            record.box = box
+        end
+    elseif record.box then
+        record.box:Destroy()
+        record.box = nil
     end
 end
-
-local function RestoreHitboxes()
-    for part, d in pairs(hb.orig) do
-        RestorePart(part, d)
-    end
-    hb.orig = {}
+local function hbDestroyProxy(record)
+    if record.box then record.box:Destroy() end
+    if record.part then record.part:Destroy() end
 end
-
--- Восстанавливает только части конкретного игрока (используется при смене команды)
-local function RestorePlayerHitbox(p)
-    if not p.Character then return end
-    for part, d in pairs(hb.orig) do
-        if part and part.Parent and part:IsDescendantOf(p.Character) then
-            RestorePart(part, d)
-            hb.orig[part] = nil
+local function hbRestoreEntry(entry)
+    if entry.box then entry.box:Destroy() end
+    if entry.changedRoot and entry.root.Parent then
+        local root, original, applied = entry.root, entry.original, entry.applied
+        for _, key in ipairs({"Size", "CanTouch", "CanQuery", "CanCollide"}) do
+            if root[key] == applied[key] then root[key] = original[key] end
         end
     end
+    for _, record in pairs(entry.proxies) do hbDestroyProxy(record) end
 end
-
-local function isSameTeam(p)
-    if not hb.teamCheck then return false end
-    local myTeam = LocalPlayer.Team
-    if not myTeam then return false end
-    return p.Team == myTeam
+local function RestoreHitboxes()
+    for _, entry in pairs(hb.entries) do hbRestoreEntry(entry) end
+    table.clear(hb.entries)
 end
-
-local function ExpandPart(part)
-    if not part or not part:IsA("BasePart") then return end
-    if not hb.orig[part] then
-        hb.orig[part] = {
-            Size         = part.Size,
-            Transparency = part.Transparency,
-            CanCollide   = part.CanCollide,
-        }
+local function hbProxy(entry, part)
+    local record = entry.proxies[part]
+    if not record or not record.part.Parent then
+        if record then hbDestroyProxy(record) end
+        local proxy = Instance.new("Part")
+        proxy.Name = "SiriusHitboxProxy"
+        proxy.Size = hbSize(part.Size)
+        proxy.CFrame = part.CFrame
+        proxy.Transparency = 1
+        proxy.CastShadow = false
+        proxy.CanCollide = false
+        proxy.CanTouch = true
+        proxy.CanQuery = true
+        proxy.Massless = true
+        proxy.Parent = entry.char
+        local weld = Instance.new("WeldConstraint")
+        weld.Part0, weld.Part1 = part, proxy
+        weld.Parent = proxy
+        record = {part = proxy}
+        entry.proxies[part] = record
     end
-    part.Size         = Vector3.new(hb.size, hb.size, hb.size)
-    part.Transparency = 1   -- всегда невидим; визуал через ESP-хитбокс ниже
-    part.CanCollide   = false
+    local size = hbSize(part.Size)
+    if record.part.Size ~= size then record.part.Size = size end
+    hbBox(record, record.part)
+end
+local function hbExpandRoot(entry)
+    local root = entry.root
+    if not entry.changedRoot then
+        entry.changedRoot = true
+        entry.original = {Size = root.Size, CanCollide = root.CanCollide, CanTouch = root.CanTouch, CanQuery = root.CanQuery}
+        entry.applied = {}
+    end
+    -- Preserve changes the game made after our last update; only restore our
+    -- own values when switched off. The visible avatar is left intact.
+    for key, value in pairs(entry.applied) do
+        if root[key] ~= value then entry.original[key] = root[key] end
+    end
+    local applied = {Size = hbSize(entry.original.Size), CanCollide = false, CanTouch = true, CanQuery = true}
+    -- CanQuery can only be disabled on a noncollidable part; set collision first.
+    if root.CanCollide ~= applied.CanCollide then root.CanCollide = applied.CanCollide end
+    for key, value in pairs(applied) do
+        if root[key] ~= value then root[key] = value end
+    end
+    entry.applied = applied
+    hbBox(entry, root)
+end
+local function hbUpdate()
+    if not hb.conn then return end
+    local active = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not isSameTeam(player) then
+            local char = player.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if root and root:IsA("BasePart") and hum and hum.Health > 0 then
+                local entry = hb.entries[player]
+                -- A custom, visible root must not be deformed either.
+                local useRoot = root.Transparency >= 0.99
+                if entry and (entry.char ~= char or entry.root ~= root or entry.useRoot ~= useRoot) then
+                    hbRestoreEntry(entry)
+                    entry = nil
+                end
+                if not entry then
+                    entry = {char = char, root = root, useRoot = useRoot, proxies = {}}
+                    hb.entries[player] = entry
+                end
+                active[player] = true
+                local wanted = {}
+                if useRoot then hbExpandRoot(entry) else wanted[root] = true hbProxy(entry, root) end
+                do
+                    -- A small torso volume is useful for local melee overlap
+                    -- queries even when a game does not use Tool instances.
+                    local parts = hb.allParts and HB_BODY_PARTS or {"Torso", "UpperTorso", "LowerTorso"}
+                    for _, name in ipairs(parts) do
+                        local part = char:FindFirstChild(name)
+                        if part and part:IsA("BasePart") then
+                            wanted[part] = true
+                            hbProxy(entry, part)
+                        end
+                    end
+                end
+                for part, record in pairs(entry.proxies) do
+                    if not wanted[part] then hbDestroyProxy(record) entry.proxies[part] = nil end
+                end
+            end
+        end
+    end
+    for player, entry in pairs(hb.entries) do
+        if not active[player] then hbRestoreEntry(entry) hb.entries[player] = nil end
+    end
 end
 
 UI_TABS.Rage:Toggle("Hitbox Expander", false, function(on)
     if hb.conn then hb.conn:Disconnect() hb.conn = nil end
     RestoreHitboxes()
     if not on then return end
-
-    hb.conn = RunService.Heartbeat:Connect(function()
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p == LocalPlayer then continue end
-            local char = p.Character
-            if not char then continue end
-
-            -- Союзники: восстанавливаем и пропускаем
-            if isSameTeam(p) then
-                RestorePlayerHitbox(p)
-                continue
-            end
-
-            if hb.allParts then
-                for _, desc in ipairs(char:GetDescendants()) do
-                    if desc:IsA("BasePart") then ExpandPart(desc) end
-                end
-            else
-                for _, name in ipairs(HB_BODY_PARTS) do
-                    local part = char:FindFirstChild(name)
-                    if part then ExpandPart(part) end
-                end
-            end
-        end
+    hb.elapsed = 0
+    -- Welded volumes follow the body automatically; a low-rate reconciliation
+    -- handles settings, team changes, deaths and respawns without per-frame writes.
+    hb.conn = RunService.Heartbeat:Connect(function(dt)
+        hb.elapsed += dt
+        if hb.elapsed < 0.15 then return end
+        hb.elapsed %= 0.15
+        hbUpdate()
     end)
+    hbUpdate()
 end)
-
 OnUnload(function()
     if hb.conn then hb.conn:Disconnect() hb.conn = nil end
     RestoreHitboxes()
 end)
-
 UI_TABS.Rage:Slider("Размер хитбокса", 2, 30, 10, function(v)
     hb.size = v
+    hbUpdate()
 end)
-
 UI_TABS.Rage:Toggle("Не расширять союзников", true, function(v)
     hb.teamCheck = v
-    -- При включении — сразу возвращаем союзников
-    if v and hb.conn then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LocalPlayer and isSameTeam(p) then
-                RestorePlayerHitbox(p)
-            end
-        end
-    end
+    hbUpdate()
 end, true)
-
-UI_TABS.Rage:Toggle("Расширять все части (аксессуары, R6/R15)", false, function(v)
+UI_TABS.Rage:Toggle("Расширять все части тела (R6/R15)", false, function(v)
     hb.allParts = v
+    hbUpdate()
 end, true)
+UI_TABS.Rage:Toggle("Показывать расширенный хитбокс", false, function(v)
+    hb.show = v
+    hbUpdate()
+end, true)
+UI_TABS.Rage:Label("Локальные зоны попадания. Серверная проверка ударов может игнорировать их.")
 
 -- ===== HITBOX VISUALIZER =====
 UI_TABS.Rage:Section("Визуализация хитбоксов")
@@ -8954,9 +9014,13 @@ local function hbVisStart()
     if hbVis.conn then hbVis.conn:Disconnect() hbVis.conn = nil end
     hbVisRemoveAll()
     hbVis.enabled = true
+    local elapsed = 0.15
 
-    hbVis.conn = RunService.Heartbeat:Connect(function()
+    hbVis.conn = RunService.Heartbeat:Connect(function(dt)
         if not hbVis.enabled then return end
+        elapsed += dt
+        if elapsed < 0.15 then return end
+        elapsed %= 0.15
         for _, p in ipairs(Players:GetPlayers()) do
             if p == LocalPlayer then continue end
             if isSameTeam(p) then
@@ -9837,286 +9901,280 @@ UI_TABS.Movement:Toggle("Ходьба по воздуху", false, function(on)
 end)
 OnUnload(stopAirWalk)
 
--- ==================== ANTI-TELEPORT ====================
--- Принцип: флай сам регистрирует куда он поставил Root (expectedPos).
--- PostSimulation проверяет — если Root оказался сильно дальше от expected,
--- значит кто-то ещё двигал его (сервер/скрипт). Возвращаем на expected.
--- CFrame-сигнал НЕ используется — он срабатывает на каждый шаг флая.
+-- ==================== FLIGHT / ANTI-TELEPORT ====================
+-- One simulation controller owns the live character. A respawn changes the
+-- attachment, not the selected flight mode. Anti-TP never edits other objects.
 local antiTp = {
-    enabled    = false,
-    flyActive  = false,
-    preConn    = nil,
-    postConn   = nil,
-    hpConn     = nil,
-    touchConns = nil,
-    deleteBtn  = nil,
-    threshold  = 15,
-    vThreshold = 3,
-    lastDt     = 1/60,
-    logLabel   = nil,
-    hpMax      = 100,
+    enabled = false, threshold = 15, vThreshold = 3,
+    lastNotice = -math.huge, logLabel = nil,
 }
+local flight = {
+    mode = nil, root = nil, hum = nil, mover = nil, gyro = nil, command = nil,
+    speeds = {Fly = 60, Extra = 60, CFrame = 60, Swim = 35}, toggles = {},
+}
+local motion = {pre = nil, post = nil, dt = 0}
 
-local function antiTpInspectAndPurge()
-    local TP_NAME_HINTS = {"teleport","tp","spawn","respawn","forcemove","checkpoint","zone","arena","round","lobby"}
-    local function suspect(name)
-        local low = name:lower()
-        for _, h in ipairs(TP_NAME_HINTS) do if low:find(h,1,true) then return true end end
-        return false
-    end
-    local deleted, serverOnly = {}, {}
-    local searchRoots = {LocalPlayer:FindFirstChild("PlayerScripts"), LocalPlayer:FindFirstChild("PlayerGui"), LocalPlayer.Character}
-    for _, r in ipairs(searchRoots) do
-        if r then
-            for _, d in ipairs(r:GetDescendants()) do
-                if d:IsA("LocalScript") and d.Enabled and suspect(d.Name) then
-                    pcall(function() d:Destroy() end)
-                    table.insert(deleted, d.Name)
-                end
-            end
-        end
-    end
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if (d:IsA("LocalScript") or d:IsA("Script")) and suspect(d.Name) then
-            local inChar = false
-            for _, p in ipairs(Players:GetPlayers()) do if p.Character and d:IsDescendantOf(p.Character) then inChar=true break end end
-            if not inChar then
-                if d:IsA("LocalScript") then pcall(function() d:Destroy() end) table.insert(deleted, d.Name)
-                else table.insert(serverOnly, d.Name.."(сервер)") end
-            end
-        end
-    end
-    local parts = {}
-    if #deleted>0 then table.insert(parts,"удалено: "..table.concat(deleted,", ")) end
-    if #serverOnly>0 then table.insert(parts,table.concat(serverOnly,", ")) end
-    return #parts>0 and table.concat(parts," | ") or "источник не найден"
+local function antiTpClear()
+    antiTp.root, antiTp.safeCF, antiTp.lastCF, antiTp.safeVel = nil, nil, nil, nil
+    antiTp.preVelocity, antiTp.pending, antiTp.lastDrift = nil, 0, 0
 end
 
-local function antiTpAttachToRoot(root, hum)
-    if antiTp.preConn  then antiTp.preConn:Disconnect()  antiTp.preConn  = nil end
-    if antiTp.postConn then antiTp.postConn:Disconnect() antiTp.postConn = nil end
-    if antiTp.hpConn   then antiTp.hpConn:Disconnect()   antiTp.hpConn   = nil end
-    antiTp.hpMax = hum and hum.MaxHealth or 100
+local function antiTpRemember(root)
+    antiTp.root = root
+    antiTp.safeCF, antiTp.lastCF = root.CFrame, root.CFrame
+    antiTp.safeVel = root.AssemblyLinearVelocity
+    antiTp.pending, antiTp.lastDrift = 0, 0
+end
 
-    -- Храним позицию и скорость ПОСЛЕ предыдущего кадра физики.
-    -- Это то место куда игрок "должен" оказаться с учётом своей скорости.
-    local prevPos = root.Position
-    local prevVel = root.AssemblyLinearVelocity
+-- Explicit Sirius movement is registered by its own controls, not inferred
+-- from the name of a touched part or by scanning/deleting game scripts.
+MovementState.AcceptLocalTeleport = function(root)
+    if antiTp.enabled and root and root == GetRoot() then antiTpRemember(root) end
+end
+local function localTeleport(root, cf)
+    root.CFrame = cf
+    MovementState.AcceptLocalTeleport(root)
+end
 
-    antiTp.preConn = RunService.PreSimulation:Connect(function(dt)
-        if not antiTp.enabled then return end
-        -- Запоминаем скорость ДО физики — она отражает то что МЫ задали (флай/ходьба).
-        -- Позицию тоже фиксируем — это старт этого кадра.
-        prevPos = root.Position
-        prevVel = root.AssemblyLinearVelocity
-        antiTp.lastDt = dt
-    end)
-
-    antiTp.postConn = RunService.PostSimulation:Connect(function()
-        if not antiTp.enabled then return end
-
-        local curPos = root.Position
-        local dt = antiTp.lastDt or (1/60)
-
-        -- Предсказанная позиция: prevPos + prevVel * dt
-        -- Это куда физика сама по себе должна была нас двинуть.
-        -- Если реальная позиция сильно отличается от предсказанной — кто-то вмешался.
-        local predicted = prevPos + prevVel * dt
-        local delta = (curPos - predicted)
-
-        -- Проверяем только вертикаль отдельно — игра чаще всего тянет вниз.
-        -- И общую дельту для резких горизонтальных телепортов.
-        local vertDelta = math.abs(delta.Y)
-        local totalDelta = delta.Magnitude
-
-        -- Вертикальный порог меньше — ловим медленный снос вниз.
-        -- Горизонтальный порог больше — не реагируем на рывки от физики стен и т.д.
-        local vertTriggered  = vertDelta  > antiTp.vThreshold
-        local totalTriggered = totalDelta > antiTp.threshold
-
-        if vertTriggered or totalTriggered then
-            -- Возвращаем на предсказанную позицию (не на prevPos — иначе тормозим движение)
-            local returnPos = predicted
-            pcall(function()
-                root.CFrame = CFrame.new(returnPos) * CFrame.fromMatrix(Vector3.zero, root.CFrame.RightVector, root.CFrame.UpVector)
-                -- Скорость сохраняем нашу (не обнуляем) — чтобы флай продолжил работать
-                root.AssemblyLinearVelocity = prevVel
-            end)
-            local which = vertTriggered and ("↓%.1f st вертикаль"):format(vertDelta)
-                       or ("→%.1f st"):format(totalDelta)
-            task.spawn(function()
-                local info = antiTpInspectAndPurge()
-                local msg = ("Anti-TP: %s | %s"):format(which, info)
-                if antiTp.logLabel then pcall(function() antiTp.logLabel.Text = msg end) end
-                Notify("Anti-TP", msg:sub(1,120), 4)
-            end)
-        end
-    end)
-
-    -- HealthGuard + KillBrick detector
-    -- Принцип: вешаем Touched на каждый BasePart персонажа.
-    -- Когда что-то касается нас и HP падает — это kill brick.
-    -- Восстанавливаем HP и предлагаем удалить объект.
-    if hum then
-        local char = hum.Parent
-        local touchConns = {}
-        local lastToucher = nil  -- последний объект который нас коснулся
-
-        -- Отслеживаем касания всех частей персонажа
-        local function hookTouched(part)
-            local c = part.Touched:Connect(function(hit)
-                if not antiTp.enabled then return end
-                if not hit or not hit.Parent then return end
-                -- Игнорируем части самого персонажа и других игроков
-                if hit:IsDescendantOf(char) then return end
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p.Character and hit:IsDescendantOf(p.Character) then return end
-                end
-                lastToucher = hit
-            end)
-            table.insert(touchConns, c)
-        end
-
-        for _, desc in ipairs(char:GetDescendants()) do
-            if desc:IsA("BasePart") then hookTouched(desc) end
-        end
-
-        antiTp.hpConn = hum.HealthChanged:Connect(function(hp)
-            if not antiTp.enabled then return end
-            local dropped = antiTp.hpMax - hp
-            if dropped < antiTp.hpMax * 0.05 then return end  -- мелкий урон пропускаем
-
-            -- Восстанавливаем HP немедленно
-            pcall(function() hum.Health = antiTp.hpMax end)
-
-            local toucher = lastToucher
-            local objName = toucher and toucher.Name or "?"
-            local objPath = toucher and toucher:GetFullName() or "?"
-
-            local msg = ("Anti-TP: HP −%.0f | объект: %s"):format(dropped, objName)
-            if antiTp.logLabel then
-                pcall(function() antiTp.logLabel.Text = msg end)
-            end
-
-            -- Уведомление с предложением удалить
-            Notify("Kill Brick обнаружен", msg .. "\nНажми кнопку ниже чтобы удалить", 8)
-
-            -- Показываем кнопку удаления рядом с меткой
-            if antiTp.logLabel and toucher and toucher.Parent then
-                -- Удаляем предыдущую кнопку если была
-                if antiTp.deleteBtn then
-                    pcall(function() antiTp.deleteBtn:Destroy() end)
-                    antiTp.deleteBtn = nil
-                end
-                UI_TABS.Movement:SetSection("Хождение по воздуху")
-                local btn = UI_TABS.Movement:Button(("🗑 Удалить «%s»"):format(objName:sub(1, 30)), function()
-                    if toucher and toucher.Parent then
-                        pcall(function() toucher:Destroy() end)
-                        Notify("Anti-TP", ("Удалён объект: %s"):format(objPath:sub(1, 80)), 3)
-                    else
-                        Notify("Anti-TP", "Объект уже не существует", 2)
-                    end
-                    if antiTp.deleteBtn then
-                        pcall(function() antiTp.deleteBtn:Destroy() end)
-                        antiTp.deleteBtn = nil
-                    end
-                end, true)
-                antiTp.deleteBtn = btn
-                -- Автоудаляем кнопку через 15 секунд
-                task.delay(15, function()
-                    if antiTp.deleteBtn == btn then
-                        pcall(function() btn:Destroy() end)
-                        antiTp.deleteBtn = nil
-                    end
-                end)
-            end
-        end)
-
-        antiTp.touchConns = touchConns
+local function antiTpRestore(root, vertical, horizontal)
+    local cf = antiTp.safeCF
+    if not cf then antiTpRemember(root) return end
+    root.CFrame = cf
+    root.AssemblyLinearVelocity = flight.root == root and flight.command or antiTp.safeVel or Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    antiTpRemember(root)
+    local now = os.clock()
+    if now - antiTp.lastNotice >= 2 then
+        antiTp.lastNotice = now
+        local message = ("Позиция восстановлена · Y %.1f / XZ %.1f studs"):format(vertical, horizontal)
+        if antiTp.logLabel then antiTp.logLabel.Text = "Anti-TP: " .. message end
+        Notify("Anti-TP", message, 3)
     end
 end
 
-local function AntiTpStart()
-    antiTp.enabled = true
+-- Compare motion against a conservative interval between no movement and
+-- predicted movement (collisions may stop a legitimate velocity).
+local function motionExcess(value, expected, allowance)
+    local low = math.min(0, expected) - allowance
+    local high = math.max(0, expected) + allowance
+    return value - math.clamp(value, low, high)
+end
+
+local function antiTpCheck(root, hum, expected, allowanceY, hover, allowanceXZ)
+    if antiTp.root ~= root or not antiTp.lastCF then antiTpRemember(root) return end
+    if root.Anchored or hum.SeatPart then antiTpRemember(root) return end
+    local delta = root.Position - antiTp.lastCF.Position
+    local ex = motionExcess(delta.X, expected.X, allowanceXZ or 0)
+    local ez = motionExcess(delta.Z, expected.Z, allowanceXZ or 0)
+    local ey = motionExcess(delta.Y, expected.Y, allowanceY)
+    local horizontal = math.sqrt(ex * ex + ez * ez)
+    if math.abs(ey) > antiTp.vThreshold or horizontal > antiTp.threshold then
+        antiTpRestore(root, math.abs(ey), horizontal)
+        return
+    end
+    -- Repeated small downward displacements while hovering can evade a
+    -- per-frame threshold. Hold the last trusted pose until the drift ends.
+    local now = os.clock()
+    if hover and ey < -0.045 then
+        antiTp.pending = antiTp.pending - ey
+        antiTp.lastDrift = now
+        if antiTp.pending >= antiTp.vThreshold then
+            antiTpRestore(root, antiTp.pending, horizontal)
+        else
+            antiTp.lastCF = root.CFrame
+        end
+    elseif hover and antiTp.pending > 0 and now - antiTp.lastDrift < 0.18 then
+        antiTp.lastCF = root.CFrame
+    else
+        antiTpRemember(root)
+    end
+end
+
+local function flightDetach()
+    local h, r = flight.hum, flight.root
+    if flight.mover then pcall(function() flight.mover:Destroy() end) end
+    if flight.gyro then pcall(function() flight.gyro:Destroy() end) end
+    if h and h.Parent then
+        if flight.oldPlatform ~= nil then h.PlatformStand = flight.oldPlatform end
+        if flight.oldAuto ~= nil then h.AutoRotate = flight.oldAuto end
+        if flight.oldJump ~= nil then h:SetStateEnabled(Enum.HumanoidStateType.Jumping, flight.oldJump) end
+        if h.Health > 0 and flight.oldAuto ~= nil then h:ChangeState(Enum.HumanoidStateType.GettingUp) end
+    end
+    if r and r.Parent and h and h.Health > 0 then
+        local v = r.AssemblyLinearVelocity
+        r.AssemblyLinearVelocity = Vector3.new(v.X, math.min(v.Y, 0), v.Z)
+    end
+    flight.root, flight.hum, flight.mover, flight.gyro, flight.command = nil, nil, nil, nil, nil
+    flight.oldPlatform, flight.oldAuto, flight.oldJump = nil, nil, nil
+    flight.transitionFrom, flight.transitionUntil = nil, nil
+end
+
+local function flightAttach(root, hum)
+    local mode = flight.mode
+    if flight.root == root and flight.hum == hum and flight.mover and flight.mover.Parent == root
+        and (mode ~= "Fly" or (flight.gyro and flight.gyro.Parent == root)) then return end
+    flightDetach()
+    flight.root, flight.hum = root, hum
+    local mover = Instance.new("BodyVelocity")
+    mover.Name = "SiriusFlightVelocity"
+    mover.MaxForce = mode == "Fly" and Vector3.new(9e9, 9e9, 9e9)
+        or (mode == "Swim" and Vector3.new(1e6, 1e6, 1e6) or Vector3.new(1e9, 1e9, 1e9))
+    mover.P = mode == "Swim" and 1e4 or 1e5
+    mover.Velocity = Vector3.zero
+    mover.Parent = root
+    flight.mover = mover
+    if mode == "Fly" then
+        flight.oldPlatform = hum.PlatformStand
+        hum.PlatformStand = true
+        local gyro = Instance.new("BodyGyro")
+        gyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+        gyro.P, gyro.D, gyro.CFrame = 9e4, 1000, root.CFrame
+        gyro.Parent = root
+        flight.gyro = gyro
+    elseif mode == "CFrame" then
+        flight.oldAuto = hum.AutoRotate
+        flight.oldJump = hum:GetStateEnabled(Enum.HumanoidStateType.Jumping)
+        hum.AutoRotate = false
+        hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+        hum:ChangeState(Enum.HumanoidStateType.Physics)
+    end
+end
+
+local function flightStep(root, hum, dt)
+    if not flight.mode then return end
+    flightAttach(root, hum)
+    local mode, camera = flight.mode, workspace.CurrentCamera
+    local direction = Vector3.zero
+    local look, right = Vector3.zero, Vector3.zero
+    local flat = mode ~= "Fly" and mode ~= "Swim"
+    if camera then
+        look, right = camera.CFrame.LookVector, camera.CFrame.RightVector
+        if flat then
+            look, right = Vector3.new(look.X, 0, look.Z), Vector3.new(right.X, 0, right.Z)
+            if look.Magnitude > 0.001 then look = look.Unit end
+            if right.Magnitude > 0.001 then right = right.Unit end
+        end
+        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
+            direction = hum.MoveDirection
+            if flat then direction = Vector3.new(direction.X, 0, direction.Z) end
+            if hum.Jump then direction += Vector3.yAxis end
+        elseif not UIS:GetFocusedTextBox() then
+            if UIS:IsKeyDown(Enum.KeyCode.W) then direction += look end
+            if UIS:IsKeyDown(Enum.KeyCode.S) then direction -= look end
+            if UIS:IsKeyDown(Enum.KeyCode.D) then direction += right end
+            if UIS:IsKeyDown(Enum.KeyCode.A) then direction -= right end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then direction += Vector3.yAxis end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then direction -= Vector3.yAxis end
+        end
+    end
+    local speed = flight.speeds[mode] or flight.speeds.Extra
+    local command = direction.Magnitude > 0.001 and direction.Unit * speed or Vector3.zero
+    if mode == "Glide" or mode == "Velocity" or mode == "Jetpack" then
+        local horizontal = Vector3.new(direction.X, 0, direction.Z)
+        horizontal = horizontal.Magnitude > 0.001 and horizontal.Unit * speed or Vector3.zero
+        local y = mode == "Glide" and math.max(root.AssemblyLinearVelocity.Y, -8)
+            or math.clamp(direction.Y, -1, 1) * speed
+        command = Vector3.new(horizontal.X, y, horizontal.Z)
+    end
+    if mode == "CFrame" then
+        local position = root.Position + command * math.clamp(dt, 0, 0.05)
+        root.CFrame = look.Magnitude > 0.001 and CFrame.lookAt(position, position + look)
+            or CFrame.new(position) * root.CFrame.Rotation
+        if hum:GetState() ~= Enum.HumanoidStateType.Physics then hum:ChangeState(Enum.HumanoidStateType.Physics) end
+        command = Vector3.zero
+    elseif mode == "Fly" then
+        if not hum.PlatformStand then hum.PlatformStand = true end
+        if camera then flight.gyro.CFrame = camera.CFrame end
+    elseif flat and look.Magnitude > 0.001 then
+        root.CFrame = CFrame.lookAt(root.Position, root.Position + look)
+    end
+    local previous = flight.command
+    if previous and (previous - command).Magnitude > 8 then
+        flight.transitionFrom, flight.transitionUntil = previous, os.clock() + 0.12
+    end
+    flight.command = command
+    if flight.mover.Velocity ~= command then flight.mover.Velocity = command end
+end
+
+local function motionPre(dt)
     local root, hum = GetRoot(), GetHum()
-    if root and hum then antiTpAttachToRoot(root, hum) end
+    if not root or not root.Parent or not hum or not hum.Parent or hum.Health <= 0 then
+        if flight.root then flightDetach() end
+        antiTpClear()
+        return
+    end
+    motion.dt = math.clamp(tonumber(dt) or 1/60, 0, 0.5)
+    if antiTp.enabled then
+        local hover = flight.root == root and flight.command and math.abs(flight.command.Y) < 1
+            and flight.mode ~= "Glide" and os.clock() >= (flight.transitionUntil or 0)
+        antiTpCheck(root, hum, Vector3.zero, 0, hover)
+    end
+    flightStep(root, hum, motion.dt)
+    if antiTp.enabled then
+        -- Only the controller's own CFrame movement is accepted here.
+        if flight.mode == "CFrame" then
+            if antiTp.pending == 0 then antiTpRemember(root) else antiTp.lastCF = root.CFrame end
+        end
+        antiTp.preVelocity = root.AssemblyLinearVelocity
+    end
 end
 
-local function AntiTpStop()
-    antiTp.enabled = false
-    antiTp.flyActive = false
-    antiTp.expectedPos = nil
-    if antiTp.preConn  then antiTp.preConn:Disconnect()  antiTp.preConn  = nil end
-    if antiTp.postConn then antiTp.postConn:Disconnect() antiTp.postConn = nil end
-    if antiTp.hpConn   then antiTp.hpConn:Disconnect()   antiTp.hpConn   = nil end
-    if antiTp.touchConns then
-        for _, c in ipairs(antiTp.touchConns) do pcall(function() c:Disconnect() end) end
-        antiTp.touchConns = nil
+local function motionPost()
+    if not antiTp.enabled then return end
+    local root, hum = GetRoot(), GetHum()
+    if not root or not root.Parent or not hum or not hum.Parent or hum.Health <= 0 then antiTpClear() return end
+    if antiTp.root ~= root or not antiTp.preVelocity then antiTpRemember(root) return end
+    local dt = motion.dt
+    local active = flight.root == root and flight.command ~= nil
+    local velocity = active and flight.command or antiTp.preVelocity
+    local expected = velocity * dt
+    local tolerance = active and 0.15 or math.abs(workspace.Gravity) * dt * dt
+    if not active and hum:GetState() == Enum.HumanoidStateType.Jumping then
+        tolerance = math.max(tolerance, math.max(0, hum.JumpPower) * dt)
     end
-    if antiTp.deleteBtn then
-        pcall(function() antiTp.deleteBtn:Destroy() end)
-        antiTp.deleteBtn = nil
+    local transitioning = active and flight.transitionFrom and os.clock() < (flight.transitionUntil or 0)
+    local lateralAllowance = 0
+    if transitioning then
+        local difference = flight.transitionFrom - velocity
+        tolerance = tolerance + math.abs(difference.Y) * dt
+        lateralAllowance = math.max(math.abs(difference.X), math.abs(difference.Z)) * dt
+    end
+    local hover = active and math.abs(velocity.Y) < 1 and flight.mode ~= "Glide" and not transitioning
+    antiTpCheck(root, hum, expected, tolerance, hover, lateralAllowance)
+end
+
+local function motionRefresh()
+    if (flight.mode or antiTp.enabled) and not motion.pre then
+        motion.pre = RunService.PreSimulation:Connect(motionPre)
+    elseif not flight.mode and not antiTp.enabled and motion.pre then
+        motion.pre:Disconnect() motion.pre = nil
+    end
+    if antiTp.enabled and not motion.post then
+        motion.post = RunService.PostSimulation:Connect(motionPost)
+    elseif not antiTp.enabled and motion.post then
+        motion.post:Disconnect() motion.post = nil
     end
 end
 
-OnUnload(AntiTpStop)
+local function setFlight(mode, on)
+    if on then
+        if flight.mode ~= mode then
+            local prior = flight.mode
+            flightDetach()
+            flight.mode = mode
+            if prior and flight.toggles[prior] then flight.toggles[prior]:Set(false, true) end
+        end
+    elseif flight.mode == mode then
+        flight.mode = nil
+        flightDetach()
+    end
+    motionRefresh()
+end
+local function flightToggle(mode, label)
+    flight.toggles[mode] = UI_TABS.Movement:Toggle(label, false, function(on) setFlight(mode, on) end)
+end
 
--- ==================== ФЛА И ПРОЧЕЕ ====================
 UI_TABS.Movement:Section("Полёт и прочее")
-local flySpeed = 60
-local flyEnabled = false
-local flyConn, flyBV, flyBG = nil, nil, nil
-local flyCharConn, flyDiedConn = nil, nil  -- слушатели респавна
-
--- Полностью сносит моторы полёта с текущего Root (не трогает flyEnabled)
-local function FlyClearMotors()
-    if flyBV then flyBV:Destroy() flyBV = nil end
-    if flyBG then flyBG:Destroy() flyBG = nil end
-end
-
--- Выключает полёт целиком
-local function StopFly()
-    flyEnabled = false
-    antiTp.flyActive = false
-    if flyConn then flyConn:Disconnect() flyConn = nil end
-    if flyDiedConn then flyDiedConn:Disconnect() flyDiedConn = nil end
-    FlyClearMotors()
-    local h, r = GetHum(), GetRoot()
-    if h then h.PlatformStand = false end
-    if r then r.AssemblyLinearVelocity = Vector3.zero end
-end
-
--- Инициализирует BodyVelocity и BodyGyro на текущем Root.
--- Вызывается и при первом включении, и после каждого респавна.
-local function FlyAttachToCharacter()
-    local h, r = GetHum(), GetRoot()
-    if not (h and r) then return end
-
-    -- Убираем старые моторы если вдруг остались
-    FlyClearMotors()
-
-    flyBV = Instance.new("BodyVelocity")
-    flyBV.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-    flyBV.Velocity = Vector3.zero
-    flyBV.Parent = r
-
-    flyBG = Instance.new("BodyGyro")
-    flyBG.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
-    flyBG.P = 9e4
-    flyBG.D = 1000
-    flyBG.Parent = r
-
-    -- Сразу вешаем слушатель на смерть этого персонажа.
-    -- Когда он умирает — чистим моторы, чтобы они не оставались на трупе.
-    if flyDiedConn then flyDiedConn:Disconnect() flyDiedConn = nil end
-    flyDiedConn = h.Died:Connect(function()
-        FlyClearMotors()
-        -- PlatformStand сбрасываем чтобы труп не висел колом
-        pcall(function() h.PlatformStand = false end)
-    end)
-end
-
--- Слайдер порога и лог Anti-TP (общие для всех флаев)
 antiTp.logLabel = UI_TABS.Movement:Label("Anti-TP: ожидание...")
 UI_TABS.Movement:Slider("Anti-TP: горизонтальный порог (studs)", 5, 60, 15, function(v)
     antiTp.threshold = v
@@ -10125,279 +10183,29 @@ UI_TABS.Movement:Slider("Anti-TP: вертикальный порог (studs)", 
     antiTp.vThreshold = v
 end, 1)
 UI_TABS.Movement:Toggle("Anti-Teleport (активен во всех флаях)", false, function(on)
-    if on then
-        -- Запускаем сразу — не ждём флай, работает всегда пока тоггл включён
-        AntiTpStart()
-        if antiTp.logLabel then antiTp.logLabel.Text = "Anti-TP: активен" end
-    else
-        AntiTpStop()
-        if antiTp.logLabel then antiTp.logLabel.Text = "Anti-TP: выключен" end
-    end
+    antiTp.enabled = on
+    antiTpClear()
+    local root, hum = GetRoot(), GetHum()
+    if on and root and hum and hum.Health > 0 then antiTpRemember(root) end
+    antiTp.logLabel.Text = on and "Anti-TP: активен" or "Anti-TP: выключен"
+    motionRefresh()
 end)
-
-UI_TABS.Movement:Toggle("Fly (WASD + Space / Shift)", false, function(on)
-    StopFly()
-    if not on then return end
-    flyEnabled = true
-    antiTp.flyActive = true
-
-    -- Подключаемся к CharacterAdded — при каждом респавне переинициализируем полёт
-    if flyCharConn then flyCharConn:Disconnect() flyCharConn = nil end
-    flyCharConn = LocalPlayer.CharacterAdded:Connect(function()
-        if not flyEnabled then return end
-        task.wait()
-        local r = LocalPlayer.Character and LocalPlayer.Character:WaitForChild("HumanoidRootPart", 4)
-        if r and flyEnabled then
-            FlyAttachToCharacter()
-            -- Переприкрепляем Anti-TP к новому Root/Humanoid после респавна
-            if antiTp.enabled then
-                local h = GetHum()
-                if h then antiTpAttachToRoot(r, h) end
-            end
-        end
-    end)
-
-    -- Немедленно инициализируем на текущем персонаже
-    FlyAttachToCharacter()
-    if antiTp.enabled then
-        local h, r = GetHum(), GetRoot()
-        if h and r then antiTpAttachToRoot(r, h) end
-    end
-    flyConn = RunService.Heartbeat:Connect(function()
-        local h, r = GetHum(), GetRoot()
-        if not (h and r) then return end
-        local cam = workspace.CurrentCamera
-
-        -- Если Root сменился (не должно случаться, но защита на всякий случай),
-        -- переприкрепляем моторы не дожидаясь CharacterAdded
-        if flyBV and flyBV.Parent ~= r then
-            FlyAttachToCharacter()
-            return
-        end
-        if not flyBV or not flyBG then return end
-
-        h.PlatformStand = true
-
-        local dir = Vector3.zero
-        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-            dir = h.MoveDirection
-            if h.Jump then dir += Vector3.yAxis end
-        else
-            if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-            if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-            if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-            if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-            if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
-            if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.yAxis end
-        end
-        flyBV.Velocity = dir.Magnitude > 0 and dir.Unit * flySpeed or Vector3.zero
-        flyBG.CFrame = cam.CFrame
-    end)
-end)
-OnUnload(function()
-    if flyCharConn then flyCharConn:Disconnect() flyCharConn = nil end
-    StopFly()
-end)
-UI_TABS.Movement:Slider("Скорость полёта", 10, 300, 60, function(v) flySpeed = v end)
+flightToggle("Fly", "Fly (WASD + Space / Shift)")
+UI_TABS.Movement:Slider("Скорость полёта", 10, 300, 60, function(v) flight.speeds.Fly = v end)
 
 UI_TABS.Movement:Section("Дополнительные режимы полёта")
--- Общий контроллер исключает одновременную работу нескольких дополнительных режимов.
-local extraFlyMode, extraFlyConn = nil, nil
-local extraFlySpeed = 60
-local extraFlyMover = nil
-local function StopExtraFly()
-    antiTp.flyActive = flyEnabled  -- если основной флай ещё активен, не снимаем флаг
-    if extraFlyConn then
-        extraFlyConn:Disconnect()
-        extraFlyConn = nil
-    end
-
-    if extraFlyMover then
-        pcall(function()
-            extraFlyMover.Velocity = Vector3.zero
-            extraFlyMover:Destroy()
-        end)
-        extraFlyMover = nil
-    end
-
-    local root = GetRoot()
-    local humanoid = GetHum()
-    if root then
-        -- Remove any stale mover left by an interrupted toggle/script reload.
-        for _, child in ipairs(root:GetChildren()) do
-            if child.Name == "SiriusExtraFlyVelocity" then
-                pcall(function() child:Destroy() end)
-            end
-        end
-        root.Anchored = false
-        local velocity = root.AssemblyLinearVelocity
-        -- Do not freeze the character at zero vertical speed: restore gravity.
-        root.AssemblyLinearVelocity = Vector3.new(velocity.X, math.min(velocity.Y, -2), velocity.Z)
-    end
-    if humanoid then
-        humanoid.PlatformStand = false
-        humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
-    end
-    extraFlyMode = nil
-end
-
-local function StartExtraFly(mode)
-    StopExtraFly()
-    extraFlyMode = mode
-    antiTp.flyActive = true
-    local humanoid, root = GetHum(), GetRoot()
-    if not root then return end
-
-    -- BodyVelocity удерживает заданную скорость и компенсирует гравитацию,
-    -- иначе персонаж постепенно проседает между обновлениями Heartbeat.
-    extraFlyMover = Instance.new("BodyVelocity")
-    extraFlyMover.Name = "SiriusExtraFlyVelocity"
-    extraFlyMover.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-    extraFlyMover.P = 1e5
-    extraFlyMover.Velocity = Vector3.zero
-    extraFlyMover.Parent = root
-
-    extraFlyConn = RunService.Heartbeat:Connect(function(dt)
-        local h, currentRoot = GetHum(), GetRoot()
-        local camera = workspace.CurrentCamera
-        if not h or not currentRoot or not camera or not extraFlyMover then return end
-
-        local look = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
-        local right = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
-        if look.Magnitude > 0.001 then look = look.Unit end
-        if right.Magnitude > 0.001 then right = right.Unit end
-
-        local move = Vector3.zero
-        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-            local md = h.MoveDirection
-            move = Vector3.new(md.X, 0, md.Z)
-        else
-            if UIS:IsKeyDown(Enum.KeyCode.W) then move += look end
-            if UIS:IsKeyDown(Enum.KeyCode.S) then move -= look end
-            if UIS:IsKeyDown(Enum.KeyCode.D) then move += right end
-            if UIS:IsKeyDown(Enum.KeyCode.A) then move -= right end
-        end
-
-        local vertical = 0
-        if UIS:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
-        if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then vertical -= 1 end
-        local horizontal = move.Magnitude > 0.001 and move.Unit * extraFlySpeed or Vector3.zero
-
-        if mode == "Glide" then
-            local currentVelocity = currentRoot.AssemblyLinearVelocity
-            extraFlyMover.Velocity = Vector3.new(horizontal.X, math.max(currentVelocity.Y, -8), horizontal.Z)
-        else
-            extraFlyMover.Velocity = Vector3.new(horizontal.X, vertical * extraFlySpeed, horizontal.Z)
-        end
-
-        if look.Magnitude > 0.001 then
-            currentRoot.CFrame = CFrame.lookAt(currentRoot.Position, currentRoot.Position + look)
-        end
-    end)
-end
-
-UI_TABS.Movement:Toggle("Glide (планирование)", false, function(on)
-    if on then StartExtraFly("Glide") else StopExtraFly() end
-end)
-UI_TABS.Movement:Toggle("Jetpack (Space вверх)", false, function(on)
-    if on then StartExtraFly("Jetpack") else StopExtraFly() end
-end)
-UI_TABS.Movement:Toggle("Velocity Fly", false, function(on)
-    if on then StartExtraFly("Velocity") else StopExtraFly() end
-end)
-UI_TABS.Movement:Slider("Скорость дополнительных полётов", 10, 250, 60, function(v)
-    extraFlySpeed = v
-end)
-OnUnload(StopExtraFly)
-
--- CFrame Fly: BodyVelocity компенсирует гравитацию, а CFrame задаёт
--- точное положение и поворот персонажа по горизонтальному направлению камеры.
-local cframeFlySpeed, cframeFlyConn = 60, nil
-local cframeOldAutoRotate, cframeOldJumping = nil, nil
-local cframeFlyMover = nil
-local function StopCFrameFly()
-    antiTp.flyActive = flyEnabled or (extraFlyMode ~= nil)
-    if cframeFlyConn then
-        cframeFlyConn:Disconnect()
-        cframeFlyConn = nil
-    end
-    if cframeFlyMover then cframeFlyMover:Destroy() cframeFlyMover = nil end
-    local humanoid, root = GetHum(), GetRoot()
-    if humanoid then
-        if cframeOldAutoRotate ~= nil then humanoid.AutoRotate = cframeOldAutoRotate end
-        if cframeOldJumping ~= nil then
-            humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, cframeOldJumping)
-        end
-        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-    end
-    cframeOldAutoRotate, cframeOldJumping = nil, nil
-    if root then root.AssemblyLinearVelocity = Vector3.zero end
-end
-
-UI_TABS.Movement:Toggle("CFrame Fly (WASD + Space / Shift)", false, function(on)
-    StopCFrameFly()
-    if not on then return end
-
-    local humanoid, root = GetHum(), GetRoot()
-    if not (humanoid and root) then return end
-    cframeOldAutoRotate = humanoid.AutoRotate
-    cframeOldJumping = humanoid:GetStateEnabled(Enum.HumanoidStateType.Jumping)
-    humanoid.AutoRotate = false
-    humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
-    humanoid:ChangeState(Enum.HumanoidStateType.Physics)
-
-    cframeFlyMover = Instance.new("BodyVelocity")
-    cframeFlyMover.Name = "SiriusCFrameFlyVelocity"
-    cframeFlyMover.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-    cframeFlyMover.P = 1e5
-    cframeFlyMover.Velocity = Vector3.zero
-    cframeFlyMover.Parent = root
-    antiTp.flyActive = true
-
-    cframeFlyConn = RunService.RenderStepped:Connect(function(dt)
-        local h, currentRoot = GetHum(), GetRoot()
-        local camera = workspace.CurrentCamera
-        if not (h and currentRoot and camera and cframeFlyMover) then return end
-
-        local cameraLook = camera.CFrame.LookVector
-        local look = Vector3.new(cameraLook.X, 0, cameraLook.Z)
-        local right = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
-        if look.Magnitude > 0.001 then look = look.Unit end
-        if right.Magnitude > 0.001 then right = right.Unit end
-
-        local direction = Vector3.zero
-        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-            local md = h.MoveDirection
-            direction = Vector3.new(md.X, 0, md.Z)
-            if h.Jump then direction += Vector3.yAxis end
-        else
-            if UIS:IsKeyDown(Enum.KeyCode.W) then direction += look end
-            if UIS:IsKeyDown(Enum.KeyCode.S) then direction -= look end
-            if UIS:IsKeyDown(Enum.KeyCode.D) then direction += right end
-            if UIS:IsKeyDown(Enum.KeyCode.A) then direction -= right end
-            if UIS:IsKeyDown(Enum.KeyCode.Space) then direction += Vector3.yAxis end
-            if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then direction -= Vector3.yAxis end
-        end
-
-        local delta = Vector3.zero
-        if direction.Magnitude > 0.001 then
-            delta = direction.Unit * cframeFlySpeed * math.clamp(dt, 0, 0.05)
-        end
-        local newPosition = currentRoot.Position + delta
-        cframeFlyMover.Velocity = Vector3.zero
-        if look.Magnitude > 0.001 then
-            currentRoot.CFrame = CFrame.lookAt(newPosition, newPosition + look)
-        else
-            currentRoot.CFrame = CFrame.new(newPosition)
-        end
-        if h:GetState() ~= Enum.HumanoidStateType.Physics then
-            h:ChangeState(Enum.HumanoidStateType.Physics)
-        end
-    end)
-end)
-OnUnload(StopCFrameFly)
-UI_TABS.Movement:Slider("Скорость CFrame Fly", 10, 300, 60, function(v)
-    cframeFlySpeed = v
+flightToggle("Glide", "Glide (планирование)")
+flightToggle("Jetpack", "Jetpack (Space вверх)")
+flightToggle("Velocity", "Velocity Fly")
+UI_TABS.Movement:Slider("Скорость дополнительных полётов", 10, 250, 60, function(v) flight.speeds.Extra = v end)
+flightToggle("CFrame", "CFrame Fly (WASD + Space / Shift)")
+UI_TABS.Movement:Slider("Скорость CFrame Fly", 10, 300, 60, function(v) flight.speeds.CFrame = v end)
+OnUnload(function()
+    antiTp.enabled, flight.mode = false, nil
+    flightDetach()
+    antiTpClear()
+    motionRefresh()
+    MovementState.AcceptLocalTeleport = nil
 end)
 
 local origGravity = workspace.Gravity
@@ -10441,7 +10249,7 @@ UI_TABS.Movement:Toggle("Click TP (Ctrl + ЛКМ)", false, function(on)
         if gpe then return end
         if i.UserInputType == Enum.UserInputType.MouseButton1 and UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
             local r, m = GetRoot(), LocalPlayer:GetMouse()
-            if r and m.Hit then r.CFrame = CFrame.new(m.Hit.Position + Vector3.new(0, 3, 0)) end
+            if r and m.Hit then localTeleport(r, CFrame.new(m.Hit.Position + Vector3.new(0, 3, 0))) end
         end
     end)
 end)
@@ -10502,7 +10310,7 @@ UI_TABS.Movement:Button("Телепорт к игроку", function()
     local target = findPlayer(followName)
     local r = GetRoot()
     local tr = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-    if r and tr then r.CFrame = tr.CFrame * CFrame.new(0, 0, 3) else error("игрок не найден", 0) end
+    if r and tr then localTeleport(r, tr.CFrame * CFrame.new(0, 0, 3)) else error("игрок не найден", 0) end
 end)
 
 
@@ -10527,51 +10335,8 @@ UI_TABS.Movement:Slider("Множитель скорости", 1, 10, 1.5, funct
     speedHack.mult = v
 end, 1)
 
-local swimConn, swimBV
-local swimSpeed = 35
-local function stopSwimFly()
-    if swimConn then swimConn:Disconnect() swimConn = nil end
-    if swimBV then swimBV:Destroy() swimBV = nil end
-end
-UI_TABS.Movement:Toggle("Swim Fly (летать в воде/воздухе)", false, function(on)
-    stopSwimFly()
-    if not on then return end
-
-    swimConn = RunService.Heartbeat:Connect(function()
-        local h, r = GetHum(), GetRoot()
-        if not (h and r and h.Health > 0) then
-            if swimBV then swimBV:Destroy() swimBV = nil end
-            return
-        end
-
-        if not swimBV or swimBV.Parent ~= r then
-            if swimBV then swimBV:Destroy() end
-            swimBV = Instance.new("BodyVelocity")
-            swimBV.Name = "SiriusSwimFlyVelocity"
-            swimBV.MaxForce = Vector3.new(1e6, 1e6, 1e6)
-            swimBV.P = 1e4
-            swimBV.Velocity = Vector3.zero
-            swimBV.Parent = r
-        end
-
-        local cam = workspace.CurrentCamera
-        local direction = Vector3.zero
-        if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-            direction = h.MoveDirection
-            if h.Jump then direction += Vector3.yAxis end
-        elseif cam then
-            if UIS:IsKeyDown(Enum.KeyCode.W) then direction += cam.CFrame.LookVector end
-            if UIS:IsKeyDown(Enum.KeyCode.S) then direction -= cam.CFrame.LookVector end
-            if UIS:IsKeyDown(Enum.KeyCode.D) then direction += cam.CFrame.RightVector end
-            if UIS:IsKeyDown(Enum.KeyCode.A) then direction -= cam.CFrame.RightVector end
-            if UIS:IsKeyDown(Enum.KeyCode.Space) then direction += Vector3.yAxis end
-            if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then direction -= Vector3.yAxis end
-        end
-        swimBV.Velocity = direction.Magnitude > 0.01 and direction.Unit * swimSpeed or Vector3.zero
-    end)
-end)
-OnUnload(stopSwimFly)
-UI_TABS.Movement:Slider("Скорость Swim Fly", 10, 150, 35, function(v) swimSpeed = v end)
+flightToggle("Swim", "Swim Fly (летать в воде/воздухе)")
+UI_TABS.Movement:Slider("Скорость Swim Fly", 10, 150, 35, function(v) flight.speeds.Swim = v end)
 
 local longJumpConn
 local longJumpMultiplier = 1.6
@@ -10812,7 +10577,7 @@ end)
 UI_TABS.Movement:Button("↩ TP к маркеру", function()
     local r = GetRoot()
     if not (r and markers[markerName]) then error("маркер '" .. markerName .. "' не найден", 0) end
-    r.CFrame = markers[markerName]
+    localTeleport(r, markers[markerName])
 end)
 UI_TABS.Movement:Button("📋 Список маркеров", function()
     local names = {}
@@ -10872,11 +10637,11 @@ UI_TABS.Movement:Toggle("Warp Loop (туда и обратно)", false, functio
 
         if warpPhase == 0 then
             warpReturnCFrame = root.CFrame
-            root.CFrame = CFrame.new(warpTarget) * warpReturnCFrame.Rotation
+            localTeleport(root, CFrame.new(warpTarget) * warpReturnCFrame.Rotation)
             warpPhase = 1
         else
             if warpReturnCFrame then
-                root.CFrame = warpReturnCFrame
+                localTeleport(root, warpReturnCFrame)
             end
             warpReturnCFrame = nil
             warpPhase = 0
@@ -15404,10 +15169,13 @@ end
 MovementState.AccentState.updateAccentGradients = function(colorA, colorB, remove)
     local alpha = math.clamp(tonumber(Config.GradientOpacity) or 1, 0, 1)
     local transparency = NumberSequence.new(1 - alpha)
+    local colorSequence = not remove and ColorSequence.new(colorA, colorB) or nil
+    local seen = {}
     for i = #UILists.AccentObjects, 1, -1 do
         local inst = UILists.AccentObjects[i][1]
         if inst and inst.Parent then
-            if inst:IsA("GuiObject") then
+            if inst:IsA("GuiObject") and not seen[inst] then
+                seen[inst] = true
                 local grad = inst:FindFirstChild("SiriusAccentGradient")
                 if remove then
                     if grad then grad:Destroy() end
@@ -15417,8 +15185,8 @@ MovementState.AccentState.updateAccentGradients = function(colorA, colorB, remov
                         grad.Name = "SiriusAccentGradient"
                         grad.Parent = inst
                     end
-                    grad.Color = ColorSequence.new(colorA, colorB)
-                    grad.Transparency = transparency
+                    if grad.Color ~= colorSequence then grad.Color = colorSequence end
+                    if grad.Transparency ~= transparency then grad.Transparency = transparency end
                 end
             end
         else
@@ -21247,7 +21015,12 @@ MovementState.AccentState.refreshAccentMode()
 gradientConn = RunService.Heartbeat:Connect(function(dt)
     if MovementState.AccentState.accentMode == "rainbow" then
         MovementState.AccentState.gradientClock = MovementState.AccentState.gradientClock + (tonumber(dt) or 0) * (tonumber(MovementState.AccentState.gradientSpeed) or 1)
-        local hue = (MovementState.AccentState.gradientClock * 0.12) % 1
+        local state = MovementState.AccentState
+        state.rainbowElapsed = (state.rainbowElapsed or 0) + (tonumber(dt) or 0)
+        local interval = isMobile and 1/20 or 1/30
+        if state.rainbowElapsed < interval or not ScreenGui.Enabled then return end
+        state.rainbowElapsed = state.rainbowElapsed % interval
+        local hue = (state.gradientClock * 0.12) % 1
         MovementState.AccentState.updateAccentGradients(Color3.fromHSV(hue, 0.85, 1), Color3.fromHSV((hue + 0.22) % 1, 0.85, 1), false)
     end
 end)
