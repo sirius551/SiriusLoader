@@ -141,7 +141,7 @@ local Config = {
     MenuBlurDefaultsVersion = 3,
     WallHopRotationSmoothness = 0.5,
     JumpBehindMaxDistance = 10000,
-    ESPChamsStyle = "Glow + Fill",
+    ESPChamsStyle = "Glow",
     ESPBoxStyle = "Corners",
     ESPTracerOrigin = "Center",
     ESPVisualDefaultsVersion = 1,
@@ -5644,7 +5644,7 @@ local ESPLineThickness, ESPBoxThickness = 1.5, 1.5
 local ESPHealthThickness, ESPHeadOutlineThickness = 3, 1.5
 local ESPNameTextSize, ESPDistanceTextSize, ESPHealthTextSize = 13, 12, 10
 local ESPChamsFillTransparency, ESPChamsOutlineTransparency = 0.18, 0.02
-local ESPChamsStyle = "Glow + Fill"
+local ESPChamsStyle = "Glow"
 local ESPChamsFillEnabled, ESPChamsOutlineEnabled, ESPChamsGlowEnabled = true, true, true
 local ESPChamsThroughWalls, ESPChamsGlowIntensity = true, 0.6
 
@@ -11271,6 +11271,7 @@ end)()
 -- Локализация подписей для этого блока (предыдущая функция находится в отдельной области do...end)
 -- Все эффекты ниже клиентские. Для Drawing-оверлеев нужен executor с Drawing API.
 local VFX = {
+    ESPEnabled = false,
     Tracers = false, TracerOrigin = "Center", Boxes = false, BoxStyle = "Corners", Skeleton = false, Names = false,
     HealthBars = false, Distances = false, TeamColors = false,
     Chams = false, LocalAura = false, OrbitRing = false,
@@ -11466,6 +11467,7 @@ local function VFXCreatePlayerDrawings()
         healthBack = VFXDrawing("Line"),
         healthSegments = {},
         healthText = VFXDrawing("Text"),
+        chamsLines = {}, chamsGlowLines = {},
     }
     for index = 1, 12 do
         entry.boxLines[index] = VFXDrawing("Line")
@@ -11502,7 +11504,8 @@ local function VFXForEachEntryDrawing(e, callback)
     if not e then return end
     for key, obj in pairs(e) do
         if key == "boxLines" or key == "skeletonLines" or key == "healthSegments"
-            or key == "nameBack" or key == "distanceBack" then
+            or key == "nameBack" or key == "distanceBack"
+            or key == "chamsLines" or key == "chamsGlowLines" then
             for _, child in pairs(obj) do
                 callback(child)
             end
@@ -11526,7 +11529,226 @@ local function VFXRemoveEntry(e)
     end)
 end
 
+VFX.HideESP = function()
+    for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+end
+
+-- Use avatar geometry, not the aggregate model/hitbox. R6/R15 body
+-- scales (or head/root spacing on R6) allow legitimately rescaled avatars.
+local VFXBodyDimensions = {
+    Head = {2, 1, 1}, Torso = {2, 2, 1}, ["Left Arm"] = {1, 2, 1},
+    ["Right Arm"] = {1, 2, 1}, ["Left Leg"] = {1, 2, 1}, ["Right Leg"] = {1, 2, 1},
+    UpperTorso = {2.2, 1.6, 1.2}, LowerTorso = {2.2, 1.1, 1.2},
+    LeftUpperArm = {1, 1.3, 1}, RightUpperArm = {1, 1.3, 1},
+    LeftLowerArm = {1, 1.3, 1}, RightLowerArm = {1, 1.3, 1},
+    LeftHand = {1, 0.8, 1}, RightHand = {1, 0.8, 1},
+    LeftUpperLeg = {1.2, 1.6, 1.2}, RightUpperLeg = {1.2, 1.6, 1.2},
+    LeftLowerLeg = {1.2, 1.6, 1.2}, RightLowerLeg = {1.2, 1.6, 1.2},
+    LeftFoot = {1.2, 0.8, 1.6}, RightFoot = {1.2, 0.8, 1.6},
+}
+
+local function VFXAvatarBounds(char, root, head, hum)
+    local function readScale(name, fallback)
+        local value = hum:FindFirstChild(name)
+        if value and value:IsA("NumberValue") then
+            return math.clamp(value.Value, 0.25, 12)
+        end
+        return fallback
+    end
+    local spacing = math.clamp((head.Position - root.Position).Magnitude / 1.5, 0.5, 12)
+    local height = readScale("BodyHeightScale", spacing)
+    local width = readScale("BodyWidthScale", height)
+    local depth = readScale("BodyDepthScale", height)
+    local headScale = readScale("HeadScale", height)
+    local headSize
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    local pieces = {}
+    local bodyCount = 0
+    local function add(part, size)
+        table.insert(pieces, {cf = part.CFrame, size = size, accessory = part.Parent:IsA("Accessory")})
+        local half = size * 0.5
+        local rootCF, partCF = root.CFrame, part.CFrame
+        for _, x in ipairs({-1, 1}) do
+            for _, y in ipairs({-1, 1}) do
+                for _, z in ipairs({-1, 1}) do
+                    local point = rootCF:PointToObjectSpace(
+                        partCF:PointToWorldSpace(Vector3.new(x * half.X, y * half.Y, z * half.Z))
+                    )
+                    minX, minY, minZ = math.min(minX, point.X), math.min(minY, point.Y), math.min(minZ, point.Z)
+                    maxX, maxY, maxZ = math.max(maxX, point.X), math.max(maxY, point.Y), math.max(maxZ, point.Z)
+                end
+            end
+        end
+    end
+    local function safeAxis(actual, expected)
+        if actual > expected * 1.75 then return expected end
+        return math.max(0.05, actual)
+    end
+    for _, part in ipairs(char:GetChildren()) do
+        local dimensions = VFXBodyDimensions[part.Name]
+        if dimensions and part:IsA("BasePart") then
+            local sx, sy, sz = width, height, depth
+            if part == head then sx, sy, sz = headScale, headScale, headScale end
+            local size = Vector3.new(
+                safeAxis(part.Size.X, dimensions[1] * sx),
+                safeAxis(part.Size.Y, dimensions[2] * sy),
+                safeAxis(part.Size.Z, dimensions[3] * sz)
+            )
+            if part == head then headSize = size end
+            add(part, size)
+            bodyCount += 1
+        elseif part:IsA("Accessory") then
+            local handle = part:FindFirstChild("Handle")
+            if handle and handle:IsA("BasePart") and handle.Transparency < 1
+                and handle.Size.X <= 4.5 * width and handle.Size.Y <= 5 * height
+                and handle.Size.Z <= 4.5 * depth
+                and (handle.Position - root.Position).Magnitude <= 5.5 * math.max(height, width, depth) then
+                add(handle, handle.Size)
+            end
+        end
+    end
+    headSize = headSize or Vector3.new(2 * headScale, headScale, headScale)
+    if bodyCount < 3 then
+        -- Custom rigs get an avatar-sized fallback rather than a giant hitbox.
+        return root.CFrame, Vector3.new(4 * width, 5.5 * height, 2 * depth), headSize, pieces
+    end
+    local center = Vector3.new((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+    return root.CFrame * CFrame.new(center), Vector3.new(maxX - minX, maxY - minY, maxZ - minZ), headSize, pieces
+end
+
+-- Highlight has fixed thickness. The additional Drawing contour approximates
+-- the exterior of the projected body parts, only in through-wall mode.
+local function VFXCross(a, b, c)
+    return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)
+end
+
+local function VFXConvexHull(points)
+    table.sort(points, function(a, b)
+        return a.X == b.X and a.Y < b.Y or a.X < b.X
+    end)
+    local hull = {}
+    for _, point in ipairs(points) do
+        while #hull >= 2 and VFXCross(hull[#hull - 1], hull[#hull], point) <= 0 do
+            table.remove(hull)
+        end
+        table.insert(hull, point)
+    end
+    local lower = #hull
+    for index = #points - 1, 1, -1 do
+        local point = points[index]
+        while #hull > lower and VFXCross(hull[#hull - 1], hull[#hull], point) <= 0 do
+            table.remove(hull)
+        end
+        table.insert(hull, point)
+    end
+    table.remove(hull)
+    return hull
+end
+
+local function VFXChamsSegments(cam, pieces)
+    local polygons = {}
+    local accessoryCount = 0
+    for _, piece in ipairs(pieces) do
+        if piece.accessory then
+            accessoryCount += 1
+            if accessoryCount > 6 then continue end
+        end
+        local points, half = {}, piece.size * 0.5
+        for _, x in ipairs({-1, 1}) do
+            for _, y in ipairs({-1, 1}) do
+                for _, z in ipairs({-1, 1}) do
+                    local p = cam:WorldToViewportPoint(piece.cf:PointToWorldSpace(
+                        Vector3.new(x * half.X, y * half.Y, z * half.Z)
+                    ))
+                    if p.Z > 0.05 then table.insert(points, Vector2.new(p.X, p.Y)) end
+                end
+            end
+        end
+        if #points == 8 then
+            local hull = VFXConvexHull(points)
+            if #hull >= 3 then
+                local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+                for _, point in ipairs(hull) do
+                    x1, y1 = math.min(x1, point.X), math.min(y1, point.Y)
+                    x2, y2 = math.max(x2, point.X), math.max(y2, point.Y)
+                end
+                table.insert(polygons, {points = hull, x1 = x1, y1 = y1, x2 = x2, y2 = y2})
+            end
+        end
+    end
+    local segments = {}
+    for pi, polygon in ipairs(polygons) do
+        local points = polygon.points
+        for i, a in ipairs(points) do
+            local b = points[i % #points + 1]
+            local x1, y1 = math.min(a.X, b.X), math.min(a.Y, b.Y)
+            local x2, y2 = math.max(a.X, b.X), math.max(a.Y, b.Y)
+            local covered = {}
+            for qi, other in ipairs(polygons) do
+                -- Reject disjoint silhouettes before clipping against their edges.
+                if qi ~= pi and x2 >= other.x1 and x1 <= other.x2 and y2 >= other.y1 and y1 <= other.y2 then
+                    local lo, hi = 0, 1
+                    for j, p in ipairs(other.points) do
+                        local q = other.points[j % #other.points + 1]
+                        local fa, fb = VFXCross(p, q, a), VFXCross(p, q, b)
+                        local d = fb - fa
+                        if math.abs(d) < 0.00001 then
+                            local opposite = (q.X - p.X) * (b.X - a.X) + (q.Y - p.Y) * (b.Y - a.Y) < 0
+                            if fa < -0.01 or (fa <= 0.01 and not opposite) then lo, hi = 1, 0 break end
+                        else
+                            local t = (0.01 - fa) / d
+                            if d > 0 then lo = math.max(lo, t) else hi = math.min(hi, t) end
+                            if lo >= hi then break end
+                        end
+                    end
+                    if lo < hi then table.insert(covered, {lo, hi}) end
+                end
+            end
+            table.sort(covered, function(a, b) return a[1] < b[1] end)
+            local cursor = 0
+            local delta = b - a
+            local function emit(from, to)
+                if (to - from) * delta.Magnitude > 0.5 then
+                    table.insert(segments, {a + delta * from, a + delta * to})
+                end
+            end
+            for _, interval in ipairs(covered) do
+                emit(cursor, interval[1])
+                cursor = math.max(cursor, interval[2])
+            end
+            emit(cursor, 1)
+        end
+    end
+    return segments
+end
+
+local function VFXSetChamsLines(lines, segments, color, thickness, opacity, zIndex)
+    for index, segment in ipairs(segments) do
+        local line = lines[index]
+        if not line then
+            line = VFXDrawing("Line")
+            lines[index] = line
+        end
+        if line then
+            pcall(function()
+                line.From, line.To = segment[1], segment[2]
+                line.Color, line.Thickness = color, thickness
+                line.Transparency, line.Visible = opacity, opacity > 0
+            end)
+            pcall(function() line.ZIndex = zIndex end)
+        end
+    end
+    for index, line in pairs(lines) do
+        if index > #segments then line.Visible = false end
+    end
+end
+
 local function VFXUpdatePlayerOverlay()
+    if not VFX.ESPEnabled then
+        VFX.HideESP()
+        return
+    end
     -- Executor Drawing overlays render above CoreGui/ScreenGui, so DisplayOrder
     -- cannot make the menu cover them. Hide player overlays while the full menu
     -- is open; they automatically return after the close animation finishes.
@@ -11534,7 +11756,9 @@ local function VFXUpdatePlayerOverlay()
         for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
         return
     end
-    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances) then
+    local drawChamsContour = VFX.Chams and ESPChamsThroughWalls and ESPChamsStyle ~= "Flat"
+        and (ESPChamsOutlineEnabled or (ESPChamsStyle == "Glow" and ESPChamsGlowEnabled))
+    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances or drawChamsContour) then
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
     end
@@ -11590,14 +11814,13 @@ local function VFXUpdatePlayerOverlay()
                     e = VFXCreatePlayerDrawings()
                     VFXHighlights[player] = e
                 end
-                -- Project the full character bounds, including Accessory handles (hair/hats).
-                -- The old Head + HRP constants clipped tall hair above the ESP box.
+                -- Anatomical bounds ignore the root hitbox and non-avatar parts.
                 local minX, minY = math.huge, math.huge
                 local maxX, maxY = -math.huge, -math.huge
                 local projectedCorners = {}
-                local boundsOk, boundsCF, boundsSize = pcall(function()
-                    return char:GetBoundingBox()
-                end)
+                local boundsOk, boundsCF, boundsSize, safeHeadSize, bodyPieces =
+                    pcall(VFXAvatarBounds, char, root, head, hum)
+                safeHeadSize = boundsOk and safeHeadSize or Vector3.new(2, 1, 1)
                 if boundsOk and typeof(boundsCF) == "CFrame" and typeof(boundsSize) == "Vector3" then
                     local half = boundsSize * 0.5
                     local cornerIndex = 1
@@ -11623,8 +11846,7 @@ local function VFXUpdatePlayerOverlay()
                     and maxX > 0 and minX < viewport.X and maxY > 0 and minY < viewport.Y
                 local left, topY, right, bottomY
                 if intersectsViewport then
-                    -- Keep the un-clipped horizontal bounds so the 2D box can be
-                    -- recentered around the character even when it touches a screen edge.
+                    -- Preserve the actual posed body bounds even near screen edges.
                     left = minX
                     topY = math.clamp(minY, 0, viewport.Y)
                     right = maxX
@@ -11643,11 +11865,6 @@ local function VFXUpdatePlayerOverlay()
                     end
                 end
                 if left and right then
-                    if VFX.BoxStyle ~= "Box3D" then
-                        local projectedWidth = math.max(8, right - left)
-                        left = rootScreenPoint.X - projectedWidth * 0.5
-                        right = rootScreenPoint.X + projectedWidth * 0.5
-                    end
                     intersectsViewport = right > 0 and left < viewport.X
                         and bottomY > 0 and topY < viewport.Y
                 end
@@ -11672,6 +11889,16 @@ local function VFXUpdatePlayerOverlay()
                         or colors.Head or Color3.new(1, 1, 1)
                     local skeletonColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Skeleton or Color3.new(1, 1, 1)
+                    local glow = ESPChamsStyle == "Glow" and ESPChamsGlowEnabled
+                    local contourSegments = drawChamsContour and bodyPieces and bottomY - topY >= 10
+                        and VFXChamsSegments(cam, bodyPieces) or {}
+                    local chamsColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
+                        or (glow and colors.ChamsFill or colors.ChamsOutline) or Color3.new(1, 1, 1)
+                    local glowStrength = math.clamp(ESPChamsGlowIntensity, 0, 1)
+                    VFXSetChamsLines(e.chamsGlowLines, glow and glowStrength > 0 and contourSegments or {},
+                        chamsColor, 5 + glowStrength * 5, 0.2 + glowStrength * 0.25, 0)
+                    VFXSetChamsLines(e.chamsLines, contourSegments, chamsColor, glow and 3.5 or 3,
+                        glow and (0.65 + 0.35 * glowStrength) or (1 - ESPChamsOutlineTransparency), 1)
                     local h = math.max(8, bottomY - topY)
                     local w = math.max(8, right - left)
                     local centerX = rootScreenPoint.Z > 0 and rootScreenPoint.X or (left + right) * 0.5
@@ -11737,8 +11964,8 @@ local function VFXUpdatePlayerOverlay()
                         end
                     end
                     if e.head and headPos.Z > 0 then
-                        local headRight = cam:WorldToViewportPoint(head.Position + cam.CFrame.RightVector * (head.Size.X * 0.5))
-                        local headUp = cam:WorldToViewportPoint(head.Position + cam.CFrame.UpVector * (head.Size.Y * 0.5))
+                        local headRight = cam:WorldToViewportPoint(head.Position + cam.CFrame.RightVector * (safeHeadSize.X * 0.5))
+                        local headUp = cam:WorldToViewportPoint(head.Position + cam.CFrame.UpVector * (safeHeadSize.Y * 0.5))
                         local headCenter2D = Vector2.new(headPos.X, headPos.Y) + layoutOffset("head")
                         local headRadius = 4
                         if headRight.Z > 0 and headUp.Z > 0 then
@@ -12352,9 +12579,14 @@ end)()
         end
 
         local validChamsStyles = {
-            ["Glow + Fill"] = true, Glow = true, Classic = true, Outline = true, Flat = true,
+            Glow = true, Classic = true, Outline = true, Flat = true,
         }
-        ESPChamsStyle = validChamsStyles[Config.ESPChamsStyle] and Config.ESPChamsStyle or "Glow + Fill"
+        -- The overlapping Glow + Fill mode is retired; old presets become Glow.
+        ESPChamsStyle = validChamsStyles[Config.ESPChamsStyle] and Config.ESPChamsStyle or "Glow"
+        if Config.ESPChamsStyle ~= ESPChamsStyle then
+            Config.ESPChamsStyle = ESPChamsStyle
+            SaveConfig()
+        end
         ESPChamsFillEnabled = Config.ESPChamsFillEnabled ~= false
         ESPChamsOutlineEnabled = Config.ESPChamsOutlineEnabled ~= false
         ESPChamsGlowEnabled = Config.ESPChamsGlowEnabled ~= false
@@ -12463,6 +12695,17 @@ end)()
 
         UI_TABS.ESP:Section("ESP")
         UI_TABS.ESP:Label("Настройка отображения игроков. Дистанция показывается в studs.")
+        UI_TABS.ESP:Toggle(VisualText("Включить ESP", "Enable ESP"), false, function(on)
+            VFX.ESPEnabled = on
+            if not on then
+                VFX.HideESP()
+                if ESPDetectionState then table.clear(ESPDetectionState) end
+            end
+            -- Retain individual options; reapply them when the master is enabled.
+            if ESPApplyChams then
+                for _, player in ipairs(Players:GetPlayers()) do ESPApplyChams(player) end
+            end
+        end)
         UI_TABS.ESP:Toggle(VisualText("Без ограничения дистанции", "Unlimited ESP distance"), espUnlimitedDistance, function(on)
             espUnlimitedDistance = on
             Config.ESPUnlimitedDistance = on
@@ -12584,50 +12827,23 @@ end)()
             local activeColor = (marked or suspicious) and ESPColors.Suspect or ESPColors.ChamsFill
 
             local style = ESPChamsStyle
-            local useGlow = ESPChamsGlowEnabled and (style == "Glow" or style == "Glow + Fill")
-            local useFill = ESPChamsFillEnabled and style ~= "Outline" and style ~= "Glow"
+            local useGlow = ESPChamsGlowEnabled and style == "Glow"
+            local useFill = ESPChamsFillEnabled and (style == "Classic" or style == "Flat")
             local useOutline = ESPChamsOutlineEnabled and style ~= "Flat"
             local glowStrength = math.clamp(ESPChamsGlowIntensity, 0, 1)
             local highlight = layer.base
 
-            -- Keep the actual Adornee separate from its Highlight instance. Parenting
-            -- Highlight under Workspace is the stable path used by the previous version.
+            -- One Highlight per character: two overlapping Highlights compete
+            -- for the same silhouette and the faint glow could be lost entirely.
             highlight.Adornee = player.Character
             highlight.FillColor = activeColor
-            highlight.OutlineColor = ESPColors.ChamsOutline
+            highlight.OutlineColor = useGlow and activeColor
+                or ((marked or suspicious) and ESPColors.Suspect or ESPColors.ChamsOutline)
             highlight.FillTransparency = useFill and ESPChamsFillTransparency or 1
-            highlight.OutlineTransparency = useOutline
-                and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
+            highlight.OutlineTransparency = useGlow and (0.35 * (1 - glowStrength))
+                or (useOutline and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1)
             highlight.DepthMode = ESPChamsDepthMode()
-            highlight.Enabled = useFill or useOutline
-
-            -- Glow is a dedicated outline layer, not just a colour change on the
-            -- regular outline. It is allocated only once per player and enabled
-            -- only for Glow / Glow + Fill styles.
-            local glow = layer.glow
-            if useGlow then
-                if not glow or not glow.Parent then
-                    glow = Instance.new("Highlight")
-                    glow.Name = "SiriusLoader_ESPChamsGlow"
-                    glow.Enabled = false
-                    glow.Adornee = player.Character
-                    glow.FillTransparency = 1
-                    glow.OutlineColor = activeColor
-                    glow.OutlineTransparency = 1
-                    glow.DepthMode = ESPChamsDepthMode()
-                    glow.Parent = workspace
-                    layer.glow = glow
-                end
-                glow.Adornee = player.Character
-                glow.FillTransparency = 1
-                glow.OutlineColor = activeColor
-                glow.OutlineTransparency = math.clamp(0.76 - glowStrength * 0.48, 0.18, 0.76)
-                glow.DepthMode = ESPChamsDepthMode()
-                glow.Enabled = true
-            elseif glow then
-                pcall(function() glow:Destroy() end)
-                layer.glow = nil
-            end
+            highlight.Enabled = useFill or useOutline or useGlow
         end
 
         local function ESPRemoveChams(player)
@@ -12645,7 +12861,7 @@ end)()
         ESPApplyChams = function(player)
             if player == LocalPlayer then return end
             local character = player.Character
-            if not VFX.Chams or not character then
+            if not VFX.ESPEnabled or not VFX.Chams or not character then
                 ESPRemoveChams(player)
                 return
             end
@@ -12666,7 +12882,7 @@ end)()
                 or layer.base.Adornee ~= character or layer.base.Parent ~= workspace then
                 ESPRemoveChams(player)
                 -- Clear orphaned layers left by older executions before rebuilding
-                -- the pair managed by this ESP instance.
+                -- the Highlight managed by this ESP instance.
                 local legacyHighlightNames = {
                     SiriusLoader_ESPChams = true,
                     SiriusLoader_ESPChamsGlow = true,
@@ -12707,7 +12923,6 @@ end)()
         end)
 
         local chamsStyles = {
-            {id = "Glow + Fill", ru = "Свечение + заливка", en = "Glow + Fill"},
             {id = "Glow", ru = "Только свечение", en = "Glow only"},
             {id = "Classic", ru = "Классика", en = "Classic"},
             {id = "Outline", ru = "Только контур", en = "Outline only"},
@@ -12774,8 +12989,8 @@ end)()
         end, 2)
         chamsGlowSlider.OnRelease = SaveConfig
         UI_TABS.ESP:Label(VisualText(
-            "Заливка становится заметнее при меньшей прозрачности. Дополнительный слой Glow создаётся только для стилей со свечением.",
-            "Lower fill transparency makes chams more visible. The extra Glow layer is only allocated for glow styles."
+            "Свечение не использует заливку. Толстый контур поверх Highlight доступен при включённом режиме сквозь стены и Drawing API.",
+            "Glow never uses fill. A thicker contour over Highlight is available in through-wall mode with the Drawing API."
         ))
 
         -- The right-hand preview uses a real Roblox Bacon avatar in a ViewportFrame.
@@ -13132,11 +13347,11 @@ end)()
             previewChamsGlowFrame.Size = UDim2.fromOffset(boxWidth + 6, boxHeight + 6)
             previewChamsOutlineFrame.Position = UDim2.fromOffset(left, top)
             previewChamsOutlineFrame.Size = UDim2.fromOffset(boxWidth, boxHeight)
-            previewChamsGlowFrame.Visible = VFX.Chams and ESPChamsGlowEnabled
-                and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
+            previewChamsGlowFrame.Visible = VFX.Chams and ESPChamsGlowEnabled and ESPChamsStyle == "Glow"
+                and ESPChamsThroughWalls and ESPChamsGlowIntensity > 0
             previewChamsOutlineFrame.Visible = VFX.Chams and (
                 (ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat")
-                or (ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill"))
+                or (ESPChamsGlowEnabled and ESPChamsStyle == "Glow")
             )
             previewHealthBack.Size = UDim2.fromOffset(ESPHealthThickness, boxHeight)
             previewHealth.Size = UDim2.new(1, 0, 0.82, 0)
@@ -13535,16 +13750,18 @@ end)()
             previewTracer.BackgroundColor3 = previewColors.Tracer
             previewName.TextColor3 = previewColors.Name
             local previewOutline = ESPChamsOutlineEnabled and ESPChamsStyle ~= "Flat"
-            local previewGlow = ESPChamsGlowEnabled and (ESPChamsStyle == "Glow" or ESPChamsStyle == "Glow + Fill")
+            local previewGlow = ESPChamsGlowEnabled and ESPChamsStyle == "Glow"
             local previewOutlineColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsOutline
             local previewGlowColor = previewAsSuspect and ESPColors.Suspect or ESPColors.ChamsFill
-            previewChamsOutlineStroke.Color = previewOutlineColor
-            previewChamsOutlineStroke.Thickness = previewOutline and 2 or 1
-            previewChamsOutlineStroke.Transparency = previewOutline and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1
+            previewChamsOutlineStroke.Color = previewGlow and previewGlowColor or previewOutlineColor
+            previewChamsOutlineStroke.Thickness = ESPChamsThroughWalls and (previewGlow and 3.5 or 3) or 1
+            previewChamsOutlineStroke.Transparency = previewGlow and (0.35 * (1 - ESPChamsGlowIntensity))
+                or (previewOutline and math.clamp(ESPChamsOutlineTransparency, 0, 1) or 1)
             previewChamsGlowStroke.Color = previewGlowColor
-            previewChamsGlowStroke.Transparency = previewGlow and (0.88 - ESPChamsGlowIntensity * 0.30) or 1
+            previewChamsGlowStroke.Thickness = 5 + ESPChamsGlowIntensity * 5
+            previewChamsGlowStroke.Transparency = previewGlow and (0.8 - ESPChamsGlowIntensity * 0.25) or 1
             previewChamsOutlineFrame.Visible = VFX.Chams and (previewOutline or previewGlow)
-            previewChamsGlowFrame.Visible = VFX.Chams and previewGlow
+            previewChamsGlowFrame.Visible = VFX.Chams and previewGlow and ESPChamsThroughWalls and ESPChamsGlowIntensity > 0
         end
 
         UI_TABS.ESP:Toggle("Показать цвет подозрительного игрока (только пример)", false, function(on)
@@ -13856,6 +14073,8 @@ end)()
         local detectorRayParams = RaycastParams.new()
         detectorRayParams.FilterType = Enum.RaycastFilterType.Exclude
         detectorRayParams.IgnoreWater = true
+        -- Ignore noncollidable hitbox helpers when checking support and walls.
+        pcall(function() detectorRayParams.RespectCanCollide = true end)
 
         local function ESPFlag(data, key, now)
             data.flags[key] = now + 12
@@ -13929,9 +14148,22 @@ end)()
             local pingBad = ping == nil or ping > detectorOptions.TeleportMaxPing
             local lagInterval = dt > 0.62 or dt < 0.08
 
-            -- AFK detection must not depend on FloorMaterial: some games keep
-            -- idle/custom characters in the Air state and small replication jitter is normal.
-            local afk = not lagInterval
+            -- Replicated FloorMaterial can be Air even while a remote player
+            -- stands on a floor. Check physical support before calling them AFK.
+            local state = hum:GetState()
+            local grounded = hum.FloorMaterial ~= Enum.Material.Air
+            if not grounded and not lagInterval then
+                local head = char:FindFirstChild("Head")
+                local bodyScale = head and math.clamp((head.Position - pos).Magnitude / 1.5, 0.5, 6) or 1
+                local supportDistance = math.max(3.5 * bodyScale,
+                    math.min(hum.HipHeight, 4 * bodyScale) + math.min(root.Size.Y * 0.5, 1.5 * bodyScale) + 0.7)
+                detectorRayParams.FilterDescendantsInstances = {char, LocalPlayer.Character}
+                local support = workspace:Raycast(pos, Vector3.new(0, -supportDistance, 0), detectorRayParams)
+                grounded = support ~= nil and support.Instance ~= nil
+                    and (support.Instance:IsA("Terrain") or support.Instance.CanCollide)
+                    and support.Normal.Y > 0.25
+            end
+            local afk = not lagInterval and grounded
                 and hum.MoveDirection.Magnitude < 0.05
                 and horizontalSpeed < 4
                 and delta < 1.5
@@ -13976,7 +14208,6 @@ end)()
             end
 
             if not lagInterval then
-                local grounded = hum.FloorMaterial ~= Enum.Material.Air
                 local moving = hum.MoveDirection.Magnitude > 0.12 or horizontalSpeed > 3
                 local configuredWalkSpeed = math.max(tonumber(hum.WalkSpeed) or 16, 16)
                 -- A game's legitimate Sprint/Dash/Role speed is part of the baseline.
@@ -13996,7 +14227,6 @@ end)()
                     data.speedSamples = 0
                 end
 
-                local state = hum:GetState()
                 -- JumpPower/JumpHeight alone are game settings, not evidence of cheating.
                 -- Compare actual upward velocity against the humanoid's configured jump strength.
                 local configuredJumpPower = hum.UseJumpPower and (tonumber(hum.JumpPower) or 50) or 50
@@ -14026,17 +14256,23 @@ end)()
                     data.airJumpSamples = 0
                 end
 
-                local nativeFlyingState = state == Enum.HumanoidStateType.Flying
-                local flightExempt = nativeFlyingState
+                local flightExempt = hum.Sit or root.Anchored
+                    or state == Enum.HumanoidStateType.Swimming
+                    or state == Enum.HumanoidStateType.Climbing
+                    or state == Enum.HumanoidStateType.Seated
+                    or state == Enum.HumanoidStateType.Ragdoll
                     or (ESPHasLegitMovementOverride and ESPHasLegitMovementOverride(player, char, hum, "flight"))
-                if not flightExempt and hum.FloorMaterial == Enum.Material.Air
-                    and horizontalSpeed > 6 and velocity.Y > -2 and velocity.Y < 8 then
+                local unsupported = not grounded and not flightExempt
+                local observedVerticalSpeed = math.abs(pos.Y - (data.lastPos or pos).Y) / math.max(dt, 0.08)
+                local stationaryHover = math.abs(velocity.Y) <= 2 and observedVerticalSpeed <= 2.5
+                local movingHover = horizontalSpeed > 6 and velocity.Y > -2 and velocity.Y < 8
+                    and observedVerticalSpeed <= 10
+                if unsupported and (stationaryHover or movingHover) then
                     data.airHover += math.max(dt, 0)
                 else
                     data.airHover = math.max(0, data.airHover - math.max(dt, 0) * 1.5)
                 end
-                if not flightExempt and hum.FloorMaterial == Enum.Material.Air
-                    and velocity.Y > 12 and state ~= Enum.HumanoidStateType.Jumping then
+                if unsupported and velocity.Y > 12 and state ~= Enum.HumanoidStateType.Jumping then
                     data.airAscent += math.max(dt, 0)
                 else
                     data.airAscent = math.max(0, data.airAscent - math.max(dt, 0) * 1.5)
@@ -14104,6 +14340,9 @@ end)()
                 data.jumpSamples = 0
                 data.noclipSamples = 0
                 data.airJumpSamples = 0
+                data.airHover = 0
+                data.airAscent = 0
+                data.afkTime = 0
             end
 
             data.lastPos, data.lastTime = pos, now
@@ -14123,6 +14362,11 @@ end)()
             end
 
             detectorConn = RunService.Heartbeat:Connect(function(dt)
+                if not VFX.ESPEnabled then
+                    detectorAccumulator = 0
+                    if detectorStatus.Text ~= "ESP выключен" then detectorStatus.Text = "ESP выключен" end
+                    return
+                end
                 detectorAccumulator += math.min(dt or 0, 0.5)
                 if detectorAccumulator < 0.25 then return end
                 detectorAccumulator = 0
@@ -14149,7 +14393,7 @@ end)()
         UI_TABS.ESP:Toggle("Определять подозрительное движение", false, function(on)
             startESPDetector(on)
         end)
-        UI_TABS.ESP:Label("Проверяются Fly, скорость сверх WalkSpeed, прыжки, телепорт, флинг и noclip. Обычный Sprint/Dash и высокий JumpPower сами по себе не считаются читами.")
+        UI_TABS.ESP:Label("Проверяются Fly (включая неподвижное зависание), скорость сверх WalkSpeed, прыжки, телепорт, флинг и noclip. Обычный Sprint/Dash и высокий JumpPower сами по себе не считаются читами.")
         local speedThresholdSlider = UI_TABS.ESP:Slider("Порог скорости (studs/s)", 20, 60, detectorOptions.WalkSpeed, function(v)
             detectorOptions.WalkSpeed = v
         end)
@@ -14330,7 +14574,7 @@ end)()
         -- Mock-up toggles stay visible to demonstrate each ESP layer; the live ESP uses its own toggles.
         local chamsRangeAccumulator = 0
         local chamsRangeConn = RunService.Heartbeat:Connect(function(dt)
-            if not VFX.Chams then return end
+            if not VFX.ESPEnabled or not VFX.Chams then return end
             chamsRangeAccumulator += math.min(dt or 0, 0.5)
             if chamsRangeAccumulator < 0.2 then return end
             chamsRangeAccumulator = 0
