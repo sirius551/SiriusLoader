@@ -11306,6 +11306,7 @@ local VFXSkeletonR6Bones = {
 
 local VFXDrawings = {}
 local VFXHighlights = {}
+local VFXHealthMotion = setmetatable({}, {__mode = "k"})
 local VFXTracerFrames = {}
 local VFXTracerLayer
 local VFXMenuWasBlocking = false
@@ -11615,6 +11616,7 @@ local function VFXForEachEntryDrawing(e, callback)
 end
 
 local function VFXHideEntry(e)
+    if e then VFXHealthMotion[e] = nil end
     VFXForEachEntryDrawing(e, function(obj)
         pcall(function() obj.Visible = false; obj.Frame.Visible = false end)
     end)
@@ -11981,7 +11983,32 @@ local function VFXSetChamsLines(lines, segments, color, thickness, opacity, zInd
     end
 end
 
-local function VFXUpdatePlayerOverlay()
+-- Smooth only the displayed fill. The numeric HP is always the current value;
+-- visibility loss/respawn resets the interpolation so no old HP is replayed.
+local function VFXDisplayedHealth(entry, ratio, dt)
+    if not VFX.HealthBars or Config.MenuAnimation == "none" then
+        VFXHealthMotion[entry] = nil
+        return ratio
+    end
+    local mode = Config.MenuAnimationMode
+    local duration = (mode == "minimal" and 0.06 or mode == "snappy" and 0.10 or 0.16)
+        * (isMobile and 0.8 or 1)
+    local state = VFXHealthMotion[entry]
+    if not state then
+        VFXHealthMotion[entry] = {shown = ratio, target = ratio, start = ratio, elapsed = duration}
+        return ratio
+    end
+    if state.target ~= ratio then
+        state.start, state.target, state.elapsed = state.shown, ratio, 0
+    end
+    state.elapsed = math.min(duration, state.elapsed + math.clamp(tonumber(dt) or duration, 0, duration))
+    local progress = state.elapsed / duration
+    local eased = 1 - (1 - progress) ^ 3
+    state.shown = state.start + (state.target - state.start) * eased
+    return math.clamp(state.shown, 0, 1)
+end
+
+local function VFXUpdatePlayerOverlay(dt)
     if not VFX.ESPEnabled then
         VFX.HideESP()
         return
@@ -12230,7 +12257,8 @@ local function VFXUpdatePlayerOverlay()
                         )
                         e.name.Visible = VFX.Names
                     end
-                    local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    local actualRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    local ratio = VFXDisplayedHealth(e, actualRatio, dt)
                     local healthOffset = layoutOffset("health")
                     local healthThickness = ESPHealthThickness or 3
                     local healthX = x - healthThickness - 9 + healthOffset.X
@@ -12377,7 +12405,7 @@ end))
 
 -- Camera-priority updates keep tracer endpoints on the current pose at any FPS.
 local tracerRenderKey = "SiriusLoader_ESPTracers"
-RunService:BindToRenderStep(tracerRenderKey, Enum.RenderPriority.Camera.Value + 1, function()
+RunService:BindToRenderStep(tracerRenderKey, Enum.RenderPriority.Camera.Value + 1, function(dt)
     VFXSyncMenuVisibility()
     local ok, err = pcall(VFXUpdateTracers)
     if ok then
@@ -12389,7 +12417,7 @@ RunService:BindToRenderStep(tracerRenderKey, Enum.RenderPriority.Camera.Value + 
             VFXTracerErrorReported = true
         end
     end
-    local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay)
+    local overlayOk, overlayError = pcall(VFXUpdatePlayerOverlay, dt)
     if overlayOk then
         VFXOverlayErrorReported = false
     else
