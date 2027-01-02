@@ -74,7 +74,7 @@ do
         local ok, children = pcall(function() return root:GetChildren() end)
         if not ok or not children then return end
         for _, child in ipairs(children) do
-            if child.Name == "SiriusLoaderHub" then
+            if child.Name == "SiriusLoaderHub" or child.Name == "SiriusLoader_ESPTracers" then
                 pcall(function() child:Destroy() end)
             end
         end
@@ -11298,6 +11298,9 @@ local VFXSkeletonR6Bones = {
 
 local VFXDrawings = {}
 local VFXHighlights = {}
+local VFXTracerFrames = {}
+local VFXTracerLayer
+local VFXMenuWasBlocking = false
 -- Some executors expose Drawing only in their shared environment, while others
 -- expose it as a normal global. Resolve both without assuming getgenv exists.
 local VFXDrawingApi
@@ -11311,6 +11314,7 @@ local VFXGui = {}
 local VFXEffects = {}
 local VFXLastStep = 0
 local VFXOverlayErrorReported = false
+local VFXTracerErrorReported = false
 local VFXCharacterConn
 
 local function VFXDrawing(kind)
@@ -11460,7 +11464,6 @@ end
 -- Drawing overlay objects are allocated per player and reused.
 local function VFXCreatePlayerDrawings()
     local entry = {
-        tracer = VFXDrawing("Line"),
         boxLines = {},
         head = VFXDrawing("Circle"),
         skeletonLines = {},
@@ -11529,8 +11532,146 @@ local function VFXRemoveEntry(e)
     end)
 end
 
+-- Drawing is composited above normal Roblox UI. Tracers instead use a separate
+-- fullscreen ScreenGui below the hub, so menu/notification layers always win.
+function VFX.ShouldHideForMenu()
+    if ScreenGui and not ScreenGui.Enabled then return true end
+    if not MainFrame or not MainFrame.Visible then return false end
+    -- Keep ESP hidden during the whole collapse animation, not only until the
+    -- minimized boolean flips. A fully collapsed title bar may stay visible.
+    return not minimized or MainFrame.Size.Y.Offset > 44
+end
+
+function VFX.HideTracers()
+    if VFXGui.TracerScreen then VFXGui.TracerScreen.Enabled = false end
+    for _, frame in pairs(VFXTracerFrames) do frame.Visible = false end
+end
+
 VFX.HideESP = function()
+    VFX.HideTracers()
     for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+end
+
+local function VFXGetTracerLayer()
+    if VFXTracerLayer and VFXTracerLayer.Parent and VFXTracerLayer.Parent.Parent then return VFXTracerLayer end
+    if VFXGui.TracerScreen then pcall(function() VFXGui.TracerScreen:Destroy() end) end
+    table.clear(VFXTracerFrames)
+    local screen = Instance.new("ScreenGui")
+    screen.Name = "SiriusLoader_ESPTracers"
+    screen.ResetOnSpawn = false
+    screen.IgnoreGuiInset = true
+    pcall(function() screen.ScreenInsets = Enum.ScreenInsets.None end)
+    pcall(function() screen.ClipToDeviceSafeArea = false end)
+    screen.DisplayOrder = ScreenGui.DisplayOrder - 1
+    screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screen.Enabled = false
+    local layer = Instance.new("Frame")
+    layer.Name = "TracerLayer"
+    layer.BackgroundTransparency = 1
+    layer.BorderSizePixel = 0
+    layer.Size = UDim2.fromScale(1, 1)
+    layer.ClipsDescendants = true
+    layer.Active = false
+    layer.Parent = screen
+    local ok = pcall(function() screen.Parent = ScreenGui.Parent or PlayerGui end)
+    if not ok or not screen.Parent then screen.Parent = PlayerGui end
+    VFXGui.TracerScreen = screen
+    VFXTracerLayer = layer
+    return layer
+end
+
+-- Shared pixel-space line geometry for the live screen and ESP preview.
+function VFX.SetTracerLine(frame, from, to, thickness, color)
+    local delta = to - from
+    local length = delta.Magnitude
+    if length < 0.5 or length ~= length then
+        frame.Visible = false
+        return
+    end
+    local middle = (from + to) * 0.5
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.Position = UDim2.fromOffset(middle.X, middle.Y)
+    frame.Size = UDim2.fromOffset(length, math.max(0.5, thickness))
+    frame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+    frame.BackgroundColor3 = color
+    frame.Visible = true
+end
+
+local function VFXTracerOrigin(cam, viewport, localRoot)
+    local middle = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
+    local mode = VFX.TracerOrigin or "Center"
+    if mode == "Bottom" then
+        return Vector2.new(viewport.X * 0.5, viewport.Y)
+    elseif mode == "Character" and localRoot then
+        local point, onScreen = cam:WorldToViewportPoint(localRoot.Position)
+        if onScreen and point.Z > 0 then return Vector2.new(point.X, point.Y) end
+    elseif mode == "Cursor" and UIS.MouseEnabled then
+        local ok, point = pcall(function() return UIS:GetMouseLocation() end)
+        if ok and typeof(point) == "Vector2" and point.X >= 0 and point.X <= viewport.X
+            and point.Y >= 0 and point.Y <= viewport.Y then return point end
+    end
+    return middle
+end
+
+local function VFXUpdateTracers()
+    if not VFX.ESPEnabled or not VFX.Tracers or VFX.ShouldHideForMenu() then
+        if VFXGui.TracerScreen and VFXGui.TracerScreen.Enabled then VFX.HideTracers() end
+        return
+    end
+    local cam = workspace.CurrentCamera
+    if not cam then VFX.HideTracers() return end
+    local layer = VFXGetTracerLayer()
+    local viewport = cam.ViewportSize
+    local localRoot = GetRoot()
+    local origin = VFXTracerOrigin(cam, viewport, localRoot)
+    local layerOffset = layer.AbsolutePosition
+    local active = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local char = player.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                active[player] = true
+                local frame = VFXTracerFrames[player]
+                -- Torso coordinates track the visible body, not saved preview
+                -- offsets or a potentially displaced/oversized root hitbox.
+                local target = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
+                local point, onScreen = cam:WorldToViewportPoint(target.Position)
+                local distance = localRoot and (localRoot.Position - root.Position).Magnitude or math.huge
+                if onScreen and point.Z > 0 and distance >= ESPMinDistance and distance <= ESPMaxDistance then
+                    if not frame or not frame.Parent then
+                        frame = Instance.new("Frame")
+                        frame.Name = "Tracer_" .. tostring(player.UserId)
+                        frame.BorderSizePixel = 0
+                        frame.BackgroundTransparency = 0
+                        frame.Active = false
+                        frame.Visible = false
+                        frame.Parent = layer
+                        VFXTracerFrames[player] = frame
+                    end
+                    local suspicious = (ESPIsSuspect and ESPIsSuspect(player) or false)
+                        or (ESPIsManualMarked and ESPIsManualMarked(player) or false)
+                    local colors = ESPColors or {}
+                    local color = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
+                        or (VFX.TeamColors and VFXGetPlayerColor(player)) or colors.Tracer or Color3.new(1, 1, 1)
+                    VFX.SetTracerLine(frame, origin - layerOffset,
+                        Vector2.new(point.X, point.Y) - layerOffset, ESPLineThickness or 1.5, color)
+                elseif frame then
+                    frame.Visible = false
+                end
+            end
+        end
+    end
+    for player, frame in pairs(VFXTracerFrames) do
+        if not active[player] then
+            frame:Destroy()
+            VFXTracerFrames[player] = nil
+        end
+    end
+    -- Enable only after fresh coordinates have been written, avoiding a stale
+    -- frame flashing when the menu closes.
+    VFXGui.TracerScreen.Enabled = true
 end
 
 -- Use avatar geometry, not the aggregate model/hitbox. R6/R15 body
@@ -11749,16 +11890,14 @@ local function VFXUpdatePlayerOverlay()
         VFX.HideESP()
         return
     end
-    -- Executor Drawing overlays render above CoreGui/ScreenGui, so DisplayOrder
-    -- cannot make the menu cover them. Hide player overlays while the full menu
-    -- is open; they automatically return after the close animation finishes.
-    if MainFrame and MainFrame.Visible and not minimized then
-        for _, entry in pairs(VFXHighlights) do VFXHideEntry(entry) end
+    -- Existing Drawing-based boxes/skeletons also hide while the menu is visible.
+    if VFX.ShouldHideForMenu() then
+        VFX.HideESP()
         return
     end
     local drawChamsContour = VFX.Chams and ESPChamsThroughWalls and ESPChamsStyle ~= "Flat"
         and (ESPChamsOutlineEnabled or (ESPChamsStyle == "Glow" and ESPChamsGlowEnabled))
-    if not (VFX.Tracers or VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances or drawChamsContour) then
+    if not (VFX.Boxes or VFX.Skeleton or VFX.Names or VFX.HealthBars or VFX.Distances or drawChamsContour) then
         for _, e in pairs(VFXDrawings) do pcall(function() e.Visible = false end) end
         return
     end
@@ -11772,27 +11911,7 @@ local function VFXUpdatePlayerOverlay()
         return
     end
     local viewport = cam.ViewportSize
-    local center = Vector2.new(viewport.X / 2, viewport.Y)
     local localRoot = GetRoot()
-    local tracerOrigin = center
-    local tracerOriginMode = VFX.TracerOrigin or "Center"
-    if tracerOriginMode == "Center" then
-        tracerOrigin = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
-    elseif tracerOriginMode == "Character" and localRoot then
-        local localPoint = cam:WorldToViewportPoint(localRoot.Position)
-        if localPoint.Z > 0 then
-            tracerOrigin = Vector2.new(localPoint.X, localPoint.Y)
-        end
-    elseif tracerOriginMode == "Cursor" and UIS.MouseEnabled then
-        local cursorOk, cursorPosition = pcall(function()
-            return UIS:GetMouseLocation()
-        end)
-        if cursorOk and typeof(cursorPosition) == "Vector2"
-            and cursorPosition.X == cursorPosition.X and cursorPosition.Y == cursorPosition.Y
-            and math.abs(cursorPosition.X) < 100000 and math.abs(cursorPosition.Y) < 100000 then
-            tracerOrigin = cursorPosition
-        end
-    end
     local active = {}
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
@@ -11877,8 +11996,6 @@ local function VFXUpdatePlayerOverlay()
                     local suspicious = (ESPIsSuspect and ESPIsSuspect(player) or false) or manuallyMarked
                     local teamColor = VFX.TeamColors and VFXGetPlayerColor(player) or nil
                     local colors = ESPColors or {}
-                    local tracerColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
-                        or teamColor or colors.Tracer or Color3.new(1, 1, 1)
                     local boxColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
                         or teamColor or colors.Box or Color3.new(1, 1, 1)
                     local nameColor = suspicious and (colors.Suspect or Color3.fromRGB(255, 45, 65))
@@ -11911,13 +12028,6 @@ local function VFXUpdatePlayerOverlay()
                     local boxOffset = layoutOffset("box")
                     local boxBaseX, boxBaseY = left, topY
                     local x, y = boxBaseX + boxOffset.X, boxBaseY + boxOffset.Y
-                    if e.tracer then
-                        local tracerOffset = layoutOffset("tracer")
-                        e.tracer.From = tracerOrigin + tracerOffset
-                        e.tracer.To = Vector2.new(rootScreenPoint.X, rootScreenPoint.Y) + tracerOffset
-                        e.tracer.Color, e.tracer.Thickness = tracerColor, ESPLineThickness or 1.5
-                        e.tracer.Visible = VFX.Tracers
-                    end
                     local boxSegments = {}
                     local boxStyle = VFX.BoxStyle or "Corners"
                     if boxStyle == "Box3D" then
@@ -12191,7 +12301,36 @@ table.insert(VFXConns, RunService.RenderStepped:Connect(function(dt)
     end
 end))
 
+-- Hide Drawing overlays immediately on a visible/size change, before the
+-- throttled ESP update. Native tracers also stop in the render callback below.
+local function VFXSyncMenuVisibility()
+    local blocking = VFX.ShouldHideForMenu()
+    if blocking and not VFXMenuWasBlocking then VFX.HideESP() end
+    VFXMenuWasBlocking = blocking
+end
+table.insert(VFXConns, MainFrame:GetPropertyChangedSignal("Visible"):Connect(VFXSyncMenuVisibility))
+table.insert(VFXConns, MainFrame:GetPropertyChangedSignal("Size"):Connect(VFXSyncMenuVisibility))
+table.insert(VFXConns, ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(VFXSyncMenuVisibility))
+VFXSyncMenuVisibility()
+
+-- Camera-priority updates keep tracer endpoints on the current pose at any FPS.
+local tracerRenderKey = "SiriusLoader_ESPTracers"
+RunService:BindToRenderStep(tracerRenderKey, Enum.RenderPriority.Camera.Value + 1, function()
+    VFXSyncMenuVisibility()
+    local ok, err = pcall(VFXUpdateTracers)
+    if ok then
+        VFXTracerErrorReported = false
+    else
+        VFX.HideTracers()
+        if not VFXTracerErrorReported then
+            warn("[SiriusLoader ESP] Tracer update failed: " .. tostring(err))
+            VFXTracerErrorReported = true
+        end
+    end
+end)
+
 table.insert(VFXConns, RunService.RenderStepped:Connect(function()
+    VFXSyncMenuVisibility()
     local overlayInterval = isMobile and (1 / 30) or 0.025
     if tick() - VFXLastStep < overlayInterval then return end
     VFXLastStep = tick()
@@ -12446,6 +12585,10 @@ end)
 
 OnUnload(function()
     if VFXCharacterConn then VFXCharacterConn:Disconnect() VFXCharacterConn = nil end
+    pcall(function() RunService:UnbindFromRenderStep(tracerRenderKey) end)
+    VFX.HideTracers()
+    table.clear(VFXTracerFrames)
+    VFXTracerLayer = nil
     for _, c in ipairs(VFXConns) do pcall(function() c:Disconnect() end) end
     table.clear(VFXConns)
     VFXRemoveDrawings()
@@ -12501,7 +12644,12 @@ end)()
         VFX.TracerOrigin = Config.ESPTracerOrigin
         Config.ESPLayoutOffsets = type(Config.ESPLayoutOffsets) == "table" and Config.ESPLayoutOffsets or {}
         ESPLayoutOffsets = Config.ESPLayoutOffsets
-        for _, layoutKey in ipairs({"box", "name", "head", "health", "distance", "tracer"}) do
+        -- Old dragged tracer offsets detached both endpoints from their anchors.
+        if ESPLayoutOffsets.tracer ~= nil then
+            ESPLayoutOffsets.tracer = nil
+            SaveConfig()
+        end
+        for _, layoutKey in ipairs({"box", "name", "head", "health", "distance"}) do
             local offset = ESPLayoutOffsets[layoutKey]
             if type(offset) ~= "table" then offset = {}; ESPLayoutOffsets[layoutKey] = offset end
             offset.x = math.clamp(tonumber(offset.x) or 0, -2, 2)
@@ -12725,6 +12873,7 @@ end)()
         espDistanceRange.OnRelease = SaveConfig
         UI_TABS.ESP:Toggle(VisualText("Линии до игроков", "Player tracers"), false, function(on)
             VFX.Tracers = on
+            if not on then VFX.HideTracers() end
         end)
         local tracerOriginOptions = {
             {id = "Character", ru = "От персонажа", en = "From character"},
@@ -13120,13 +13269,14 @@ end)()
 
         local function makePreviewElement(key, className, props)
             props.Position = layoutPosition(key)
-            props.Active = true
+            props.Active = key ~= "tracer"
             props.Visible = false -- показываем ESP только после загрузки и проекции настоящего аватара
             props.ZIndex = 2
             local element = New(className, props, preview)
             element:SetAttribute("SiriusESPLayoutKey", key)
             previewElements[key] = element
             element.InputBegan:Connect(function(input)
+                if key == "tracer" then return end
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                     dragState = {
                         object = element,
@@ -13359,7 +13509,6 @@ end)()
             previewBoxStroke.Thickness = ESPBoxThickness
             previewName.TextSize = ESPNameTextSize
             previewDistance.TextSize = ESPDistanceTextSize
-            previewTracer.Size = UDim2.fromOffset(ESPLineThickness, math.max(8, previewTracer.AbsoluteSize.Y))
             previewName.Size = UDim2.fromOffset(math.max(112, ESPNameTextSize * 9), ESPNameTextSize + 10)
             previewDistance.Size = UDim2.fromOffset(math.max(92, ESPDistanceTextSize * 7), ESPDistanceTextSize + 9)
             previewHealthText.AnchorPoint = Vector2.new(0.5, 1)
@@ -13431,17 +13580,14 @@ end)()
                 previewSkeletonLines[index].Visible = false
             end
 
-            -- Tracer is translated as one connected line; both endpoints use pixel-space
-            -- coordinates from the same preview projection as the box and other widgets.
-            local groupOffset = previewLayoutOffset("box", boxWidth, boxHeight)
-            local tracerOffset = previewLayoutOffset("tracer", boxWidth, boxHeight) + groupOffset
-            -- The preview viewport contains only the target Bacon model, not the local
-            -- player's avatar. Character origin is therefore represented at its lower edge.
-            local tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y - 29)
-            local tracerOriginMode = VFX.TracerOrigin or "Center"
-            if tracerOriginMode == "Center" then
-                tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
-            elseif tracerOriginMode == "Cursor" then
+            -- Preview uses the same locked endpoints and pixel-space line helper.
+            -- The local avatar is absent from the preview; character origin is
+            -- represented at the bottom of its viewport.
+            local tracerMode = VFX.TracerOrigin or "Center"
+            local tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
+            if tracerMode == "Bottom" or tracerMode == "Character" then
+                tracerStart = Vector2.new(viewportSize.X * 0.5, viewportSize.Y)
+            elseif tracerMode == "Cursor" then
                 local cursorOk, cursorPoint = pcall(function()
                     return UIS:GetMouseLocation() - preview.AbsolutePosition
                 end)
@@ -13451,22 +13597,13 @@ end)()
                     tracerStart = cursorPoint
                 end
             end
-            local endPoint = Vector2.new(centerX, math.min(bottom + 3, viewportSize.Y - 26))
-            local startX, startY = tracerStart.X + tracerOffset.X, tracerStart.Y + tracerOffset.Y
-            local endX, endY = endPoint.X + tracerOffset.X, endPoint.Y + tracerOffset.Y
-            local dx, dy = endX - startX, endY - startY
-            local length = math.max(8, math.sqrt(dx * dx + dy * dy))
-            previewTracer.AnchorPoint = Vector2.new(0.5, 0.5)
-            previewTracer.Size = UDim2.fromOffset(ESPLineThickness, length)
-            previewTracer.Rotation = math.deg(math.atan2(-dx, dy))
-            local tracerX, tracerY = (startX + endX) * 0.5, (startY + endY) * 0.5
-            projectedBaseLayout.tracer = {
-                x = (tracerStart.X + endPoint.X) * 0.5,
-                y = (tracerStart.Y + endPoint.Y) * 0.5,
-            }
-            defaultLayout.tracer = {x = math.floor(projectedBaseLayout.tracer.x), y = math.floor(projectedBaseLayout.tracer.y)}
-            if not (dragState and dragState.key == "tracer") then
-                previewTracer.Position = UDim2.fromOffset(tracerX, tracerY)
+            local torsoPart = baconModel:FindFirstChild("UpperTorso", true)
+                or baconModel:FindFirstChild("Torso", true) or previewRootPart
+            local endPoint = torsoPart and projectPreviewPoint(torsoPart.Position, viewportSize) or previewRootPoint
+            if endPoint then
+                VFX.SetTracerLine(previewTracer, tracerStart, endPoint, ESPLineThickness, previewTracer.BackgroundColor3)
+            else
+                previewTracer.Visible = false
             end
 
             local lineThickness = math.max(1, ESPBoxThickness)
@@ -13512,7 +13649,7 @@ end)()
             end
 
             for _, element in pairs(previewElements) do
-                if element and element.Parent then element.Visible = true end
+                if element and element.Parent and element ~= previewTracer then element.Visible = true end
             end
         end
 
