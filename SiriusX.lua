@@ -1550,7 +1550,7 @@ end
 -- Экран загрузки убран: главное окно появляется сразу после построения вкладок.
 
 -- ==================== ГЛАВНОЕ ОКНО ====================
-local MainFrame = New("Frame", {
+local MainFrame = New(desktopBounds.compact and "CanvasGroup" or "Frame", {
     Name = "MainFrame", BackgroundColor3 = Theme.Background, AnchorPoint = Vector2.new(0.5, 0.5), -- [BG]
     Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.new(0, frameWidth, 0, 0),
     BackgroundTransparency = 1, ClipsDescendants = true, Visible = false,
@@ -1974,14 +1974,14 @@ if not dashboardMode then
     GlobalSearchUI.Results.BackgroundColor3 = Theme.Background
     GlobalSearchUI.Results.BackgroundTransparency = 0.04
     BindBg(GlobalSearchUI.Results, "BackgroundColor3", THEMES.dark.Background, THEMES.light.Background)
-    TitleLabel.Text = "SX"
-    TitleLabel.Size = UDim2.fromOffset(35, 40)
+    TitleLabel.Text = "SiriusX"
+    TitleLabel.Size = UDim2.fromOffset(68, bodyTop)
     TitleLabel.Position = UDim2.fromOffset(7, 0)
     SearchBox.Parent = TopBar
-    SearchBox.Position = UDim2.fromOffset(42, 7)
-    SearchBox.Size = UDim2.new(1, isMobile and -272 or -262, 0, 30)
+    SearchBox.Position = UDim2.fromOffset(78, 8)
+    SearchBox.Size = UDim2.new(1, -390, 0, 30)
     SearchBox.ZIndex = 5
-    SearchBox.PlaceholderText = VisualText("Поиск", "Search")
+    SearchBox.PlaceholderText = VisualText("Поиск по всем функциям", "Search all features")
     else
         matrix.Gap, matrix.HeaderHeight = 6, 28
     end
@@ -2019,7 +2019,7 @@ if not dashboardMode then
             -- Offscreen pages are not rendered or treated as visible by
             -- diagnostics/home; their controls and state remain intact.
             local inView = record.X + record.Width > left and record.X < right
-            local visible = showPages and record.Frame.Visible and not record.Collapsed and inView
+            local visible = showPages and record.Frame.Visible and (not record.Collapsed or record.Moving == true) and inView
             if record.Page.Visible ~= visible then record.Page.Visible = visible end
         end
     end
@@ -2033,12 +2033,12 @@ if not dashboardMode then
         if height <= 1 then height = math.max(1, frameHeight - 160) end
         matrix.ViewWidth, matrix.ViewHeight = width, height
         local x, y, columnWidth = 0, 0, 0
-        local order = {}
+        local order = {"Home"}
         for _, name in ipairs(UIState.TabOrder) do
             if name ~= "Home" and name ~= "Settings" then table.insert(order, name) end
         end
         table.insert(order, "Settings")
-        table.insert(order, "Home")
+        -- Home stays at the starting edge, including after a resize.
         for _, name in ipairs(desktopBounds.compact and order or UIState.TabOrder) do
             local record = matrix.Panels[name]
             if record then
@@ -2048,7 +2048,7 @@ if not dashboardMode then
                     local w = matrix.WidthFor(name, width)
                     local cap = math.max(matrix.HeaderHeight, height - 9)
                     local natural = math.ceil(record.Layout.AbsoluteContentSize.Y / scale) + matrix.HeaderHeight + 16
-                    local h = record.Collapsed and matrix.HeaderHeight or math.min(cap, math.max(82, natural))
+                    local h = record.Collapsed and not record.Moving and matrix.HeaderHeight or math.min(cap, math.max(82, natural))
                     if not desktopBounds.compact and not record.Collapsed then h = cap end
                     if y > 0 and (not desktopBounds.compact or columnWidth ~= w or y + h > cap) then
                         x, y = x + columnWidth + matrix.Gap, 0
@@ -2057,7 +2057,8 @@ if not dashboardMode then
                     record.X, record.Width = x, w
                     local position, size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
                     if record.Frame.Position ~= position then record.Frame.Position = position end
-                    if record.Frame.Size ~= size then record.Frame.Size = size end
+                    record.TargetSize = size
+                    if not record.Moving and record.Frame.Size ~= size then record.Frame.Size = size end
                     y = y + h + matrix.Gap
                 end
             end
@@ -2070,23 +2071,38 @@ if not dashboardMode then
         matrix.UpdatePages()
     end
 
-    function matrix.SetCollapsed(name, collapsed, persist)
+    function matrix.SetCollapsed(name, collapsed, persist, animate)
         local record = matrix.Panels[name]
         if not record then return end
         record.Collapsed = collapsed == true
         record.Mark.Text = record.Collapsed and "+" or "−"
         matrix.Collapsed[name] = record.Collapsed or nil
+        if record.Motion then record.Motion:Cancel() record.Motion = nil end
+        record.Moving = desktopBounds.compact and animate == true and matrix.Duration(1) > 0
         matrix.Sync()
+        if record.Moving and record.TargetSize then
+            local size = record.Collapsed and UDim2.fromOffset(record.Width, matrix.HeaderHeight) or record.TargetSize
+            local motion = Tween(record.Frame, matrix.Duration(0.18), {Size=size}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            record.Motion = motion
+            motion.Completed:Once(function(state)
+                if state ~= Enum.PlaybackState.Completed or record.Motion ~= motion or Unloading then return end
+                record.Motion, record.Moving = nil, false
+                matrix.Sync()
+            end)
+        else record.Moving = false end
         if persist then SaveConfig() end
     end
 
     function matrix.Focus(name)
+        if matrix.StopScroll then matrix.StopScroll() end
         local record = matrix.Panels[name]
         if not record then return end
-        if record.Collapsed then matrix.SetCollapsed(name, false, true) else matrix.Sync() end
+        if record.Collapsed or record.Moving then matrix.SetCollapsed(name, false, true) else matrix.Sync() end
         if not record.Frame.Visible then return end
         local left, right = board.CanvasPosition.X, board.CanvasPosition.X + matrix.ViewWidth
-        if record.X < left or record.X + record.Width > right then
+        if name == "Home" and desktopBounds.compact then
+            board.CanvasPosition = Vector2.zero
+        elseif record.X < left or record.X + record.Width > right then
             local maxX = math.max(0, matrix.CanvasWidth - matrix.ViewWidth)
             board.CanvasPosition = Vector2.new(math.clamp(record.X, 0, maxX), 0)
         end
@@ -2149,28 +2165,81 @@ if not dashboardMode then
         mark.Text = collapsed and "+" or "−"
         header.MouseButton1Click:Connect(function()
             if UILists.FeatureUX then UILists.FeatureUX.HideTooltip() end
-            matrix.SetCollapsed(name, not record.Collapsed, true)
+            matrix.SetCollapsed(name, not record.Collapsed, true, true)
         end)
     end
 
-    local function tool(label, offset, action)
-        local button = New("TextButton", {Text = label, Font = Enum.Font.GothamBold, TextSize = 15,
-            Position = UDim2.new(1, offset, 0, 7), Size = UDim2.fromOffset(26, 30),
-            BackgroundColor3 = Theme.Element, TextColor3 = Theme.Text, BorderSizePixel = 0, ZIndex = 5}, TopBar)
-        button.MouseButton1Click:Connect(action)
+    function matrix.Duration(seconds)
+        if Config.MenuAnimation == "none" then return 0 end
+        return seconds * (Config.MenuAnimationMode == "minimal" and 0.4 or Config.MenuAnimationMode == "snappy" and 0.68 or 1)
     end
-    local function step(direction)
-        SearchBox.Text = ""
-        matrix.Sync()
-        local target = board.CanvasPosition.X + direction * math.max(1, matrix.ViewWidth - 28)
-        board.CanvasPosition = Vector2.new(math.clamp(target, 0, math.max(0, matrix.CanvasWidth - matrix.ViewWidth)), 0)
-        matrix.UpdatePages()
-    end
+
     if desktopBounds.compact then
-    tool("‹", isMobile and -226 or -216, function() step(-1) end)
-    tool("›", isMobile and -198 or -188, function() step(1) end)
-    tool("⌂", isMobile and -170 or -160, function() matrix.Open("Home") end)
-    tool("⚙", isMobile and -142 or -132, function() matrix.Open("Settings") end)
+        local help = New("TextLabel", {
+            Name = "MatrixHelp", BackgroundColor3 = Theme.Top, TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamMedium, TextSize = 12, TextWrapped = true, BorderSizePixel = 0,
+            TextXAlignment = Enum.TextXAlignment.Left, Visible = false, ZIndex = 80,
+            Position = UDim2.fromOffset(4, bodyTop + 4), Size = UDim2.new(1,-8,0,128),
+            Text = VisualText("‹  ›   Листай категории. Нажми на заголовок, чтобы свернуть панель.\nНажми на название функции, чтобы переключить её. Цветной текст означает, что она включена.\nКнопка … или ПКМ открывает бинды и избранное.\nНажми ? ещё раз, чтобы закрыть подсказку.",
+                "‹  ›   Browse categories. Click a header to collapse its panel.\nClick a feature to toggle it. Colored text means it is on.\nUse … or right-click for keybinds and favorites.\nPress ? again to dismiss this guide."),
+        }, MainFrame)
+        New("UIPadding", {PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)}, help)
+        local function tool(action)
+            local button = New("TextButton", {Text = "", Font = Enum.Font.GothamMedium, TextSize = 12,
+                BackgroundColor3 = Theme.Element, TextColor3 = Theme.Text, BorderSizePixel = 0, ZIndex = 5}, TopBar)
+            Round(button, 3)
+            button.MouseButton1Click:Connect(action)
+            return button
+        end
+        local function stopScroll()
+            if matrix.Scroll then matrix.Scroll:Cancel() matrix.Scroll = nil end
+        end
+        matrix.StopScroll = stopScroll
+        local function step(direction)
+            help.Visible = false
+            SearchBox.Text = ""
+            matrix.Sync()
+            stopScroll()
+            local target = board.CanvasPosition.X + direction * math.max(1, matrix.ViewWidth - 28)
+            local position = Vector2.new(math.clamp(target, 0, math.max(0, matrix.CanvasWidth - matrix.ViewWidth)), 0)
+            if matrix.Duration(1) == 0 then board.CanvasPosition = position
+            else matrix.Scroll = Tween(board, matrix.Duration(0.24), {CanvasPosition = position}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out) end
+        end
+        local left = tool(function() step(-1) end)
+        local right = tool(function() step(1) end)
+        local home = tool(function() help.Visible=false matrix.Open("Home") end)
+        local settings = tool(function() help.Visible=false matrix.Open("Settings") end)
+        local guide = tool(function() help.Visible = not help.Visible end)
+        local function layoutBar()
+            local w = MainFrame.Size.X.Offset
+            local wide = w >= 680
+            local narrow = w < 430
+            local x = isMobile and -118 or -100
+            local function place(button, label, width)
+                x = x - width - 4
+                button.Text = label
+                button.Size = UDim2.fromOffset(width, 30)
+                button.Position = UDim2.new(1, x, 0, 8)
+            end
+            place(guide, "?", 26)
+            place(settings, wide and VisualText("Настройки","Settings") or "⚙", wide and 90 or 26)
+            place(home, wide and VisualText("Главная","Home") or "⌂", wide and 74 or 26)
+            place(right, wide and VisualText("Вперёд ›","Next ›") or "›", wide and 74 or 26)
+            place(left, wide and VisualText("‹ Назад","‹ Back") or "‹", wide and 68 or 26)
+            local inset = narrow and 38 or 0
+            SearchBox.Parent = narrow and Body or TopBar
+            SearchBox.Position = UDim2.fromOffset(narrow and 0 or 78, narrow and 3 or 8)
+            SearchBox.Size = UDim2.new(1, narrow and 0 or x - 86, 0, 30)
+            Content.Position = UDim2.fromOffset(0, 3 + inset)
+            Content.Size = UDim2.new(1, 0, 1, -3 - inset)
+            help.Size = UDim2.fromOffset(math.min(530, w - 8), narrow and 172 or 130)
+        end
+        layoutBar()
+        Add(MainFrame:GetPropertyChangedSignal("Size"):Connect(layoutBar))
+        Add(SearchBox.Focused:Connect(function() help.Visible = false end))
+        Add(MainFrame:GetPropertyChangedSignal("Visible"):Connect(function() help.Visible = false end))
+        Add(board.InputBegan:Connect(stopScroll))
+        OnUnload(stopScroll)
     end
     Add(board:GetPropertyChangedSignal("AbsoluteSize"):Connect(matrix.Queue))
     Add(board:GetPropertyChangedSignal("CanvasPosition"):Connect(matrix.UpdatePages))
@@ -4105,6 +4174,31 @@ local function CreateTab(name, icon)
                     return
                 end
 
+                if desktopBounds.compact then
+                    local scale = math.max(0.01, MainScale.Scale)
+                    local start = content.Visible and content.AbsoluteSize.Y / scale or 0
+                    local duration = animate and UILists.Matrix.Duration(0.18) or 0
+                    local function finish()
+                        if Unloading or generation ~= collapseState.Generation or not content.Parent then return end
+                        collapseState.Tween = nil
+                        content.Visible = not collapseState.Collapsed
+                        content.Size = UDim2.new(1,0,0,0)
+                        content.AutomaticSize = collapseState.Collapsed and Enum.AutomaticSize.None or Enum.AutomaticSize.Y
+                    end
+                    if duration == 0 then finish() return end
+                    content.AutomaticSize = Enum.AutomaticSize.None
+                    content.Size = UDim2.new(1,0,0,start)
+                    content.Visible = true
+                    task.defer(function()
+                        if Unloading or generation ~= collapseState.Generation or not content.Parent then return end
+                        local goal = collapseState.Collapsed and 0 or contentLayout.AbsoluteContentSize.Y / scale
+                        collapseState.Tween = Tween(content, duration, {Size=UDim2.new(1,0,0,goal)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+                        collapseState.Tween.Completed:Once(function(state)
+                            if state == Enum.PlaybackState.Completed then finish() end
+                        end)
+                    end)
+                    return
+                end
                 if collapseState.Collapsed then
                     local currentHeight = math.max(content.AbsoluteSize.Y, contentLayout.AbsoluteContentSize.Y)
                     content.AutomaticSize = Enum.AutomaticSize.None
@@ -4614,10 +4708,22 @@ local function CreateTab(name, icon)
             local more = New("TextButton", {Text = "…", Font = Enum.Font.GothamBold, TextSize = 13,
                 TextColor3 = Theme.SubText, BackgroundTransparency = 1, Position = UDim2.new(1,-24,0,0),
                 Size = UDim2.fromOffset(24, toggleHeight), ZIndex = 6}, f)
+            f.ClipsDescendants = true
+            local expanded, resizing = false, nil
             local function details()
-                toolsRow.Visible = not toolsRow.Visible
-                more.Text = toolsRow.Visible and "−" or "…"
-                f.Size = UDim2.new(1,0,0,toggleHeight + (toolsRow.Visible and 26 or 0))
+                expanded = not expanded
+                if resizing then resizing:Cancel() resizing = nil end
+                more.Text = expanded and "−" or "…"
+                local size = UDim2.new(1,0,0,toggleHeight + (expanded and 26 or 0))
+                local duration = UILists.Matrix.Duration(0.15)
+                if duration == 0 then f.Size = size toolsRow.Visible = expanded return end
+                toolsRow.Visible = true
+                resizing = Tween(f, duration, {Size=size}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+                resizing.Completed:Once(function(state)
+                    if state ~= Enum.PlaybackState.Completed or Unloading or not f.Parent then return end
+                    toolsRow.Visible = expanded
+                    resizing = nil
+                end)
             end
             more.MouseButton1Click:Connect(details)
             f.MouseButton2Click:Connect(details)
@@ -5872,6 +5978,39 @@ local function SetVisible(v)
     local targetHeight = minimized and 38 or frameHeight
     SetMenuBlur(v)
 
+    if desktopBounds.compact then
+        local matrix = UILists.Matrix
+        if not v and ActiveSliderDrag and ActiveSliderDrag.Release then pcall(ActiveSliderDrag.Release) end
+        if matrix.Fade then matrix.Fade:Cancel() matrix.Fade = nil end
+        if matrix.Shift then matrix.Shift:Cancel() matrix.Shift = nil end
+        if matrix.Minimize then matrix.Minimize:Cancel() matrix.Minimize = nil end
+        UILists.FeatureUX.HideTooltip()
+        uiVisible = v
+        MainFrame.Size = UDim2.fromOffset(frameWidth, minimized and bodyTop or frameHeight)
+        MainScale.Scale = Config.Scale
+        local duration = matrix.Duration(v and 0.23 or 0.16)
+        local offset = mode == "fade" and 0 or (mode == "slide" and 18 or 9)
+        local target = UDim2.fromOffset(0, bodyTop + (v and 0 or offset))
+        if not MainFrame.Visible then
+            MainFrame.GroupTransparency = 1
+            Body.Position = UDim2.fromOffset(0, bodyTop + offset)
+        end
+        MainFrame.Visible = true
+        Body.Visible = not minimized
+        local function finish()
+            if token ~= menuAnimationToken or Unloading or not MainFrame.Parent then return end
+            MainFrame.Visible = v
+            MainFrame.GroupTransparency = v and 0 or 1
+            matrix.Fade, matrix.Shift = nil, nil
+        end
+        if duration == 0 then Body.Position = target finish() return end
+        matrix.Shift = Tween(Body, duration, {Position = target}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        matrix.Fade = Tween(MainFrame, duration, {GroupTransparency = v and 0 or 1},
+            Enum.EasingStyle.Quad, v and Enum.EasingDirection.Out or Enum.EasingDirection.In)
+        matrix.Fade.Completed:Once(finish)
+        return
+    end
+
     if v then
         uiVisible = true
         MainFrame.Visible = true
@@ -6018,6 +6157,22 @@ MinBtn.MouseButton1Click:Connect(function()
     local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     MinBtn.Text = minimized and "+" or "–"
+    if desktopBounds.compact then
+        local matrix = UILists.Matrix
+        if matrix.Minimize then matrix.Minimize:Cancel() end
+        Body.Visible = true
+        local size = UDim2.fromOffset(frameWidth, minimized and bodyTop or frameHeight)
+        local function finish(state)
+            if state == Enum.PlaybackState.Completed and token == minimizeToken and MainFrame.Parent then
+                Body.Visible = not minimized
+                matrix.Minimize = nil
+            end
+        end
+        if matrix.Duration(1) == 0 then MainFrame.Size = size finish(Enum.PlaybackState.Completed) return end
+        matrix.Minimize = Tween(MainFrame, matrix.Duration(0.19), {Size = size}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        matrix.Minimize.Completed:Once(finish)
+        return
+    end
     if minimized then
         Body.Visible = false
         Tween(Body, 0.22 * profileSpeed, {Position = UDim2.new(0, 0, 0, 54)}, profileEase, Enum.EasingDirection.In)
@@ -23656,7 +23811,7 @@ TitleLabel.MouseButton1Click:Connect(function()
     task.delay(10, function()
         if thisClickToken == _eggClickToken and not _eggDone then
             _eggClicks = 0
-            if TitleLabel.Parent then TitleLabel.Text = "SiriusX  |  " .. Author end
+            if TitleLabel.Parent then TitleLabel.Text = desktopBounds.compact and "SiriusX" or ("SiriusX  |  " .. Author) end
         end
     end)
     if _eggClicks >= 10 then
@@ -23669,7 +23824,7 @@ TitleLabel.MouseButton1Click:Connect(function()
             TitleLabel.Text = "💀 ты нашёл пасхалку"
             task.wait(1.2)
             if not TitleLabel.Parent then return end
-            TitleLabel.Text = "SiriusX  |  " .. Author
+            TitleLabel.Text = desktopBounds.compact and "SiriusX" or ("SiriusX  |  " .. Author)
             RunOwOEgg()
             task.wait(1)
             _eggDone = false
@@ -24108,6 +24263,7 @@ local function PlayInitialMenuEntrance()
     if not ScreenGui.Parent or not MainFrame.Parent then return end
     if initialEntranceSkipped or uiVisible then return end
     initialEntranceStarted = true
+    if desktopBounds.compact then SetVisible(true) return end
 
     local restingPosition = MainFrame.Position
     local originalTopTransparency = TopBar.BackgroundTransparency
@@ -24303,16 +24459,7 @@ local function PlayInitialMenuEntrance()
     ClampFrameToScreen(MainFrame)
 end
 
-if desktopBounds.compact then
-    local first = "Settings"
-    for _, name in ipairs(UIState.TabOrder) do
-        if name ~= "Home" and name ~= "Settings" and not Config.MatrixHiddenTabs[name] then first = name break end
-    end
-    UIState.ActiveTab = first
-    UILists.Matrix.Sync()
-else
-    SelectTab("Home")
-end
+SelectTab("Home")
 task.defer(function()
     if Sidebar and Sidebar.Parent then
         Sidebar.CanvasPosition = Vector2.zero
