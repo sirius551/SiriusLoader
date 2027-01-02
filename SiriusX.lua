@@ -426,11 +426,16 @@ for bindId, keyName in pairs(Config.Binds) do
         Config.BindModes[bindId] = "Press"
     end
 end
-if tonumber(Config.InterfaceStyleVersion) ~= 4 then
-    Config.InterfaceStyle = "dashboard"
-    Config.InterfaceStyleVersion = 4
+if Config.InterfaceStyle == "classic" then
+    Config.InterfaceStyle = "matrix"
+    Config.__SiriusPersistMigration = true
 end
-Config.InterfaceStyle = Config.InterfaceStyle == "classic" and "classic" or "dashboard"
+if tonumber(Config.InterfaceStyleVersion) ~= 5 then
+    Config.InterfaceStyleVersion = 5
+    Config.__SiriusPersistMigration = true
+end
+Config.InterfaceStyle = Config.InterfaceStyle == "matrix" and "matrix" or "dashboard"
+Config.MatrixCollapsed = type(Config.MatrixCollapsed) == "table" and Config.MatrixCollapsed or {}
 Config.MenuAnimationMode = (Config.MenuAnimationMode == "snappy" or Config.MenuAnimationMode == "minimal") and Config.MenuAnimationMode or "smooth"
 Config.MenuBlurEnabled = Config.MenuBlurEnabled ~= false
 Config.MenuBlurSize = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56)
@@ -446,7 +451,7 @@ local validMenuAnimations = {book = true, zoom = true, slide = true, fade = true
 if not validMenuAnimations[Config.MenuAnimation] then Config.MenuAnimation = "book" end
 local dashboardMode = Config.InterfaceStyle == "dashboard"
 local desktopBounds = {
-    maxWidth = math.min(1100, math.max(420, bootViewport.X - 24)),
+    maxWidth = math.min(dashboardMode and 1100 or 1600, math.max(420, bootViewport.X - 24)),
     maxHeight = math.min(900, math.max(340, bootViewport.Y - 76)),
     scaleLimit = 1.4,
 }
@@ -462,6 +467,9 @@ else
     if dashboardMode then
         frameWidth = math.min(math.max(frameWidth, math.min(920, desktopBounds.maxWidth)), desktopBounds.maxWidth)
         frameHeight = math.min(math.max(frameHeight, math.min(610, desktopBounds.maxHeight)), desktopBounds.maxHeight)
+    else
+        frameWidth = math.min(math.max(frameWidth, math.min(1240, desktopBounds.maxWidth)), desktopBounds.maxWidth)
+        frameHeight = math.min(math.max(frameHeight, math.min(620, desktopBounds.maxHeight)), desktopBounds.maxHeight)
     end
     -- Масштаб ограничен размерами экрана, чтобы окно не уходило за его края.
     local scaleByWidth = (bootViewport.X - 16) / math.max(frameWidth, 1)
@@ -568,11 +576,11 @@ local function LocalizeText(value)
         ["Стиль интерфейса"] = "Interface style",
         ["Выбери оформление меню. Стиль сохранится и применится после перезапуска скрипта."] = "Choose a menu layout. It will be saved and applied after restarting the script.",
         ["Dashboard · карточки и боковая навигация"] = "Dashboard · cards and sidebar navigation",
-        ["Classic · прежний компактный вид"] = "Classic · previous compact layout",
+        ["Matrix · компактные панели"] = "Matrix · compact panels",
         ["Выбранный стиль: Dashboard · нужен перезапуск"] = "Selected style: Dashboard · restart required",
-        ["Выбранный стиль: Classic · нужен перезапуск"] = "Selected style: Classic · restart required",
+        ["Выбранный стиль: Matrix · нужен перезапуск"] = "Selected style: Matrix · restart required",
         ["Текущий стиль: Dashboard"] = "Current style: Dashboard",
-        ["Текущий стиль: Classic"] = "Current style: Classic",
+        ["Текущий стиль: Matrix"] = "Current style: Matrix",
         ["Режим анимаций"] = "Animation mode",
         ["Профиль анимаций"] = "Animation profile",
         ["Анимация меню"] = "Menu animation",
@@ -951,11 +959,11 @@ end
 
 local Theme = {
     Accent = Color3.fromRGB(Config.Accent[1], Config.Accent[2], Config.Accent[3]),
-    Background = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(18, 21, 29),
-    Top = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(25, 29, 39),
-    Sidebar = dashboardMode and Color3.fromRGB(10, 12, 17) or Color3.fromRGB(20, 24, 33),
-    Element = dashboardMode and Color3.fromRGB(23, 25, 32) or Color3.fromRGB(31, 36, 48),
-    ElementHover = dashboardMode and Color3.fromRGB(34, 37, 46) or Color3.fromRGB(43, 50, 65),
+    Background = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(19, 23, 27),
+    Top = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(31, 36, 42),
+    Sidebar = dashboardMode and Color3.fromRGB(10, 12, 17) or Color3.fromRGB(16, 20, 24),
+    Element = dashboardMode and Color3.fromRGB(23, 25, 32) or Color3.fromRGB(34, 39, 45),
+    ElementHover = dashboardMode and Color3.fromRGB(34, 37, 46) or Color3.fromRGB(46, 54, 61),
     Text = dashboardMode and Color3.fromRGB(239, 241, 246) or Color3.fromRGB(239, 242, 248),
     SubText = dashboardMode and Color3.fromRGB(154, 160, 172) or Color3.fromRGB(157, 166, 183),
 }
@@ -1216,7 +1224,11 @@ local function New(class, props, parent, rawText)
     return o
 end
 
-local function Round(o, r) return New("UICorner", {CornerRadius = UDim.new(0, r or 6)}, o) end
+local function Round(o, r)
+    local radius = r or 6
+    if not dashboardMode and (o.Name == "MainFrame" or o:FindFirstAncestor("MainFrame")) then radius = math.min(radius, 3) end
+    return New("UICorner", {CornerRadius = UDim.new(0, radius)}, o)
+end
 
 local function Tween(o, t, props, style, dir)
     local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
@@ -1285,11 +1297,11 @@ end
 -- Палитры используются New() для автоматической привязки нейтральных цветов.
 THEMES = {
     dark = {
-        Background   = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(18, 21, 29),
-        Top          = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(25, 29, 39),
-        Sidebar      = dashboardMode and Color3.fromRGB(10, 12, 17) or Color3.fromRGB(20, 24, 33),
-        Element      = dashboardMode and Color3.fromRGB(23, 25, 32) or Color3.fromRGB(31, 36, 48),
-        ElementHover = dashboardMode and Color3.fromRGB(34, 37, 46) or Color3.fromRGB(43, 50, 65),
+        Background   = dashboardMode and Color3.fromRGB(12, 14, 19) or Color3.fromRGB(19, 23, 27),
+        Top          = dashboardMode and Color3.fromRGB(15, 17, 23) or Color3.fromRGB(31, 36, 42),
+        Sidebar      = dashboardMode and Color3.fromRGB(10, 12, 17) or Color3.fromRGB(16, 20, 24),
+        Element      = dashboardMode and Color3.fromRGB(23, 25, 32) or Color3.fromRGB(34, 39, 45),
+        ElementHover = dashboardMode and Color3.fromRGB(34, 37, 46) or Color3.fromRGB(46, 54, 61),
         Text         = dashboardMode and Color3.fromRGB(240, 243, 248) or Color3.fromRGB(239, 242, 248),
         SubText      = dashboardMode and Color3.fromRGB(154, 160, 172) or Color3.fromRGB(157, 166, 183),
     },
@@ -1804,41 +1816,41 @@ local Body = New("Frame", {
     Size = UDim2.new(1, 0, 1, -bodyTop), ZIndex = 3,
 }, MainFrame)
 
-local sidebarWidth = isMobile and 0 or (dashboardMode and 190 or 154)
-local contentLeft = isMobile and 0 or (sidebarWidth + 20)
+local sidebarWidth = (isMobile or not dashboardMode) and 0 or 190
+local contentLeft = (isMobile or not dashboardMode) and 0 or (sidebarWidth + 20)
 local Sidebar = New("ScrollingFrame", {
     BackgroundColor3 = Theme.Sidebar,
     BackgroundTransparency = dashboardMode and 0 or 0.12,
     BorderSizePixel = 0,
-    Position = isMobile and UDim2.new(0, 8, 0, 6) or UDim2.new(0, 10, 0, 10),
-    Size = isMobile and UDim2.new(1, -16, 0, 44) or UDim2.new(0, sidebarWidth, 1, -48),
+    Position = (isMobile or not dashboardMode) and UDim2.new(0, 8, 0, 6) or UDim2.new(0, 10, 0, 10),
+    Size = (isMobile or not dashboardMode) and UDim2.new(1, -16, 0, isMobile and 44 or 34) or UDim2.new(0, sidebarWidth, 1, -48),
     ScrollBarThickness = 0,
     Active = true,
-    ScrollingDirection = isMobile and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y,
-    AutomaticCanvasSize = isMobile and Enum.AutomaticSize.X or Enum.AutomaticSize.Y,
+    ScrollingDirection = (isMobile or not dashboardMode) and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y,
+    AutomaticCanvasSize = (isMobile or not dashboardMode) and Enum.AutomaticSize.X or Enum.AutomaticSize.Y,
     CanvasSize = UDim2.new(),
     CanvasPosition = Vector2.zero,
 }, Body)
 Round(Sidebar, isMobile and 10 or (dashboardMode and 14 or 12))
 BindBg(Sidebar, "BackgroundColor3", THEMES.dark.Sidebar, THEMES.light.Sidebar)
 local SidebarLayout = New("UIListLayout", {
-    FillDirection = isMobile and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical,
-    Padding = UDim.new(0, isMobile and 6 or 7),
+    FillDirection = (isMobile or not dashboardMode) and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical,
+    Padding = UDim.new(0, (isMobile or not dashboardMode) and 6 or 7),
     SortOrder = Enum.SortOrder.LayoutOrder,
-    HorizontalAlignment = isMobile and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center,
+    HorizontalAlignment = (isMobile or not dashboardMode) and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center,
     VerticalAlignment = Enum.VerticalAlignment.Top,
 }, Sidebar)
 New("UIPadding", {
-    PaddingTop = UDim.new(0, isMobile and 3 or 8),
-    PaddingBottom = UDim.new(0, isMobile and 3 or 8),
-    PaddingLeft = UDim.new(0, isMobile and 5 or 0),
-    PaddingRight = UDim.new(0, isMobile and 5 or 0),
+    PaddingTop = UDim.new(0, (isMobile or not dashboardMode) and 3 or 8),
+    PaddingBottom = UDim.new(0, (isMobile or not dashboardMode) and 3 or 8),
+    PaddingLeft = UDim.new(0, (isMobile or not dashboardMode) and 5 or 0),
+    PaddingRight = UDim.new(0, (isMobile or not dashboardMode) and 5 or 0),
 }, Sidebar)
 
 local Content = New("Frame", {
     BackgroundTransparency = 1,
-    Position = isMobile and UDim2.new(0, 8, 0, 56) or UDim2.new(0, contentLeft, 0, 10),
-    Size = isMobile and UDim2.new(1, -16, 1, -94) or UDim2.new(1, -(contentLeft + 10), 1, -48),
+    Position = isMobile and UDim2.new(0, 8, 0, 56) or (not dashboardMode and UDim2.new(0, 8, 0, 46) or UDim2.new(0, contentLeft, 0, 10)),
+    Size = isMobile and UDim2.new(1, -16, 1, -94) or (not dashboardMode and UDim2.new(1, -16, 1, -78) or UDim2.new(1, -(contentLeft + 10), 1, -48)),
 }, Body)
 
 -- Поиск
@@ -1859,7 +1871,7 @@ local SearchBox = New("TextBox", {
     BackgroundTransparency = dashboardMode and 0 or 0.04,
     BorderSizePixel = 0,
     Position = UDim2.new(0, 0, 0, dashboardMode and 36 or 0),
-    Size = UDim2.new(1, 0, 0, isMobile and 40 or (dashboardMode and 32 or 36)),
+    Size = UDim2.new(1, 0, 0, isMobile and 40 or (dashboardMode and 32 or 30)),
     Font = Enum.Font.Gotham, PlaceholderText = Lang.search or "⌕  Search...", PlaceholderColor3 = Theme.SubText,
     Text = "", TextColor3 = Theme.Text, TextSize = isMobile and 13 or 11, ClearTextOnFocus = false,
 }, Content)
@@ -1871,7 +1883,7 @@ New("UIStroke", {
 }, SearchBox)
 BindBg(SearchBox, "BackgroundColor3", THEMES.dark.Element, THEMES.light.Element)
 
-local pagesTop = dashboardMode and 78 or 42
+local pagesTop = dashboardMode and 78 or (isMobile and 46 or 36)
 local Pages = New("Frame", {
     BackgroundTransparency = 1,
     Position = UDim2.new(0, 0, 0, pagesTop),
@@ -1940,6 +1952,143 @@ OnUnload(function() table.clear(UILists.Metrics.listeners) end)
 
 -- ==================== БИБЛИОТЕКА ЭЛЕМЕНТОВ ====================
 local UIState = {Tabs = {}, TabButtons = {}, TabOrder = {}, ActiveTab = nil}
+-- Matrix uses the existing live tab pages, never duplicate widgets or callbacks.
+if not dashboardMode then
+    local matrix = {Panels = {}, Gap = 6, HeaderHeight = 28, ViewWidth = 0, ViewHeight = 0}
+    UILists.Matrix = matrix
+    local board = New("ScrollingFrame", {
+        Name = "MatrixBoard", BackgroundTransparency = 1, BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), CanvasPosition = Vector2.zero,
+        AutomaticCanvasSize = Enum.AutomaticSize.None, ScrollingDirection = Enum.ScrollingDirection.X,
+        ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.Accent,
+        ClipsDescendants = true, Active = true,
+    }, Pages)
+    matrix.Board = board
+    BindAccent(board, "ScrollBarImageColor3")
+
+    function matrix.WidthFor(name, available)
+        available = math.max(1, math.floor(available))
+        if isMobile then return math.max(1, available - 2) end
+        local wide = name == "Home" or name == "Settings" or name == "Diagnostics" or name == "Guide"
+        return math.min(available, wide and 420 or math.clamp(math.floor((available - 12) / 3), 304, 346))
+    end
+
+    function matrix.UpdatePages()
+        local left = board.CanvasPosition.X
+        local right = left + matrix.ViewWidth
+        local showPages = board.Visible and GlobalSearchUI.Query == ""
+        for _, record in pairs(matrix.Panels) do
+            -- Offscreen pages are not rendered or treated as visible by
+            -- diagnostics/home; their controls and state remain intact.
+            local inView = record.X + record.Width > left and record.X < right
+            local visible = showPages and record.Frame.Visible and not record.Collapsed and inView
+            if record.Page.Visible ~= visible then record.Page.Visible = visible end
+        end
+    end
+
+    function matrix.Sync()
+        if Unloading or not board.Parent then return end
+        local scale = math.max(0.01, MainScale.Scale)
+        local width = math.floor(board.AbsoluteSize.X / scale + 0.5)
+        local height = math.floor(board.AbsoluteSize.Y / scale + 0.5)
+        if width <= 1 then width = math.max(1, frameWidth - 16) end
+        if height <= 1 then height = math.max(1, frameHeight - 160) end
+        matrix.ViewWidth, matrix.ViewHeight = width, height
+        local x = 0
+        for _, name in ipairs(UIState.TabOrder) do
+            local record = matrix.Panels[name]
+            if record then
+                local enabled = name == "Home" or name == "Settings" or Config.HiddenTabs[name] ~= true
+                if record.Frame.Visible ~= enabled then record.Frame.Visible = enabled end
+                if enabled then
+                    local w = matrix.WidthFor(name, width)
+                    local h = record.Collapsed and matrix.HeaderHeight or math.max(matrix.HeaderHeight, height - 8)
+                    record.X, record.Width = x, w
+                    local position, size = UDim2.fromOffset(x, 0), UDim2.fromOffset(w, h)
+                    if record.Frame.Position ~= position then record.Frame.Position = position end
+                    if record.Frame.Size ~= size then record.Frame.Size = size end
+                    x = x + w + matrix.Gap
+                end
+            end
+        end
+        matrix.CanvasWidth = math.max(0, x - matrix.Gap)
+        board.CanvasSize = UDim2.fromOffset(matrix.CanvasWidth, 0)
+        local maxX = math.max(0, matrix.CanvasWidth - width)
+        if board.CanvasPosition.X > maxX then board.CanvasPosition = Vector2.new(maxX, 0) end
+        board.Visible = GlobalSearchUI.Query == ""
+        matrix.UpdatePages()
+    end
+
+    function matrix.SetCollapsed(name, collapsed, persist)
+        local record = matrix.Panels[name]
+        if not record then return end
+        record.Collapsed = collapsed == true
+        record.Mark.Text = record.Collapsed and "+" or "−"
+        Config.MatrixCollapsed[name] = record.Collapsed or nil
+        matrix.Sync()
+        if persist then SaveConfig() end
+    end
+
+    function matrix.Focus(name)
+        local record = matrix.Panels[name]
+        if not record then return end
+        if record.Collapsed then matrix.SetCollapsed(name, false, true) else matrix.Sync() end
+        if not record.Frame.Visible then return end
+        local left, right = board.CanvasPosition.X, board.CanvasPosition.X + matrix.ViewWidth
+        if record.X < left or record.X + record.Width > right then
+            local maxX = math.max(0, matrix.CanvasWidth - matrix.ViewWidth)
+            board.CanvasPosition = Vector2.new(math.clamp(record.X, 0, maxX), 0)
+        end
+        matrix.UpdatePages()
+    end
+
+    function matrix.Add(name, page)
+        local panel = New("Frame", {
+            Name = "MatrixPanel_" .. name, BackgroundColor3 = Theme.Background,
+            BorderSizePixel = 0, ClipsDescendants = true, Visible = false,
+            Size = UDim2.fromOffset(320, matrix.HeaderHeight),
+        }, board)
+        Round(panel, 3)
+        New("UIStroke", {Color = Theme.ElementHover, Thickness = 1, Transparency = 0.2}, panel)
+        local header = New("TextButton", {
+            Name = "MatrixPanelHeader", BackgroundColor3 = Theme.Top, BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, matrix.HeaderHeight), Text = "",
+            AutoButtonColor = false,
+        }, panel)
+        local rail = New("Frame", {
+            BorderSizePixel = 0, Position = UDim2.fromOffset(0, 0), Size = UDim2.new(0, 3, 1, 0),
+        }, header)
+        BindAccent(rail, "BackgroundColor3")
+        New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.new(1, -44, 1, 0), Font = Enum.Font.GothamBold,
+            Text = name, TextSize = 12, TextColor3 = Theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, header)
+        local mark = New("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(1, -28, 0, 0),
+            Size = UDim2.fromOffset(28, matrix.HeaderHeight), Text = "−",
+            Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.SubText,
+        }, header)
+        page.Parent = panel
+        page.Position = UDim2.fromOffset(5, matrix.HeaderHeight + 3)
+        page.Size = UDim2.new(1, -10, 1, -matrix.HeaderHeight - 8)
+        page.ScrollingDirection = Enum.ScrollingDirection.Y
+        page.ScrollBarThickness = 3
+        page.Visible = false
+        local collapsed = Config.MatrixCollapsed[name] == true
+        local record = {Frame = panel, Page = page, Mark = mark, Collapsed = collapsed, X = 0, Width = 320}
+        matrix.Panels[name] = record
+        mark.Text = collapsed and "+" or "−"
+        header.MouseButton1Click:Connect(function()
+            if UILists.FeatureUX then UILists.FeatureUX.HideTooltip() end
+            matrix.SetCollapsed(name, not record.Collapsed, true)
+        end)
+    end
+
+    Add(board:GetPropertyChangedSignal("AbsoluteSize"):Connect(matrix.Sync))
+    Add(board:GetPropertyChangedSignal("CanvasPosition"):Connect(matrix.UpdatePages))
+end
 local ButtonHeightRefreshers = setmetatable({}, {__mode = "k"})
 local Toggles = {}
 local Listening = false
@@ -2828,11 +2977,11 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName, no
 
     local chip
     if bindEnabled then
-        local chipPosition = toggleObject and UDim2.new(1, -132, 0.5, 0) or pos
+        local chipPosition = toggleObject and UDim2.new(1, dashboardMode and -132 or -98, 0.5, 0) or pos
         chip = New("TextButton", {
             Name = "SiriusBindChip",
             BackgroundColor3 = Color3.fromRGB(28, 28, 37), BorderSizePixel = 0, AutoButtonColor = false,
-            AnchorPoint = Vector2.new(1, 0.5), Position = chipPosition, Size = UDim2.new(0, 46, 0, 20),
+            AnchorPoint = Vector2.new(1, 0.5), Position = chipPosition, Size = UDim2.new(0, dashboardMode and 46 or 36, 0, 20),
             Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = Theme.SubText,
             Text = saved and string.sub(saved, 1, 8) or "—", ZIndex = 5,
         }, parent)
@@ -2841,11 +2990,11 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName, no
 
     if toggleObject then
         -- Keep the favorite star on touch devices; only keyboard controls disappear.
-        local pinPosition = desktop and UDim2.new(1, -54, 0.5, 0) or UDim2.new(1, -62, 0.5, 0)
+        local pinPosition = desktop and UDim2.new(1, dashboardMode and -54 or -39, 0.5, 0) or UDim2.new(1, -62, 0.5, 0)
         local pin = New("TextButton", {
             BackgroundColor3 = Color3.fromRGB(35, 40, 52), BorderSizePixel = 0,
             AnchorPoint = Vector2.new(1, 0.5), Position = pinPosition,
-            Size = UDim2.new(0, 24, 0, 20),
+            Size = UDim2.new(0, (dashboardMode or not desktop) and 24 or 20, 0, 20),
             Text = PinnedWidgets[id] and "★" or "☆", TextColor3 = Theme.Accent,
             Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 5,
         }, parent)
@@ -2866,8 +3015,8 @@ local function AttachBind(parent, id, action, pos, toggleObject, displayName, no
             local modeButton = New("TextButton", {
                 Name = "SiriusBindMode",
                 BackgroundColor3 = Theme.Top, BorderSizePixel = 0, AutoButtonColor = false,
-                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -84, 0.5, 0),
-                Size = UDim2.new(0, 40, 0, 20),
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, dashboardMode and -84 or -62, 0.5, 0),
+                Size = UDim2.new(0, dashboardMode and 40 or 32, 0, 20),
                 Font = Enum.Font.GothamBold, Text = mode, TextColor3 = Theme.Text,
                 TextSize = 8, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
             }, parent)
@@ -2963,7 +3112,7 @@ local function RefreshTabs()
                 BackgroundTransparency = sel and 0.02 or 0.18,
                 TextColor3 = sel and Theme.Accent:Lerp(Theme.Text, 0.42) or Theme.SubText,
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            local stroke = btn:FindFirstChild("ClassicTabStroke")
+            local stroke = btn:FindFirstChild("MatrixTabStroke")
             if stroke then
                 Tween(stroke, 0.22, {
                     Transparency = sel and 0.48 or 0.94,
@@ -3197,8 +3346,10 @@ function GlobalSearchUI.Begin(query)
     if ui.Empty.Visible then ui.Empty.Visible = false end
     if query ~= "" then
         if wasPending and previousQuery ~= "" then return ui.Generation end
-        for _, tab in pairs(UIState.Tabs) do
-            if tab.Page and tab.Page.Visible then tab.Page.Visible = false end
+        if UILists.Matrix then UILists.Matrix.Sync() else
+            for _, tab in pairs(UIState.Tabs) do
+                if tab.Page and tab.Page.Visible then tab.Page.Visible = false end
+            end
         end
         ui.Results.Visible = true
         ui.Header.Text = VisualText("Поиск…", "Searching…")
@@ -3208,8 +3359,10 @@ function GlobalSearchUI.Begin(query)
         ui.Results.Visible = false
         -- Search only hides whole pages, so existing collapsed sections and
         -- intentionally hidden controls must not be reset when the query clears.
-        for name, tab in pairs(UIState.Tabs) do
-            if tab.Page then tab.Page.Visible = name == UIState.ActiveTab end
+        if UILists.Matrix then UILists.Matrix.Sync() else
+            for name, tab in pairs(UIState.Tabs) do
+                if tab.Page then tab.Page.Visible = name == UIState.ActiveTab end
+            end
         end
     end
     ui.RenderRows()
@@ -3316,29 +3469,25 @@ SelectTab = function(name)
         pcall(ActiveSliderDrag.Release)
     end
     UIState.ActiveTab = name
-    if isMobile and UIState.TabButtons[name] then
+    if (isMobile or UILists.Matrix) and UIState.TabButtons[name] then
         task.defer(function()
             local selectedButton = UIState.TabButtons[name]
             if selectedButton and selectedButton.Parent == Sidebar then
-                local relativeX = selectedButton.AbsolutePosition.X - Sidebar.AbsolutePosition.X
-                local targetX = math.max(0, relativeX - (Sidebar.AbsoluteSize.X - selectedButton.AbsoluteSize.X) * 0.5)
-                local maxX = math.max(0, Sidebar.AbsoluteCanvasSize.X - Sidebar.AbsoluteSize.X)
+                local scale = math.max(MainScale.Scale, 0.01)
+                local relativeX = (selectedButton.AbsolutePosition.X - Sidebar.AbsolutePosition.X) / scale + Sidebar.CanvasPosition.X
+                local targetX = math.max(0, relativeX - (Sidebar.AbsoluteSize.X - selectedButton.AbsoluteSize.X) * 0.5 / scale)
+                local maxX = math.max(0, (Sidebar.AbsoluteCanvasSize.X - Sidebar.AbsoluteSize.X) / scale)
                 Sidebar.CanvasPosition = Vector2.new(math.clamp(targetX, 0, maxX), 0)
             end
         end)
     end
     if PageTitle then PageTitle.Text = name end
-    for n, t in pairs(UIState.Tabs) do
-        t.Page.Visible = (n == name)
-        if n == name and not dashboardMode then
-            t.Page.Position = UDim2.new(0, 7, 0, 0)
-            Tween(t.Page, 0.2, {Position = UDim2.new(0, 0, 0, 0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        elseif not dashboardMode then
-            t.Page.Position = UDim2.new(0, 0, 0, 0)
-        end
+    if not UILists.Matrix then
+        for n, t in pairs(UIState.Tabs) do t.Page.Visible = (n == name) end
     end
     SearchBox.Text = ""
     ApplySearch()
+    if UILists.Matrix then UILists.Matrix.Focus(name) end
     RefreshTabs()
 end
 
@@ -3450,7 +3599,7 @@ local function CreateTab(name, icon)
     local btn = New("TextButton", {
         BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0,
         BorderSizePixel = 0, AutoButtonColor = false,
-        Size = isMobile and UDim2.new(0, 112, 0, 38) or UDim2.new(1, -12, 0, dashboardMode and 39 or 36),
+        Size = isMobile and UDim2.new(0, 112, 0, 38) or (not dashboardMode and UDim2.fromOffset(104, 27) or UDim2.new(1, -12, 0, 39)),
         Visible = (name == "Home" or name == "Settings") or Config.HiddenTabs[name] ~= true,
         Font = Enum.Font.GothamMedium,
         Text = ((dashboardMode and not isMobile) and "   " or "") .. (icon and (icon .. "  ") or "") .. name,
@@ -3461,7 +3610,7 @@ local function CreateTab(name, icon)
     }, Sidebar)
     Round(btn, 10)
     local tabStroke = New("UIStroke", {
-        Name = "ClassicTabStroke",
+        Name = "MatrixTabStroke",
         Color = dashboardMode and Theme.Accent or Theme.ElementHover,
         Transparency = dashboardMode and 0.9 or 0.94,
         Thickness = 1,
@@ -3501,7 +3650,7 @@ local function CreateTab(name, icon)
             dashboardColumns[columnIndex] = {Frame = column, Layout = columnLayout}
         end
     else
-        New("UIListLayout", {Padding = UDim.new(0, dashboardMode and 10 or 7), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center}, page)
+        New("UIListLayout", {Padding = UDim.new(0, dashboardMode and 10 or 4), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center}, page)
         New("UIPadding", {PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 8)}, page)
     end
 
@@ -3525,6 +3674,10 @@ local function CreateTab(name, icon)
     end
     UIState.Tabs[name], UIState.TabButtons[name] = tab, btn
     table.insert(UIState.TabOrder, name)
+    if UILists.Matrix then
+        UILists.Matrix.Add(name, page)
+        UILists.Matrix.Sync()
+    end
     local currentSectionContainer = page
     local currentSectionCard = nil
     local currentSectionName = nil
@@ -3596,14 +3749,14 @@ local function CreateTab(name, icon)
 
     function tab:Section(text)
         currentSectionName = tostring(text or "")
-        if dashboardMode then
+        if dashboardMode or UILists.Matrix then
             local parent = page
             local sectionColumn = dashboardColumns and dashboardColumnPick or 1
             if dashboardColumns then
                 parent = dashboardColumns[dashboardColumnPick].Frame
                 dashboardColumnPick = dashboardColumnPick == 1 and 2 or 1
             end
-            local sectionOrderKey = name .. "/" .. tostring(sectionColumn)
+            local sectionOrderKey = (UILists.Matrix and "matrix/" or "") .. name .. "/" .. tostring(sectionColumn)
             local sectionOrderMap = Config.SectionOrder[sectionOrderKey]
             if type(sectionOrderMap) ~= "table" then
                 sectionOrderMap = {}
@@ -3630,17 +3783,17 @@ local function CreateTab(name, icon)
             BindBg(card, "BackgroundColor3", THEMES.dark.Element, THEMES.light.Element)
             New("UIStroke", {Color = Color3.fromRGB(54, 58, 68), Transparency = 0.48, Thickness = 1}, card)
             local cardLayout = New("UIListLayout", {
-                Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, dashboardMode and 7 or 3), SortOrder = Enum.SortOrder.LayoutOrder,
                 HorizontalAlignment = Enum.HorizontalAlignment.Center,
             }, card)
             New("UIPadding", {
-                PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
-                PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 11),
+                PaddingLeft = UDim.new(0, dashboardMode and 12 or 5), PaddingRight = UDim.new(0, dashboardMode and 12 or 5),
+                PaddingTop = UDim.new(0, dashboardMode and 9 or 4), PaddingBottom = UDim.new(0, dashboardMode and 11 or 5),
             }, card)
 
             local header = New("TextButton", {
                 BackgroundTransparency = 1, AutoButtonColor = false,
-                Size = UDim2.new(1, 0, 0, 32),
+                Size = UDim2.new(1, 0, 0, dashboardMode and 32 or 25),
                 Text = "", LayoutOrder = 1,
             }, card)
             -- Keep the title in its own bounded label so reorder/collapse controls
@@ -3648,11 +3801,11 @@ local function CreateTab(name, icon)
             local headerTitle = New("TextLabel", {
                 BackgroundTransparency = 1,
                 Position = UDim2.new(0, 0, 0, 0),
-                Size = UDim2.new(1, -108, 1, 0),
+                Size = UDim2.new(1, dashboardMode and -108 or -82, 1, 0),
                 Font = Enum.Font.GothamBold,
                 Text = mobileDisplayText(text, 18),
                 TextColor3 = Theme.Text,
-                TextSize = 14,
+                TextSize = dashboardMode and 14 or 12,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextYAlignment = Enum.TextYAlignment.Center,
                 TextWrapped = false,
@@ -3794,16 +3947,16 @@ local function CreateTab(name, icon)
                     Tween(button, 0.14, {TextColor3 = Theme.SubText}, Enum.EasingStyle.Quad)
                 end)
                 button.MouseButton1Down:Connect(function()
-                    Tween(button, 0.08, {Size = UDim2.fromOffset(25, 25)}, Enum.EasingStyle.Quad)
+                    Tween(button, 0.08, {Size = UDim2.fromOffset(dashboardMode and 25 or 20, dashboardMode and 25 or 20)}, Enum.EasingStyle.Quad)
                 end)
                 button.MouseButton1Up:Connect(function()
-                    Tween(button, 0.12, {Size = UDim2.fromOffset(28, 28)}, Enum.EasingStyle.Back)
+                    Tween(button, 0.12, {Size = UDim2.fromOffset(dashboardMode and 28 or 22, dashboardMode and 28 or 22)}, Enum.EasingStyle.Back)
                 end)
             end
             local moveUp = New("TextButton", {
                 BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.18,
                 AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -72, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+                Position = UDim2.new(1, dashboardMode and -72 or -52, 0.5, 0), Size = UDim2.fromOffset(dashboardMode and 28 or 22, dashboardMode and 28 or 22),
                 Text = "↑", Font = Enum.Font.GothamBold, TextSize = 16,
                 TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
             }, header)
@@ -3812,7 +3965,7 @@ local function CreateTab(name, icon)
             local moveDown = New("TextButton", {
                 BackgroundColor3 = Theme.Top, BackgroundTransparency = 0.18,
                 AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -39, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+                Position = UDim2.new(1, dashboardMode and -39 or -27, 0.5, 0), Size = UDim2.fromOffset(dashboardMode and 28 or 22, dashboardMode and 28 or 22),
                 Text = "↓", Font = Enum.Font.GothamBold, TextSize = 16,
                 TextColor3 = Theme.SubText, AutoButtonColor = false, ZIndex = 3,
             }, header)
@@ -3831,7 +3984,7 @@ local function CreateTab(name, icon)
                 ClipsDescendants = true,
             }, card)
             local contentLayout = New("UIListLayout", {
-                Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, dashboardMode and 7 or 3), SortOrder = Enum.SortOrder.LayoutOrder,
                 HorizontalAlignment = Enum.HorizontalAlignment.Center,
             }, content)
 
@@ -3920,13 +4073,13 @@ local function CreateTab(name, icon)
         }, page)
         BindAccent(l, "TextColor3")
         register(l, text, true)
-        -- Classic layout still has section identity for global search dedup.
+        -- Fallback section identity for global search deduplication.
         currentSectionCard = l
         return l
     end
 
     function tab:SetSection(text)
-        if not dashboardMode then return false end
+        if not dashboardMode and not UILists.Matrix then return false end
         local wanted = string.lower(tostring(text or ""))
         for _, item in ipairs(tab.Items) do
             if item.IsSection and string.lower(tostring(item.Name or "")) == wanted then
@@ -3957,8 +4110,8 @@ local function CreateTab(name, icon)
         pcall(function() buttonChars = utf8.len(rawButtonText) or buttonChars end)
         local charsPerLine = dashboardMode and (isMobile and 25 or 25) or 36
         local buttonLines = math.clamp(math.ceil(buttonChars / charsPerLine), 1, 3)
-        local baseButtonHeight = isMobile and 46 or (dashboardMode and 40 or 42)
-        local buttonHeight = math.max(baseButtonHeight, 16 + buttonLines * (isMobile and 17 or 16))
+        local baseButtonHeight = isMobile and 46 or (dashboardMode and 40 or 28)
+        local buttonHeight = math.max(baseButtonHeight, (dashboardMode and 16 or 8) + buttonLines * (isMobile and 17 or 14))
         local b = New("TextButton", {
             BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
             BackgroundTransparency = dashboardMode and 0 or 0.10,
@@ -3986,7 +4139,7 @@ local function CreateTab(name, icon)
             TextSize = isMobile and 13 or 12,
             TextWrapped = true,
             TextTruncate = Enum.TextTruncate.None,
-            TextXAlignment = Enum.TextXAlignment.Center,
+            TextXAlignment = dashboardMode and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center,
             Active = false,
             Selectable = false,
@@ -4018,8 +4171,8 @@ local function CreateTab(name, icon)
                 return textService:GetTextSize(rawButtonText, b.TextSize, b.Font, Vector2.new(available, 1000))
             end)
             if ok and bounds then
-                local minHeight = isMobile and 46 or (dashboardMode and 40 or 42)
-                local wanted = math.clamp(math.ceil(bounds.Y) + 14, minHeight, 180)
+                local minHeight = isMobile and 46 or (dashboardMode and 40 or 28)
+                local wanted = math.clamp(math.ceil(bounds.Y) + (dashboardMode and 14 or 8), minHeight, 180)
                 if math.abs(b.Size.Y.Offset - wanted) > 1 then
                     b.Size = UDim2.new(1, 0, 0, wanted)
                 end
@@ -4299,10 +4452,10 @@ local function CreateTab(name, icon)
         pcall(function() toggleChars = utf8.len(tostring(text or "")) or toggleChars end)
         local toggleCharsPerLine = dashboardMode
             and (isMobile and 16 or (dashboardTwoColumns and (noBind and 40 or 24) or (noBind and 54 or 42)))
-            or (isMobile and 18 or (noBind and 46 or 30))
+            or (isMobile and 18 or (noBind and 36 or 20))
         local toggleLines = math.clamp(math.ceil(toggleChars / toggleCharsPerLine), 1, 3)
-        local toggleBaseHeight = isMobile and 48 or (dashboardMode and 40 or 42)
-        local toggleHeight = math.max(toggleBaseHeight, 14 + toggleLines * 16)
+        local toggleBaseHeight = isMobile and 48 or (dashboardMode and 40 or 28)
+        local toggleHeight = math.max(toggleBaseHeight, (dashboardMode and 14 or 8) + toggleLines * (dashboardMode and 16 or 14))
         local f = New("TextButton", {
             BackgroundColor3 = dashboardMode and Theme.ElementHover or Theme.Element,
             BackgroundTransparency = dashboardMode and 0 or 0.12,
@@ -4319,7 +4472,7 @@ local function CreateTab(name, icon)
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0, 3),
             Size = isMobile and UDim2.new(1, -106, 1, -6)
-                or UDim2.new(1, noBind and -92 or -198, 1, -6),
+                or UDim2.new(1, dashboardMode and (noBind and -92 or -198) or (noBind and -77 or -150), 1, -6),
             Font = Enum.Font.GothamMedium, Text = text,
             TextColor3 = Theme.Text, TextSize = isMobile and 11 or 11,
             TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
@@ -4331,14 +4484,14 @@ local function CreateTab(name, icon)
             BorderSizePixel = 0,
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0),
             Size = isMobile and UDim2.new(0, 44, 0, 26)
-                or (dashboardMode and UDim2.new(0, 38, 0, 20) or UDim2.new(0, 40, 0, 22)),
+                or (dashboardMode and UDim2.new(0, 38, 0, 20) or UDim2.new(0, 25, 0, 16)),
         }, f)
         Round(sw, 10)
-        local knobY = isMobile and -9 or -8
+        local knobY = isMobile and -9 or (dashboardMode and -8 or -5)
         local knob = New("Frame", {
             BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
             Position = UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, knobY),
-            Size = UDim2.new(0, isMobile and 18 or 16, 0, isMobile and 18 or 16),
+            Size = UDim2.new(0, isMobile and 18 or (dashboardMode and 16 or 10), 0, isMobile and 18 or (dashboardMode and 16 or 10)),
         }, sw)
         Round(knob, 8)
 
@@ -4350,7 +4503,7 @@ local function CreateTab(name, icon)
                     or (dashboardMode and Color3.fromRGB(60, 60, 75) or Color3.fromRGB(66, 72, 86)),
             }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             Tween(knob, t, {
-                Position = state and UDim2.new(1, isMobile and -21 or (dashboardMode and -18 or -19), 0.5, knobY)
+                Position = state and UDim2.new(1, isMobile and -21 or (dashboardMode and -18 or -13), 0.5, knobY)
                     or UDim2.new(0, isMobile and 3 or (dashboardMode and 2 or 3), 0.5, knobY),
             }, dashboardMode and Enum.EasingStyle.Quad or Enum.EasingStyle.Back, Enum.EasingDirection.Out)
         end
@@ -4487,7 +4640,7 @@ local function CreateTab(name, icon)
         local value = default
         local f = New("Frame", {
             BackgroundColor3 = Theme.Element, BackgroundTransparency = dashboardMode and 1 or 0.12,
-            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 80 or (dashboardMode and 62 or 66)), LayoutOrder = nextOrder(),
+            BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, isMobile and 80 or (dashboardMode and 62 or 45)), LayoutOrder = nextOrder(),
         }, currentSectionContainer)
         Round(f, 11)
         New("UIStroke", {
@@ -4516,8 +4669,8 @@ local function CreateTab(name, icon)
             Color = Theme.ElementHover, Transparency = 0.72, Thickness = 1,
         }, valLabel)
         local trackParent = f
-        local trackPosition = UDim2.new(0, 12, 0, dashboardMode and 42 or 44)
-        local trackSize = UDim2.new(1, -24, 0, dashboardMode and 7 or 6)
+        local trackPosition = UDim2.new(0, 12, 0, dashboardMode and 42 or 33)
+        local trackSize = UDim2.new(1, -24, 0, dashboardMode and 7 or 4)
         local trackInputArea = nil
         if isMobile then
             trackInputArea = New("Frame", {
@@ -4546,7 +4699,7 @@ local function CreateTab(name, icon)
                 BackgroundColor3 = Theme.Text, BorderSizePixel = 0,
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Position = UDim2.new(0, 0, 0.5, 0),
-                Size = UDim2.new(0, 13, 0, 13),
+                Size = UDim2.fromOffset(9, 9),
                 ZIndex = 3,
             }, track)
             Round(sliderKnob, 7)
@@ -22063,19 +22216,19 @@ UI_TABS.Settings:Label("Выбери оформление меню. Стиль �
 local uiStyleStatus
 UI_TABS.Settings:Button("Dashboard · карточки и боковая навигация", function()
     Config.InterfaceStyle = "dashboard"
-    Config.InterfaceStyleVersion = 4
+    Config.InterfaceStyleVersion = 5
     if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Dashboard · нужен перезапуск" end
     SaveConfig()
     Notify("Стиль интерфейса", "Dashboard сохранён. Перезапусти SiriusLoader для применения.", 4, true)
 end, true)
-UI_TABS.Settings:Button("Classic · прежний компактный вид", function()
-    Config.InterfaceStyle = "classic"
-    Config.InterfaceStyleVersion = 4
-    if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Classic · нужен перезапуск" end
+UI_TABS.Settings:Button("Matrix · компактные панели", function()
+    Config.InterfaceStyle = "matrix"
+    Config.InterfaceStyleVersion = 5
+    if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Matrix · нужен перезапуск" end
     SaveConfig()
-    Notify("Стиль интерфейса", "Классический стиль сохранён. Перезапусти SiriusLoader для применения.", 4, true)
+    Notify("Стиль интерфейса", "Matrix сохранён. Перезапусти SiriusX для применения.", 4, true)
 end, true)
-uiStyleStatus = UI_TABS.Settings:Label("Текущий стиль: " .. (dashboardMode and "Dashboard" or "Classic"))
+uiStyleStatus = UI_TABS.Settings:Label("Текущий стиль: " .. (dashboardMode and "Dashboard" or "Matrix"))
 
 local menuAnimationNames = {
     book = "Раскрытие",
@@ -22703,7 +22856,7 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     if notificationsToggle then notificationsToggle:Set(true, true) end
     ApplyFullTheme(false)
     Config.InterfaceStyle = "dashboard"
-    Config.InterfaceStyleVersion = 4
+    Config.InterfaceStyleVersion = 5
     if uiStyleStatus then uiStyleStatus.Text = "Выбранный стиль: Dashboard · нужен перезапуск" end
     Config.MenuAnimation = "book"
     updateMenuAnimationButton()
@@ -22716,9 +22869,14 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     StopBindHUD()
     Config.HiddenTabs = {}
     Config.SectionOrder = {}
+    Config.MatrixCollapsed = {}
     for tabName, tabButton in pairs(UIState.TabButtons) do
         if tabButton and tabButton.Parent then tabButton.Visible = true end
         if hiddenTabToggles[tabName] then hiddenTabToggles[tabName]:Set(true, true) end
+    end
+    if UILists.Matrix then
+        for _, record in pairs(UILists.Matrix.Panels) do record.Collapsed = false record.Mark.Text = "−" end
+        UILists.Matrix.Sync()
     end
     selectedIntervalIndex = 2
     updateEnv.SiriusUpdateInterval = 120
@@ -22799,6 +22957,7 @@ for _, tabName in ipairs(UIState.TabOrder) do
             Config.HiddenTabs[tabName] = not show
             local tabButton = UIState.TabButtons[tabName]
             if tabButton then tabButton.Visible = show end
+            if UILists.Matrix then UILists.Matrix.Sync() end
             if not show and UIState.ActiveTab == tabName then SelectTab("Home") end
             SaveConfig()
         end, true)
