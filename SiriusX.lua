@@ -6069,6 +6069,40 @@ local function WarnMissingMenuBind()
 end
 
 local menuAnimationToken = 0
+-- All menu transitions share the same resting position and cancellable tweens.
+do
+    local motion = {Tweens = {}}
+    UILists.WindowMotion = motion
+    function motion.Cancel()
+        local tweens = motion.Tweens
+        motion.Tweens = {}
+        for _, tween in ipairs(tweens) do pcall(function() tween:Cancel() end) end
+        if motion.RestingPosition and MainFrame.Parent then
+            MainFrame.Position = motion.RestingPosition
+        end
+        motion.RestingPosition = nil
+        local reset = motion.HeaderReset
+        motion.HeaderReset = nil
+        if reset then pcall(reset) end
+    end
+    function motion.Begin()
+        motion.Cancel()
+        motion.RestingPosition = MainFrame.Position
+        return motion.RestingPosition
+    end
+    function motion.Tween(...)
+        local tween = Tween(...)
+        motion.Tweens[#motion.Tweens + 1] = tween
+        return tween
+    end
+    function motion.Finish()
+        motion.HeaderReset = nil
+        motion.RestingPosition = nil
+        table.clear(motion.Tweens)
+    end
+    OnUnload(motion.Cancel)
+end
+
 -- The tutorial lives at ScreenGui level so its spotlight can cover the full
 -- interface. Keep it synchronized with menu visibility/minimize state.
 local tutorialOverlay = nil
@@ -6085,6 +6119,9 @@ do
     end
     function fx.Cancel()
         dispose()
+    end
+    function fx.IsActive()
+        return connection ~= nil
     end
     OnUnload(fx.Cancel)
 
@@ -6277,8 +6314,14 @@ do
             if not ok then warn("[SiriusLoader Menu Particles] " .. tostring(err)) end
             return
         end
-        render()
-        connection = RunService.RenderStepped:Connect(function(dt)
+        local function recover(err)
+            dispose()
+            if not Unloading and MainFrame.Parent then pcall(resetWindow, target == 0) end
+            warn("[SiriusLoader Menu Particles] " .. tostring(err))
+        end
+        local ready, renderError = pcall(render)
+        if not ready then recover(renderError) return end
+        local function advance(dt)
             if Unloading or not MainFrame.Parent or not layer or not layer.Parent then dispose() return end
             local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
             if vp ~= currentViewport or not ScreenGui.Enabled then
@@ -6295,6 +6338,10 @@ do
             else
                 render()
             end
+        end
+        connection = RunService.RenderStepped:Connect(function(dt)
+            local success, frameError = pcall(advance, dt)
+            if not success then recover(frameError) end
         end)
     end
 end
@@ -6320,7 +6367,7 @@ local function SetVisible(v)
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     local mode = Config.MenuAnimation or "book"
     if profileName == "minimal" and mode ~= "none" then mode = "fade" end
-    local restingPosition = MainFrame.Position
+    local restingPosition = UILists.WindowMotion.Begin()
     local targetHeight = minimized and 38 or frameHeight
     SetMenuBlur(v)
 
@@ -6335,6 +6382,7 @@ local function SetVisible(v)
         end
         uiVisible = v
         UILists.MenuParticles.Play(v, profileSpeed)
+        UILists.WindowMotion.Finish()
         return
     end
     UILists.MenuParticles.Cancel()
@@ -6363,10 +6411,11 @@ local function SetVisible(v)
             MainFrame.Visible = v
             MainFrame.GroupTransparency = v and 0 or 1
             matrix.Fade, matrix.Shift = nil, nil
+            UILists.WindowMotion.Finish()
         end
         if duration == 0 then Body.Position = target finish() return end
-        matrix.Shift = Tween(Body, duration, {Position = target}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        matrix.Fade = Tween(MainFrame, duration, {GroupTransparency = v and 0 or 1},
+        matrix.Shift = UILists.WindowMotion.Tween(Body, duration, {Position = target}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        matrix.Fade = UILists.WindowMotion.Tween(MainFrame, duration, {GroupTransparency = v and 0 or 1},
             Enum.EasingStyle.Quad, v and Enum.EasingDirection.Out or Enum.EasingDirection.In)
         matrix.Fade.Completed:Once(finish)
         return
@@ -6388,6 +6437,8 @@ local function SetVisible(v)
             MainScale.Scale = Config.Scale
             MainFrame.BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency
             Body.Visible = not minimized
+            Body.Position = UDim2.fromOffset(0, bodyTop)
+            UILists.WindowMotion.Finish()
             return
         elseif mode == "slide" then
             MainFrame.Position = UDim2.new(restingPosition.X.Scale, restingPosition.X.Offset + (isMobile and 0 or 34),
@@ -6428,19 +6479,19 @@ local function SetVisible(v)
                 Body.Visible = true
             end
         end)
-        Tween(MainFrame, duration, {
+        UILists.WindowMotion.Tween(MainFrame, duration, {
             Size = UDim2.new(0, frameWidth, 0, targetHeight),
             Position = restingPosition,
             Rotation = 0,
             BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency,
         }, mode == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
-        Tween(MainScale, duration, {Scale = Config.Scale},
+        UILists.WindowMotion.Tween(MainScale, duration, {Scale = Config.Scale},
             profileEase, Enum.EasingDirection.Out)
         if not minimized then
-            Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
+            UILists.WindowMotion.Tween(Body, duration * 0.82, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
         end
         if revealSeam then
-            Tween(revealSeam, duration * 0.72, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            UILists.WindowMotion.Tween(revealSeam, duration * 0.72, {BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
             task.delay(duration * 0.76, function()
                 if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
             end)
@@ -6452,6 +6503,7 @@ local function SetVisible(v)
                 Body.Visible = not minimized
                 if not minimized then Body.Position = UDim2.new(0, 0, 0, bodyTop) end
                 ClampFrameToScreen(MainFrame)
+                UILists.WindowMotion.Finish()
             end
         end)
     else
@@ -6462,6 +6514,7 @@ local function SetVisible(v)
             MainFrame.Visible = false
             MainFrame.Position = restingPosition
             MainFrame.Rotation = 0
+            UILists.WindowMotion.Finish()
             return
         end
 
@@ -6484,13 +6537,13 @@ local function SetVisible(v)
             targetScale = Config.Scale * 0.82
         end
 
-        Tween(MainFrame, duration, {
+        UILists.WindowMotion.Tween(MainFrame, duration, {
             Size = targetSize,
             Position = targetPosition,
             Rotation = targetRotation,
             BackgroundTransparency = 1,
         }, profileEase, Enum.EasingDirection.In)
-        Tween(MainScale, duration, {Scale = math.max(targetScale, 0.05)},
+        UILists.WindowMotion.Tween(MainScale, duration, {Scale = math.max(targetScale, 0.05)},
             profileEase, Enum.EasingDirection.In)
         task.delay(duration + 0.02, function()
             if token == menuAnimationToken and not uiVisible then
@@ -6500,20 +6553,21 @@ local function SetVisible(v)
                 MainFrame.Rotation = 0
                 MainFrame.BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency
                 MainScale.Scale = Config.Scale
+                UILists.WindowMotion.Finish()
             end
         end)
     end
 end
 
-local minimizeToken = 0
 MinBtn.MouseButton1Click:Connect(function()
-    if not uiVisible or not MainFrame.Visible then return end
+    if not uiVisible or not MainFrame.Visible or UILists.MenuParticles.IsActive() then return end
     minimized = not minimized
     if tutorialOverlay then
         tutorialOverlay.Visible = not minimized
     end
-    minimizeToken += 1
-    local token = minimizeToken
+    menuAnimationToken += 1
+    local token = menuAnimationToken
+    UILists.WindowMotion.Begin()
     local profileName = Config.MenuAnimationMode or "smooth"
     local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
@@ -6524,27 +6578,29 @@ MinBtn.MouseButton1Click:Connect(function()
         Body.Visible = true
         local size = UDim2.fromOffset(frameWidth, minimized and bodyTop or frameHeight)
         local function finish(state)
-            if state == Enum.PlaybackState.Completed and token == minimizeToken and MainFrame.Parent then
+            if state == Enum.PlaybackState.Completed and token == menuAnimationToken and MainFrame.Parent then
                 Body.Visible = not minimized
                 matrix.Minimize = nil
+                UILists.WindowMotion.Finish()
             end
         end
         if matrix.Duration(1) == 0 then MainFrame.Size = size finish(Enum.PlaybackState.Completed) return end
-        matrix.Minimize = Tween(MainFrame, matrix.Duration(0.19), {Size = size}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        matrix.Minimize = UILists.WindowMotion.Tween(MainFrame, matrix.Duration(0.19), {Size = size}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         matrix.Minimize.Completed:Once(finish)
         return
     end
     if minimized then
         Body.Visible = false
-        Tween(Body, 0.22 * profileSpeed, {Position = UDim2.new(0, 0, 0, 54)}, profileEase, Enum.EasingDirection.In)
-        Tween(MainFrame, 0.30 * profileSpeed, {
+        UILists.WindowMotion.Tween(Body, 0.22 * profileSpeed, {Position = UDim2.new(0, 0, 0, 54)}, profileEase, Enum.EasingDirection.In)
+        UILists.WindowMotion.Tween(MainFrame, 0.30 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, 42),
             Rotation = Config.MenuAnimation == "book" and profileName == "smooth" and 1.5 or 0,
         }, profileEase, Enum.EasingDirection.In)
         task.delay(0.31 * profileSpeed, function()
-            if minimized and token == minimizeToken then
+            if minimized and token == menuAnimationToken then
                 Body.Visible = false
                 MainFrame.Rotation = 0
+                UILists.WindowMotion.Finish()
             end
         end)
     else
@@ -6552,14 +6608,15 @@ MinBtn.MouseButton1Click:Connect(function()
         Body.Position = UDim2.new(0, 0, 0, bodyTop)
         MainFrame.Size = UDim2.new(0, frameWidth, 0, 42)
         MainScale.Scale = math.max(Config.Scale * 0.94, 0.05)
-        Tween(MainFrame, 0.36 * profileSpeed, {
+        UILists.WindowMotion.Tween(MainFrame, 0.36 * profileSpeed, {
             Size = UDim2.new(0, frameWidth, 0, frameHeight),
             Rotation = 0,
         }, Config.MenuAnimation == "book" and profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
-        Tween(MainScale, 0.36 * profileSpeed, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(MainScale, 0.36 * profileSpeed, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
         task.delay(0.38 * profileSpeed, function()
-            if token == minimizeToken and not minimized and uiVisible and MainFrame.Parent then
+            if token == menuAnimationToken and not minimized and uiVisible and MainFrame.Parent then
                 Body.Visible = true
+                UILists.WindowMotion.Finish()
             end
         end)
     end
@@ -24641,6 +24698,7 @@ end)()
             end
 
             updateBusy = true
+            local okReload, reloadError = pcall(function()
             local configSaved, configError = SaveConfig()
             if not configSaved then
                 updateBusy = false
@@ -24700,6 +24758,12 @@ end)()
             local ok, err = pcall(compiled)
             if not ok then
                 warn("[SiriusLoader Reload] " .. tostring(err))
+            end
+            end)
+            updateBusy = false
+            if not okReload then
+                warn("[SiriusLoader Reload] " .. tostring(reloadError))
+                if not Unloading then Notify("Перезагрузка", "Ошибка перезапуска: " .. tostring(reloadError), 5, true) end
             end
         end)
     end
@@ -24761,9 +24825,18 @@ local function PlayInitialMenuEntrance()
     initialEntranceStarted = true
     if desktopBounds.compact or Config.MenuAnimation == "particles" then SetVisible(true) return end
 
-    local restingPosition = MainFrame.Position
+    local restingPosition = UILists.WindowMotion.Begin()
     local originalTopTransparency = TopBar.BackgroundTransparency
     local originalAccentTransparency = AccentLine.BackgroundTransparency
+    UILists.WindowMotion.HeaderReset = function()
+        if TopBar.Parent then TopBar.BackgroundTransparency = originalTopTransparency end
+        if AccentLine.Parent then AccentLine.BackgroundTransparency = originalAccentTransparency end
+        if TitleLabel.Parent then TitleLabel.TextTransparency = 0 end
+        local intro = TopBar:FindFirstChild("IntroHeaderTitle")
+        if intro then intro:Destroy() end
+        local seam = MainFrame:FindFirstChild("InitialMenuRevealSeam")
+        if seam then seam:Destroy() end
+    end
     local titleText = TitleLabel.Text
     local titleSize = TitleLabel.TextSize
     local profileName = Config.MenuAnimationMode or "smooth"
@@ -24791,6 +24864,7 @@ local function PlayInitialMenuEntrance()
         Body.Visible = not minimized
         Body.Position = UDim2.new(0, 0, 0, bodyTop)
         ClampFrameToScreen(MainFrame)
+        UILists.WindowMotion.Finish()
         return
     end
 
@@ -24805,12 +24879,12 @@ local function PlayInitialMenuEntrance()
         TopBar.BackgroundTransparency = 1
         AccentLine.BackgroundTransparency = 1
         TitleLabel.TextTransparency = 1
-        Tween(MainFrame, 0.18, {BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        Tween(TopBar, 0.18, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        Tween(AccentLine, 0.18, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        Tween(TitleLabel, 0.18, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(MainFrame, 0.18, {BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(TopBar, 0.18, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(AccentLine, 0.18, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(TitleLabel, 0.18, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         if not minimized then
-            Tween(Body, 0.18, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            UILists.WindowMotion.Tween(Body, 0.18, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
         task.wait(0.20)
         if entranceStillActive() then
@@ -24821,6 +24895,7 @@ local function PlayInitialMenuEntrance()
             MainScale.Scale = Config.Scale
             if not minimized then Body.Visible = true end
             ClampFrameToScreen(MainFrame)
+            UILists.WindowMotion.Finish()
         end
         return
     end
@@ -24879,21 +24954,21 @@ local function PlayInitialMenuEntrance()
             Body.Visible = true
         end
     end)
-    Tween(MainFrame, moveDuration, {
+    UILists.WindowMotion.Tween(MainFrame, moveDuration, {
         Size = UDim2.new(0, frameWidth, 0, minimized and 38 or frameHeight),
         BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency,
     }, profileEase, Enum.EasingDirection.Out)
-    Tween(MainScale, moveDuration, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
-    Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, profileEase, Enum.EasingDirection.Out)
-    Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, profileEase, Enum.EasingDirection.Out)
-    Tween(introTitle, 0.48 * profileSpeed, {
+    UILists.WindowMotion.Tween(MainScale, moveDuration, {Scale = Config.Scale}, profileEase, Enum.EasingDirection.Out)
+    UILists.WindowMotion.Tween(TopBar, moveDuration * 0.8, {BackgroundTransparency = originalTopTransparency}, profileEase, Enum.EasingDirection.Out)
+    UILists.WindowMotion.Tween(AccentLine, moveDuration * 0.9, {BackgroundTransparency = originalAccentTransparency}, profileEase, Enum.EasingDirection.Out)
+    UILists.WindowMotion.Tween(introTitle, 0.48 * profileSpeed, {
         Position = TitleLabel.Position,
         TextTransparency = 0,
     }, profileName == "smooth" and Enum.EasingStyle.Back or profileEase, Enum.EasingDirection.Out)
     if not minimized then
-        Tween(Body, 0.42 * profileSpeed, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(Body, 0.42 * profileSpeed, {Position = UDim2.new(0, 0, 0, bodyTop)}, profileEase, Enum.EasingDirection.Out)
     end
-    Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, profileEase, Enum.EasingDirection.Out)
+    UILists.WindowMotion.Tween(revealSeam, moveDuration * 0.62, {BackgroundTransparency = 1}, profileEase, Enum.EasingDirection.Out)
     task.delay(moveDuration * 0.68, function()
         if revealSeam and revealSeam.Parent then revealSeam:Destroy() end
     end)
@@ -24911,7 +24986,7 @@ local function PlayInitialMenuEntrance()
     -- Короткая метка SL расширяется на месте до полного названия.
     introTitle.Text = titleText
     introTitle.TextSize = isMobile and 18 or 18
-    Tween(introTitle, 0.42 * profileSpeed, {
+    UILists.WindowMotion.Tween(introTitle, 0.42 * profileSpeed, {
         Size = TitleLabel.Size,
         TextSize = titleSize,
     }, profileEase, Enum.EasingDirection.Out)
@@ -24926,8 +25001,8 @@ local function PlayInitialMenuEntrance()
         return
     end
     if introTitle.Parent and TitleLabel.Parent then
-        Tween(introTitle, 0.20 * profileSpeed, {TextTransparency = 1}, profileEase, Enum.EasingDirection.Out)
-        Tween(TitleLabel, 0.22 * profileSpeed, {TextTransparency = 0}, profileEase, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(introTitle, 0.20 * profileSpeed, {TextTransparency = 1}, profileEase, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(TitleLabel, 0.22 * profileSpeed, {TextTransparency = 0}, profileEase, Enum.EasingDirection.Out)
         task.wait(0.24 * profileSpeed)
         if introTitle.Parent then introTitle:Destroy() end
     end
@@ -24953,6 +25028,7 @@ local function PlayInitialMenuEntrance()
         Body.Position = UDim2.new(0, 0, 0, bodyTop)
     end
     ClampFrameToScreen(MainFrame)
+    UILists.WindowMotion.Finish()
 end
 
 SelectTab(UIState.TabOrder[1] or "Home")
