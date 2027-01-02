@@ -22159,6 +22159,15 @@ end)()
 ;(function()
 local hiddenTabToggles = {}
 UI_TABS.Settings:Section("Обновления")
+UI_TABS.Settings:Button(VisualText("↻ Перезагрузить скрипт", "↻ Reload script"), function()
+    local env = (ExecutorEnv) or _G
+    local reloadFunction = env.SiriusReload
+    if type(reloadFunction) ~= "function" then
+        Notify("Перезагрузка", "Функция перезагрузки ещё не зарегистрирована.", 4, true)
+        return
+    end
+    reloadFunction()
+end, true)
 UI_TABS.Settings:Button("Проверить обновления GitHub", function()
     local env = (ExecutorEnv) or _G
     local checker = env and env.SiriusCheckUpdates
@@ -23332,15 +23341,6 @@ do
     UI_TABS.Settings:Button("Перезагрузить из исходного файла", requestLocalReload, true)
 end
 
-UI_TABS.Settings:Button("Перезагрузить SiriusLoader с GitHub", function()
-    local env = (ExecutorEnv) or _G
-    local reloadFunction = env.SiriusReload
-    if type(reloadFunction) ~= "function" then
-        Notify("Перезагрузка", "Функция перезагрузки ещё не зарегистрирована.", 4, true)
-        return
-    end
-    reloadFunction()
-end, true)
 
 UI_TABS.Settings:Button("Сбросить настройки", function()
     Config.Transparency, Config.Scale, Config.Notifications, Config.ToggleKey = 0, 1, true, "RightShift"
@@ -24386,17 +24386,22 @@ end)()
         if Unloading then return end
         task.spawn(function()
             if Unloading then return end
-            if updateBusy then
+            if updateBusy or updateDialogOpen then
                 Notify("Перезагрузка", "Обновление уже выполняется.", 3, true)
                 return
             end
-            if type(loadstring) ~= "function" or type(writefile) ~= "function" then
-                Notify("Перезагрузка", "Executor должен поддерживать loadstring и writefile.", 4, true)
+            if type(loadstring) ~= "function" or type(writefile) ~= "function" or type(readfile) ~= "function" or type(isfile) ~= "function" then
+                Notify("Перезагрузка", "Сохранение и восстановление состояния недоступны в этой среде.", 4, true)
                 return
             end
 
             updateBusy = true
-            SaveConfig()
+            local configSaved, configError = SaveConfig()
+            if not configSaved then
+                updateBusy = false
+                Notify("Перезагрузка", "Не удалось сохранить настройки: " .. tostring(configError), 5, true)
+                return
+            end
             Notify("Перезагрузка", "Скачиваю последнюю версию SiriusLoader...", 3, true)
 
             local cacheBust = tostring(os.time()) .. "-" .. tostring(math.floor(os.clock() * 1000000))
@@ -24427,6 +24432,7 @@ end)()
                 return
             end
 
+            if Unloading then updateBusy = false return end
             local compiled, compileError = CompileSource(source)
             if type(compiled) ~= "function" then
                 updateBusy = false
@@ -24435,9 +24441,7 @@ end)()
             end
 
             local snapshot = SnapshotState()
-            local saved, saveError = pcall(function()
-                writefile(UPDATE_PENDING_FILE, HttpService:JSONEncode(snapshot))
-            end)
+            local saved, saveError = ConfigStorage.Write(UPDATE_PENDING_FILE, snapshot, false)
             if not saved then
                 updateBusy = false
                 Notify("Перезагрузка", "Не удалось сохранить состояния функций: " .. tostring(saveError), 5, true)
@@ -24445,7 +24449,7 @@ end)()
             end
 
             Notify("Перезагрузка", "Сохраняю состояние и запускаю свежую версию...", 2, true)
-            task.wait(0.25)
+            if Unloading then updateBusy = false return end
             UnloadHub()
             task.wait(0.15)
             local ok, err = pcall(compiled)
