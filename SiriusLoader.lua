@@ -168,6 +168,127 @@ local Config = {
 
 -- Read only valid JSON objects; retain the last known-good file before writing.
 local ConfigStorage = {}
+-- Bounded, event-driven diagnostics. Stored locally; exports use structured
+-- summaries instead of arbitrary runtime output or configuration contents.
+ConfigStorage.Diagnostics = {Capacity = 200, Entries = {}, Head = 1, Count = 0,
+    Revision = 0, Dropped = 0, Totals = {INFO = 0, WARN = 0, ERROR = 0}, Started = os.clock()}
+do
+    local d = ConfigStorage.Diagnostics
+    function d.Clean(value, limit)
+        local ok, text = pcall(tostring, value)
+        text = ok and text or "Unknown"
+        text = text:gsub("%c", " ")
+        text = text:gsub("https?://%S+", "[URL]")
+        text = text:gsub("[Bb]earer%s+%S+", "[TOKEN]")
+        text = text:gsub("sk%-[%w_%-]+", "[TOKEN]")
+        text = text:gsub("[Aa][Pp][Ii][_%s%-]*[Kk][Ee][Yy]%s*[:=]%s*%S+", "[TOKEN]")
+        text = text:gsub("[Tt][Oo][Kk][Ee][Nn]%s*[:=]%s*%S+", "[TOKEN]")
+        text = text:gsub("[A-Za-z]:[/\\][^%s]+", "[PATH]")
+        text = text:gsub("%d%d%d%d%d%d+", "[ID]")
+        if #text > limit then
+            text = text:sub(1, limit)
+            -- Avoid giving TextBox an incomplete UTF-8 character.
+            for _ = 1, 4 do
+                if utf8.len(text) then break end
+                text = text:sub(1, -2)
+            end
+            text = text .. "..."
+        end
+        if not utf8.len(text) then return "[invalid text]" end
+        return text
+    end
+    function d.Classify(message)
+        local value = string.lower(message)
+        if value:find("attempt to index nil", 1, true) or value:find("attempt to index a nil", 1, true) then return "nil value" end
+        if value:find("attempt to call", 1, true) or value:find("missing handler", 1, true) then return "unavailable function" end
+        if value:find("invalid argument", 1, true) or value:find("bad argument", 1, true) then return "invalid argument" end
+        if value:find("not a valid member", 1, true) then return "missing property" end
+        if value:find("timeout", 1, true) or value:find("timed out", 1, true) then return "timeout" end
+        if value:find("http", 1, true) or value:find("request failed", 1, true) then return "network error" end
+        if value:find("permission", 1, true) or value:find("access denied", 1, true) then return "permission error" end
+        if value:find("destroyed", 1, true) then return "destroyed object" end
+        return "runtime event"
+    end
+    function d.Record(kind, area, message, label, code)
+        if d.Closed then return end
+        if not d.Totals[kind] then kind = "INFO" end
+        local now = os.clock()
+        local detail = d.Clean(message, 420)
+        local source = d.Clean(area, 48)
+        local context = label and d.Clean(label, 120) or ""
+        local summary = code or d.Classify(detail)
+        local line = tonumber(detail:match(":(%d+):") or detail:match("[Ll]ine%s+(%d+)"))
+        if line and line > 1000000 then line = nil end
+        d.Totals[kind] = d.Totals[kind] + 1
+        d.Revision = d.Revision + 1
+        if d.Count > 0 then
+            local index = (d.Head + d.Count - 2) % d.Capacity + 1
+            local last = d.Entries[index]
+            if last and last.Kind == kind and last.Area == source and last.Label == context
+                and last.Detail == detail and now - last.LastClock <= 2 then
+                last.Repeats = last.Repeats + 1
+                last.LastClock = now
+                last.Time = os.date("%H:%M:%S")
+                return
+            end
+        end
+        local index
+        if d.Count == d.Capacity then
+            index = d.Head
+            d.Head = d.Head % d.Capacity + 1
+            d.Dropped = d.Dropped + 1
+        else
+            index = (d.Head + d.Count - 1) % d.Capacity + 1
+            d.Count = d.Count + 1
+        end
+        d.Entries[index] = {Kind = kind, Area = source, Label = context, Detail = detail,
+            Summary = summary, Line = line, Time = os.date("%H:%M:%S"), LastClock = now, Repeats = 1}
+    end
+    function d.Fail(area, label, err)
+        d.Record("ERROR", area, err, label)
+    end
+    function d.List(filters, maxRows, newest)
+        local rows = {}
+        local maximum = math.max(0, tonumber(maxRows) or d.Capacity)
+        for offset = 0, d.Count - 1 do
+            if #rows >= maximum then break end
+            local position = newest and d.Count - 1 - offset or offset
+            local entry = d.Entries[(d.Head + position - 1) % d.Capacity + 1]
+            if not filters or filters[entry.Kind] then rows[#rows + 1] = entry end
+        end
+        return rows
+    end
+    function d.Format(entry, detailed)
+        local context = entry.Label ~= "" and (" / " .. entry.Label) or ""
+        local line = entry.Line and (" | line " .. entry.Line) or ""
+        local repeated = entry.Repeats > 1 and (" x" .. entry.Repeats) or ""
+        return string.format("[%s] %s %s%s: %s%s%s", entry.Time, entry.Kind, entry.Area,
+            context, detailed and entry.Detail or entry.Summary, line, repeated)
+    end
+    function d.Clear()
+        table.clear(d.Entries)
+        d.Head, d.Count, d.Dropped = 1, 0, 0
+        d.Totals = {INFO = 0, WARN = 0, ERROR = 0}
+        d.Revision = d.Revision + 1
+    end
+    function d.Active(registry, children)
+        local active, failed, widgets, childCount = {}, {}, 0, 0
+        for key, widget in pairs(registry) do
+            widgets = widgets + 1
+            if widget.Kind == "toggle" then
+                local ok, value = pcall(function() return widget:Get() end)
+                local status = widget.DiagnosticStatus or "selected"
+                if status ~= "pending" and status ~= "starting" and status ~= "ready" and status ~= "error" then status = "selected" end
+                if ok and value == true then active[#active + 1] = {Name = d.Clean(key, 120), Status = status}
+                elseif status == "error" then failed[#failed + 1] = d.Clean(key, 120) end
+            end
+        end
+        for _, child in ipairs(children) do if not child.Stopped then childCount = childCount + 1 end end
+        table.sort(active, function(a, b) return a.Name < b.Name end)
+        table.sort(failed)
+        return active, failed, widgets, childCount
+    end
+end
 function ConfigStorage.Read(path, backup)
     local function read(candidate)
         if type(readfile) ~= "function" then return nil end
@@ -206,7 +327,10 @@ end
 pcall(function()
     local data, _, recovered = ConfigStorage.Read(CONFIG_FILE, true)
     if type(data) == "table" then
-        if recovered then Config.__SiriusPersistMigration = true end
+        if recovered then
+            Config.__SiriusPersistMigration = true
+            ConfigStorage.Diagnostics.Record("WARN", "Config", "Restored last known-good settings", nil, "backup recovered")
+        end
         do
             -- Older configs could contain stale HiddenTabs values from pre-release UI builds.
             -- Without an explicit schema marker, start with every category visible.
@@ -803,7 +927,7 @@ local function SaveConfig()
         local now = os.clock()
         if not ConfigStorage.LastWarning or now - ConfigStorage.LastWarning > 15 then
             ConfigStorage.LastWarning = now
-            warn("[SiriusLoader] Не удалось сохранить настройки: " .. tostring(err))
+            ConfigStorage.Diagnostics.Fail("Config", "Save settings", err)
         end
     end
     return ok, err
@@ -968,6 +1092,25 @@ local function OnUnload(fn)
     if type(fn) ~= "function" then return end
     if UILists.Closed then pcall(fn) else table.insert(UILists.Cleanups, fn) end
 end
+-- Capture legacy Sirius messages only, not game/chat/plugin output.
+do
+    local d = ConfigStorage.Diagnostics
+    local ok = pcall(function()
+        local service = game:GetService("LogService")
+        Add(service.MessageOut:Connect(function(message, messageType)
+            if type(message) ~= "string" then return end
+            local own = message:match("^%[SiriusLoader[^%]]*%]") or message:match("^%[Sirius Update%]")
+                or message:match("^%[ScriptHub[^%]]*%]") or message:match("^%[Sirius child:[^%]]*%]")
+            if not own then return end
+            local kind = tostring(messageType)
+            if kind:find("Error", 1, true) then kind = "ERROR"
+            elseif kind:find("Warning", 1, true) then kind = "WARN" else kind = "INFO" end
+            d.Record(kind, "Runtime", message)
+        end))
+    end)
+    d.LogSourceAvailable = ok
+    if not ok then d.Record("WARN", "Diagnostics", "LogService unavailable; direct handler logging remains active", nil, "log source unavailable") end
+end
 function UILists.Disconnect()
     local connections = UILists.Conns
     UILists.Conns = {}
@@ -984,11 +1127,13 @@ function UILists.Release()
     UILists.Cleanups = {}
     for i = #cleanups, 1, -1 do
         local ok, err = pcall(cleanups[i])
-        if not ok then warn("[SiriusLoader] Ошибка очистки: " .. tostring(err)) end
+        if not ok then ConfigStorage.Diagnostics.Fail("Cleanup", "Registered cleanup", err) end
     end
     table.clear(UILists.AccentObjects)
     UILists.PinnedCache = nil
     if LocalizationCache then table.clear(LocalizationCache) end
+    ConfigStorage.Diagnostics.Closed = true
+    ConfigStorage.Diagnostics.Clear()
 end
 -- Also used if initialization fails before the main menu exists.
 if type(ExecutorEnv) == "table" then
@@ -1768,6 +1913,7 @@ Add(RunService.Heartbeat:Connect(function(dt)
     local ping = "--"
     pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. "ms" end)
     local count = #Players:GetPlayers()
+    m.fps, m.ping, m.sampledAt = fps, ping, os.clock()
     Footer.Text = (Lang.fpsLabel or "FPS: %d | Ping: %s | Players: %d"):format(fps, ping, count)
     for _, listener in ipairs(m.listeners) do pcall(listener, fps, ping, count) end
 end))
@@ -2259,7 +2405,7 @@ local function CreateChildScript(name)
         local thread = task.spawn(function()
             if not self.Stopped then
                 local ok, err = pcall(callback, self)
-                if not ok then warn("[Sirius child: " .. self.Name .. "] " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Child task", nil, err) end
             end
         end)
         return self:TrackThread(thread)
@@ -3650,14 +3796,14 @@ local function CreateTab(name, icon)
         return false
     end
 
-    function tab:Label(text)
+    function tab:Label(text, rawText)
         local l = New("TextLabel", {
             BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
             Font = Enum.Font.Gotham, Text = tostring(text or ""), TextColor3 = Theme.SubText,
             TextSize = isMobile and 12 or 11, TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center, LayoutOrder = nextOrder(), TextWrapped = true,
-        }, currentSectionContainer)
-        register(l, text)
+        }, currentSectionContainer, rawText)
+        if not rawText then register(l, text) end
         return l
     end
 
@@ -3802,13 +3948,14 @@ local function CreateTab(name, icon)
         end)
 
         local function run()
+            if Unloading then return false end
             if type(callback) ~= "function" then
-                local message = "Button '" .. tostring(text) .. "' has no callback (nil)"
-                warn("[SiriusLoader Callback Guard] " .. message)
-                Notify("Ошибка обработчика", message, 5, true)
+                ConfigStorage.Diagnostics.Fail("Button", name .. "/" .. text, "Missing handler")
+                Notify(VisualText("Ошибка", "Error"), VisualText("Функция недоступна. Подробности в Diagnostics.", "Feature unavailable. See Diagnostics."), 4, true)
                 return false
             end
             task.spawn(function()
+                if Unloading then return end
                 local function traceback(problem)
                     local message = tostring(problem)
                     if type(debug) == "table" and type(debug.traceback) == "function" then
@@ -3819,8 +3966,8 @@ local function CreateTab(name, icon)
                 end
                 local ok, err = xpcall(callback, traceback)
                 if not ok then
-                    warn("[SiriusLoader Button] " .. tostring(text) .. " -> " .. tostring(err))
-                    Notify("Ошибка", tostring(text) .. ": " .. tostring(err):sub(1, 120), 5, true)
+                    ConfigStorage.Diagnostics.Fail("Button", name .. "/" .. text, err)
+                    Notify(VisualText("Ошибка", "Error"), tostring(text) .. ": " .. VisualText("не удалось выполнить. См. Diagnostics.", "could not complete. See Diagnostics."), 4, true)
                 end
             end)
             return true
@@ -3971,12 +4118,16 @@ local function CreateTab(name, icon)
             Text = "", TextColor3 = Theme.Text, TextSize = isMobile and 13 or 11, ClearTextOnFocus = false, ClipsDescendants = true,
         }, f)
         Round(box, 5)
-        box.FocusLost:Connect(function() pcall(callback, box.Text) end)
+        box.FocusLost:Connect(function()
+            if Unloading or type(callback) ~= "function" then return end
+            local ok, err = pcall(callback, box.Text)
+            if not ok then ConfigStorage.Diagnostics.Fail("Input", name .. "/" .. text, err) end
+        end)
         register(f, text)
         return box
     end
 
-    function tab:CodeBox(placeholder, height)
+    function tab:CodeBox(placeholder, height, registerName)
         height = math.clamp(math.floor(tonumber(height) or 150), 80, 600)
         local f = New("ScrollingFrame", {
             BackgroundColor3 = dashboardMode and Color3.fromRGB(16, 16, 22) or Theme.Background:Lerp(Theme.Element, 0.35),
@@ -3993,7 +4144,7 @@ local function CreateTab(name, icon)
             PlaceholderText = placeholder or "", PlaceholderColor3 = Theme.SubText, Text = "",
             TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
         }, f)
-        register(f, "Код")
+        if registerName ~= false then register(f, registerName or "Код") end
         return box
     end
 
@@ -4046,7 +4197,7 @@ local function CreateTab(name, icon)
         }, sw)
         Round(knob, 8)
 
-        local obj = {Kind = "toggle"}
+        local obj = {Kind = "toggle", DiagnosticStatus = "selected"}
         local function render(animate)
             local t = animate and 0.24 or 0
             Tween(sw, t, {
@@ -4063,6 +4214,7 @@ local function CreateTab(name, icon)
         local pending, running, attempted = nil, false, false
         local function dispatch(nextState)
             pending = nextState
+            obj.DiagnosticStatus = "pending"
             if running then return end
             running = true
             task.spawn(function()
@@ -4071,9 +4223,14 @@ local function CreateTab(name, icon)
                     local requested = pending
                     pending = nil
                     attempted = requested or attempted
+                    obj.DiagnosticStatus = "starting"
                     local ok, err = pcall(callback, requested)
                     if ok and not requested then attempted = false end
-                    if not ok then warn("[SiriusLoader] " .. text .. ": " .. tostring(err)) end
+                    if not ok then ConfigStorage.Diagnostics.Fail("Toggle", name .. "/" .. text, err) end
+                    if pending ~= nil then obj.DiagnosticStatus = "pending"
+                    elseif not ok then obj.DiagnosticStatus = "error"
+                    elseif state == requested then obj.DiagnosticStatus = requested and "ready" or "selected"
+                    else obj.DiagnosticStatus = "selected" end
                 end
                 running, obj.CallbackThread = false, nil
             end)
@@ -4083,7 +4240,8 @@ local function CreateTab(name, icon)
             state = v and true or false
             render(true)
             if RefreshPinnedPanel then RefreshPinnedPanel() end
-            if not silent then dispatch(state) else pending = nil end
+            if not silent then dispatch(state)
+            else pending = nil obj.DiagnosticStatus = "selected" end
         end
         function obj:Get() return state end
         function obj:StopForUnload()
@@ -4094,9 +4252,10 @@ local function CreateTab(name, icon)
             running, obj.CallbackThread = false, nil
             if shouldStop then
                 local ok, err = pcall(callback, false)
-                if not ok then warn("[SiriusLoader] Не удалось отключить " .. text .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Disable", name .. "/" .. text, err) end
             end
             attempted = false
+            obj.DiagnosticStatus = "selected"
         end
 
         local tHovered = false
@@ -4254,7 +4413,7 @@ local function CreateTab(name, icon)
             valLabel.Text = displayText
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, value)
-                if not ok then warn("[ScriptHub Slider Error]: " .. text .. " -> " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Slider", name .. "/" .. text, err) end
             end
         end
         function obj:Set(v, silent) setValue(v, silent) end
@@ -4282,7 +4441,7 @@ local function CreateTab(name, icon)
                 setValue(parsed, false)
                 if obj.OnRelease then
                     local ok, err = pcall(obj.OnRelease, value)
-                    if not ok then warn("[SiriusLoader Slider Input Error]: " .. tostring(err)) end
+                    if not ok then ConfigStorage.Diagnostics.Fail("Slider input", name .. "/" .. text, err) end
                 end
             end
             Tween(valLabel, 0.12, {BackgroundTransparency = 0.12}, Enum.EasingStyle.Quad)
@@ -4305,7 +4464,7 @@ local function CreateTab(name, icon)
             page.ScrollingEnabled = true
             if obj.OnRelease then
                 local ok, err = pcall(obj.OnRelease, value)
-                if not ok then warn("[SiriusLoader Slider Release Error]: " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Slider release", name .. "/" .. text, err) end
             end
         end
         local function beginSliderInput(input)
@@ -4443,7 +4602,7 @@ local function CreateTab(name, icon)
             refreshButton()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, multi and table.clone(selected) or selected)
-                if not ok then warn("[SiriusLoader Dropdown Error] " .. tostring(text) .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Dropdown", name .. "/" .. text, err) end
             end
         end
         local popup, overlay
@@ -4663,7 +4822,7 @@ local function CreateTab(name, icon)
             updating = false
             if type(callback) == "function" then
                 local ok, err = pcall(callback, low, high)
-                if not ok then warn("[SiriusLoader RangeSlider Error] " .. tostring(text) .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Range", name .. "/" .. text, err) end
             end
         end
         lowSlider = self:Slider(tostring(text) .. " · от", min, max, low, function(value)
@@ -4680,7 +4839,7 @@ local function CreateTab(name, icon)
         local function notifyRelease()
             if type(obj.OnRelease) == "function" then
                 local ok, err = pcall(obj.OnRelease, low, high)
-                if not ok then warn("[SiriusLoader RangeSlider Release Error] " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Range release", name .. "/" .. text, err) end
             end
         end
         lowSlider.OnRelease = notifyRelease
@@ -4696,7 +4855,10 @@ local function CreateTab(name, icon)
             lowSlider:Set(low, true)
             highSlider:Set(high, true)
             updating = false
-            if not silent and type(callback) == "function" then pcall(callback, low, high) end
+            if not silent and type(callback) == "function" then
+                local ok, err = pcall(callback, low, high)
+                if not ok then ConfigStorage.Diagnostics.Fail("Range", name .. "/" .. text, err) end
+            end
         end
         WidgetRegistry[name .. "/" .. text] = obj
         return obj
@@ -4768,7 +4930,7 @@ local function CreateTab(name, icon)
             rgbBox.Text = string.format("%d, %d, %d", red, green, blue)
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, Color3.fromRGB(red, green, blue), alpha)
-                if not ok then warn("[SiriusLoader ColorPicker Error] " .. tostring(text) .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Color", name .. "/" .. text, err) end
             end
         end
         local function parseHex()
@@ -4875,7 +5037,7 @@ local function CreateTab(name, icon)
             render()
             if not silent and type(callback) == "function" then
                 local ok, err = pcall(callback, selected)
-                if not ok then warn("[SiriusLoader Segmented Error] " .. tostring(text) .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Choice", name .. "/" .. text, err) end
             end
         end
         for index, choice in ipairs(choices) do
@@ -5001,7 +5163,7 @@ local function CreateTab(name, icon)
         local function fire(value)
             if type(callback) == "function" then
                 local ok, err = pcall(callback, value, mode, keyName)
-                if not ok then warn("[SiriusLoader Keybind Error] " .. tostring(text) .. ": " .. tostring(err)) end
+                if not ok then ConfigStorage.Diagnostics.Fail("Keybind", name .. "/" .. text, err) end
             end
         end
         local function hasModifier(name, baseKey)
@@ -20821,151 +20983,201 @@ end, true)
 end)()
 -- ==================== DIAGNOSTICS MODULE ====================
 ;(function()
-    UI_TABS.Diagnostics:Section("Состояние SiriusLoader")
-    local logEntries = {}
-    local logLimit = 180
-    local logFilters = {INFO = true, WARN = true, ERROR = true}
-    local diagnosticsClock = 0
-    local runtimeLabel = UI_TABS.Diagnostics:Label("Ожидание диагностики...")
-    local logLabel = UI_TABS.Diagnostics:Label("Журнал пока пуст.")
-    local statusLabel = UI_TABS.Diagnostics:Label("Инициализация...")
-    local logUsage = UI_TABS.Diagnostics:ProgressBar("Заполненность журнала", 0, logLimit, 0)
-    local function executorName()
-        local name = "Неизвестен"
-        if type(identifyexecutor) == "function" then
-            local ok, result = pcall(identifyexecutor)
-            if ok and type(result) == "string" and result ~= "" then name = result end
-        end
-        return name
+    local tab, d = UI_TABS.Diagnostics, ConfigStorage.Diagnostics
+    local filters = {INFO = true, WARN = true, ERROR = true}
+    local logRevision, lastRuntime, exportCount = -1, -math.huge, 0
+    tab:Section(VisualText("Состояние", "Status"))
+    local runtimeLabel = tab:Label("", true)
+    local sessionLabel = tab:Label("", true)
+    local capabilityLabel = tab:Label("", true)
+    local function readOnly(placeholder, height)
+        local box = tab:CodeBox(placeholder, height, false)
+        box.TextEditable = false
+        box.ClearTextOnFocus = false
+        return box
     end
-    local function available(value)
-        local kind = type(value)
-        return kind == "function" or kind == "table" or kind == "userdata"
+    tab:Section(VisualText("Активные модули", "Active modules"))
+    tab:Label(VisualText("Включённые переключатели и результат последнего запуска. ВКЛ не гарантирует работу в каждой игре.",
+        "Enabled toggles and last startup result. Enabled does not guarantee runtime compatibility."))
+    local activeBox = readOnly(VisualText("Нет включённых функций", "No enabled features"), 145)
+    tab:Section(VisualText("Журнал событий", "Event log"))
+    local journalStatus = tab:Label("", true)
+    local usage = tab:ProgressBar(VisualText("Заполненность журнала", "Log capacity"), 0, d.Capacity, 0)
+    local logBox = readOnly(VisualText("Журнал пуст", "Log is empty"), 220)
+    local function setText(widget, value)
+        if widget.Text ~= value then widget.Text = value end
     end
-    local function makeReport()
-        local checks = {
-            {"Drawing API", available(Drawing)},
-            {"HTTP request", available((ExecutorEnv.syn and ExecutorEnv.syn.request) or (http and http.request) or http_request or request)},
-            {"loadstring", type(loadstring) == "function"},
-            {"readfile / writefile", type(readfile) == "function" and type(writefile) == "function"},
-            {"isfile / makefolder", type(isfile) == "function" and type(makefolder) == "function"},
-            {"setclipboard", type(setclipboard) == "function" or type(toclipboard) == "function"},
-            {"getgenv", type(getgenv) == "function"},
-            {"hookmetamethod", type(hookmetamethod) == "function"},
-            {"identifyexecutor", type(identifyexecutor) == "function"},
-        }
-        local widgetCount = 0
-        for _ in pairs(WidgetRegistry) do widgetCount += 1 end
-        local lines = {
-            "SiriusLoader diagnostics",
-            "Executor: " .. executorName(),
-            "PlaceId: " .. tostring(game.PlaceId),
-            "JobId: " .. tostring(game.JobId),
-            "Players: " .. tostring(#Players:GetPlayers()) .. "/" .. tostring(Players.MaxPlayers),
-            "Widgets: " .. tostring(widgetCount),
-            "Tracked child scripts: " .. tostring(#ChildScripts),
-        }
-        for _, check in ipairs(checks) do
-            table.insert(lines, string.format("%s: %s", check[1], check[2] and "available" or "missing"))
+    local function visible()
+        return not Unloading and MainFrame.Visible and not minimized and tab.Page and tab.Page.Visible
+    end
+    local function snapshot()
+        local active, failed, widgets, children = d.Active(WidgetRegistry, ChildScripts)
+        local connections, mem = 0, nil
+        for _, connection in ipairs(UILists.Conns) do
+            local ok, connected = pcall(function() return connection.Connected end)
+            if ok and connected then connections += 1 end
         end
-        return table.concat(lines, "\n")
+        local ok, value = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+        if ok and type(value) == "number" and value == value and value > 0 and value < math.huge then mem = math.floor(value + 0.5) end
+        return {active = active, failed = failed, widgets = widgets, children = children,
+            connections = connections, memory = mem, fps = UILists.Metrics.fps,
+            uptime = math.max(0, math.floor(os.clock() - d.Started))}
+    end
+    local function activeLines(sample, localized)
+        local lines = {}
+        for _, entry in ipairs(sample.active) do
+            local status = entry.Status
+            if localized then
+                status = status == "ready" and VisualText("запуск выполнен", "started")
+                    or status == "pending" and VisualText("ожидание", "pending")
+                    or status == "starting" and VisualText("запускается", "starting")
+                    or status == "error" and VisualText("ошибка", "error")
+                    or VisualText("ВКЛ (не проверено)", "ON (unverified)")
+            end
+            lines[#lines + 1] = "[" .. status .. "] " .. entry.Name
+        end
+        for _, name in ipairs(sample.failed) do
+            lines[#lines + 1] = "[" .. (localized and VisualText("ошибка отключения", "disable error") or "disable error") .. "] " .. name
+        end
+        return lines
+    end
+    local function capabilities()
+        local clipboard = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
+        return {
+            {"File reading", type(readfile) == "function"},
+            {"File writing", type(writefile) == "function"},
+            {"Clipboard", type(clipboard) == "function"},
+            {"Own log capture", d.LogSourceAvailable == true},
+        }
+    end
+    local function capabilityText(localized)
+        local lines = {}
+        for _, item in ipairs(capabilities()) do
+            lines[#lines + 1] = item[1] .. ": " .. (item[2] and (localized and VisualText("доступно", "available") or "available")
+                or (localized and VisualText("недоступно", "unavailable") or "unavailable"))
+        end
+        return table.concat(lines, " | ")
     end
     local function refreshRuntime()
-        local widgetCount = 0
-        for _ in pairs(WidgetRegistry) do widgetCount += 1 end
-        runtimeLabel.Text = "Executor: " .. executorName()
-            .. " | Widgets: " .. tostring(widgetCount)
-            .. " | Child scripts: " .. tostring(#ChildScripts)
+        local sample = snapshot()
+        setText(runtimeLabel, string.format(VisualText("ВКЛ: %d | Виджеты: %d | Дочерние задачи: %d",
+            "ON: %d | Widgets: %d | Child tasks: %d"), #sample.active, sample.widgets, sample.children))
+        setText(sessionLabel, string.format(VisualText("Соединения (учт.): %d | FPS: %s | Память клиента: %s MB | Время: %ds",
+            "Tracked connections: %d | FPS: %s | Client memory: %s MB | Uptime: %ds"),
+            sample.connections, tostring(sample.fps or "--"), tostring(sample.memory or "--"), sample.uptime))
+        setText(capabilityLabel, capabilityText(true))
+        local lines = activeLines(sample, true)
+        setText(activeBox, #lines > 0 and table.concat(lines, "\n") or VisualText("Нет включённых функций", "No enabled features"))
+        lastRuntime = os.clock()
     end
-    local function refreshLog()
-        local visible = {}
-        for i = #logEntries, math.max(1, #logEntries - 39), -1 do
-            local entry = logEntries[i]
-            local include = logFilters[entry.kind] == true
-            if include then
-                table.insert(visible, string.format("[%s] %s  %s", entry.time, entry.kind, entry.message))
-            end
-        end
-        logLabel.Text = #visible > 0 and table.concat(visible, "\n") or "Нет записей для выбранного фильтра."
-        logUsage:Set(#logEntries, true)
-    end
-    UI_TABS.Diagnostics:Section("Журнал событий")
-    UI_TABS.Diagnostics:MultiDropdown("Типы событий", {
-        {id = "INFO", label = "Информация"},
-        {id = "WARN", label = "Предупреждения"},
-        {id = "ERROR", label = "Ошибки"},
-    }, {"INFO", "WARN", "ERROR"}, function(values)
-        logFilters = {INFO = false, WARN = false, ERROR = false}
-        for _, value in ipairs(values) do logFilters[value] = true end
-        refreshLog()
-    end)
-    UI_TABS.Diagnostics:Button("Скопировать журнал", function()
+    local function refreshLog(force)
+        if not force and logRevision == d.Revision then return end
+        logRevision = d.Revision
         local lines = {}
-        for _, entry in ipairs(logEntries) do
-            table.insert(lines, string.format("[%s] %s  %s", entry.time, entry.kind, entry.message))
+        for _, entry in ipairs(d.List(filters, 50, true)) do
+            lines[#lines + 1] = d.Format(entry, true)
         end
-        local payload = #lines > 0 and table.concat(lines, "\n") or "SiriusLoader log is empty."
+        setText(logBox, #lines > 0 and table.concat(lines, "\n") or VisualText("Нет записей для фильтра", "No entries match the filter"))
+        setText(journalStatus, string.format("INFO %d  |  WARN %d  |  ERROR %d  ·  %d/%d",
+            d.Totals.INFO, d.Totals.WARN, d.Totals.ERROR, d.Count, d.Capacity)
+            .. " · " .. VisualText("до 50 последних (экспорт всех записей)", "latest 50 (export all retained)"))
+        usage:Set(d.Count, true)
+    end
+    local function safeReport(onlyLog)
+        local lines = {}
+        if not onlyLog then
+            local sample = snapshot()
+            lines = {"SiriusLoader diagnostics", "Report format: 1",
+                "Client FPS (last menu sample): " .. tostring(sample.fps or "unavailable"),
+                "Client memory MB (whole client): " .. tostring(sample.memory or "unavailable"),
+                "Uptime seconds: " .. sample.uptime,
+                "Registered widgets: " .. sample.widgets,
+                "Tracked connected listeners: " .. sample.connections,
+                "Active child tasks: " .. sample.children,
+                "Requested active toggles: " .. #sample.active,
+                "Capabilities: " .. capabilityText(false),
+                "", "Active modules (requested state; not engine verification):"}
+            for _, line in ipairs(activeLines(sample, false)) do lines[#lines + 1] = line end
+            if #sample.active == 0 and #sample.failed == 0 then lines[#lines + 1] = "(none)" end
+            lines[#lines + 1] = ""
+        end
+        lines[#lines + 1] = string.format("Events: INFO %d | WARN %d | ERROR %d | retained %d | evicted %d",
+            d.Totals.INFO, d.Totals.WARN, d.Totals.ERROR, d.Count, d.Dropped)
+        lines[#lines + 1] = "Structured log (raw messages excluded):"
+        for _, entry in ipairs(d.List(nil, d.Capacity, false)) do lines[#lines + 1] = d.Format(entry, false) end
+        return table.concat(lines, "\n")
+    end
+    local function copy(onlyLog)
         local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
-        if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
-        writer(payload)
-        Notify("Diagnostics", "Журнал скопирован (" .. tostring(#logEntries) .. " записей)", 2)
+        if type(writer) ~= "function" then
+            Notify("Diagnostics", VisualText("Буфер недоступен. Можно сохранить отчёт в файл.", "Clipboard unavailable. Save a report file instead."), 3, true)
+            return
+        end
+        local ok, err = pcall(writer, safeReport(onlyLog))
+        if ok then Notify("Diagnostics", VisualText("Скопировано. Проверь отчёт перед отправкой.", "Copied. Review the report before sharing."), 3, true)
+        else
+            d.Fail("Diagnostics", "Clipboard export", err)
+            Notify("Diagnostics", VisualText("Не удалось скопировать отчёт.", "Could not copy report."), 3, true)
+        end
+    end
+    tab:MultiDropdown(VisualText("Типы событий", "Event types"), {
+        {id = "INFO", label = VisualText("Информация", "Information")},
+        {id = "WARN", label = VisualText("Предупреждения", "Warnings")},
+        {id = "ERROR", label = VisualText("Ошибки", "Errors")},
+    }, {"INFO", "WARN", "ERROR"}, function(values)
+        filters = {INFO = false, WARN = false, ERROR = false}
+        for _, value in ipairs(values) do if filters[value] ~= nil then filters[value] = true end end
+        if visible() then refreshLog(true) else logRevision = -1 end
+    end)
+    tab:Button(VisualText("Скопировать журнал", "Copy log"), function() copy(true) end, true)
+    tab:Button(VisualText("Очистить журнал", "Clear log"), function()
+        d.Clear()
+        refreshLog(true)
+        Notify("Diagnostics", VisualText("Журнал очищен", "Log cleared"), 2)
     end, true)
-    UI_TABS.Diagnostics:Button("Очистить журнал", function()
-        table.clear(logEntries)
-        refreshLog()
-        Notify("Diagnostics", "Журнал очищен", 2)
-    end, true)
-    UI_TABS.Diagnostics:Section("Проверка окружения")
-    UI_TABS.Diagnostics:Button("Обновить диагностику", function()
+    tab:Section(VisualText("Экспорт отчёта", "Export report"))
+    tab:Label(VisualText("Отчёт создаётся только вручную. Сырые сообщения, данные сервера и конфиги не добавляются. Проверь текст перед отправкой.",
+        "Reports are created manually. Raw messages, server identifiers and configs are excluded. Review before sharing."))
+    tab:Button(VisualText("Обновить диагностику", "Refresh diagnostics"), function()
         refreshRuntime()
-        statusLabel.Text = makeReport()
-        Notify("Diagnostics", "Проверка завершена", 2)
+        refreshLog(true)
     end, true)
-    UI_TABS.Diagnostics:Button("Скопировать отчёт окружения", function()
-        local writer = setclipboard or toclipboard or (ExecutorEnv and ExecutorEnv.setclipboard)
-        if type(writer) ~= "function" then error("Буфер обмена недоступен", 0) end
-        writer(makeReport())
-        Notify("Diagnostics", "Отчёт скопирован", 2)
-    end, true)
-    statusLabel.Text = makeReport()
-    refreshRuntime()
-    refreshLog()
-    local logRefreshPending = false
-    local function queueLogRefresh()
-        if logRefreshPending or Unloading then return end
-        logRefreshPending = true
-        task.delay(0.15, function()
-            logRefreshPending = false
-            if not Unloading and ScreenGui and ScreenGui.Parent then refreshLog() end
-        end)
-    end
-
-    local okLog, logService = pcall(function() return game:GetService("LogService") end)
-    if okLog and logService then
-        Add(logService.MessageOut:Connect(function(message, messageType)
-            local kind = "INFO"
-            local typeName = tostring(messageType)
-            if typeName:find("Error") then kind = "ERROR"
-            elseif typeName:find("Warning") then kind = "WARN" end
-            table.insert(logEntries, {
-                time = os.date("%H:%M:%S"),
-                kind = kind,
-                message = tostring(message):gsub("[\r\n]+", " "):sub(1, 260),
-            })
-            while #logEntries > logLimit do table.remove(logEntries, 1) end
-            queueLogRefresh()
-        end))
-    else
-        table.insert(logEntries, {time = os.date("%H:%M:%S"), kind = "WARN", message = "LogService.MessageOut недоступен"})
-        refreshLog()
-    end
-    Add(RunService.Heartbeat:Connect(function(dt)
-        diagnosticsClock += dt
-        if diagnosticsClock >= 2 then
-            diagnosticsClock = 0
-            refreshRuntime()
+    tab:Button(VisualText("Скопировать отчёт", "Copy report"), function() copy(false) end, true)
+    tab:Button(VisualText("Сохранить отчёт (.txt)", "Save report (.txt)"), function()
+        if type(writefile) ~= "function" then
+            Notify("Diagnostics", VisualText("Запись файлов недоступна. Скопируй отчёт.", "File writing unavailable. Copy the report."), 3, true)
+            return
         end
-    end))
+        exportCount += 1
+        local filename = "Sirius_Diagnostics_" .. os.date("%Y%m%d_%H%M%S") .. "_" .. exportCount .. ".txt"
+        local payload = safeReport(false)
+        local ok, err = pcall(writefile, filename, payload)
+        if ok and type(readfile) == "function" then
+            local readOK, result = pcall(readfile, filename)
+            if not readOK or result ~= payload then ok, err = false, "Report write verification failed" end
+        end
+        if ok then
+            Notify("Diagnostics", VisualText("Сохранено: ", "Saved: ") .. filename, 4, true)
+        else
+            d.Fail("Diagnostics", "File export", err)
+            Notify("Diagnostics", VisualText("Не удалось сохранить отчёт.", "Could not save report."), 3, true)
+        end
+    end, true)
+    local function onVisible()
+        if not visible() then return end
+        refreshRuntime()
+        refreshLog(true)
+    end
+    Add(tab.Page:GetPropertyChangedSignal("Visible"):Connect(onVisible))
+    Add(MainFrame:GetPropertyChangedSignal("Visible"):Connect(onVisible))
+    -- Reuse the existing UI sampler, not an additional Heartbeat connection.
+    table.insert(UILists.Metrics.listeners, function()
+        if not visible() then return end
+        if os.clock() - lastRuntime >= 1 then refreshRuntime() end
+        refreshLog(false)
+    end)
+    d.Record("INFO", "Diagnostics", "Local diagnostics ready", nil, "diagnostics ready")
+    onVisible()
 end)()
 -- ==================== SETTINGS MODULE ====================
 ;(function()
