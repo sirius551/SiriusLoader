@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 
-source = (pathlib.Path(__file__).resolve().parents[1] / "SiriusLoader.lua").read_text(encoding="utf-8")
+source = (pathlib.Path(__file__).resolve().parents[1] / "SiriusX.lua").read_text(encoding="utf-8")
 
 def extract(start, end):
     i = source.index(start)
@@ -43,3 +43,4 @@ sections = {
 for marker, section in sections.items():
     mock = mock.replace(marker, luau_subset(section))
 run(mock)
+
