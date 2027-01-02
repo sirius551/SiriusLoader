@@ -136,6 +136,8 @@ local Config = {
     InterfaceStyle = "dashboard",
     MenuAnimation = "book",
     MenuAnimationMode = "smooth",
+    MenuAnimationSpeed = 1,
+    MenuParticleSize = 1,
     MenuBlurEnabled = true,
     MenuBlurSize = 16,
     MenuBlurDefaultsVersion = 3,
@@ -400,6 +402,9 @@ Config.HiddenTabs = type(Config.HiddenTabs) == "table" and Config.HiddenTabs or 
 Config.SectionOrder = type(Config.SectionOrder) == "table" and Config.SectionOrder or {}
 Config.AutoGameProfiles = Config.AutoGameProfiles ~= false
 Config.GameProfileBindings = type(Config.GameProfileBindings) == "table" and Config.GameProfileBindings or {}
+for placeId, name in pairs(Config.GameProfileBindings) do
+    if type(placeId) ~= "string" or type(name) ~= "string" or name == "" then Config.GameProfileBindings[placeId] = nil end
+end
 Config.FavoriteServers = type(Config.FavoriteServers) == "table" and Config.FavoriteServers or {}
 Config.RecentServers = type(Config.RecentServers) == "table" and Config.RecentServers or {}
 do
@@ -441,6 +446,8 @@ Config.MatrixClassicCollapsed = type(Config.MatrixClassicCollapsed) == "table" a
 Config.MatrixClassicHidden = type(Config.MatrixClassicHidden) == "table" and Config.MatrixClassicHidden or {}
 Config.MatrixCollapsed = type(Config.MatrixCollapsed) == "table" and Config.MatrixCollapsed or {}
 Config.MenuAnimationMode = (Config.MenuAnimationMode == "snappy" or Config.MenuAnimationMode == "minimal") and Config.MenuAnimationMode or "smooth"
+Config.MenuAnimationSpeed = math.clamp(tonumber(Config.MenuAnimationSpeed) or 1, 0.5, 2.5)
+Config.MenuParticleSize = math.clamp(tonumber(Config.MenuParticleSize) or 1, 0.7, 2.0)
 Config.MenuBlurEnabled = Config.MenuBlurEnabled ~= false
 Config.MenuBlurSize = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56)
 Config.JumpBehindMaxDistance = math.clamp(tonumber(Config.JumpBehindMaxDistance) or 10000, 50, 10000)
@@ -453,6 +460,180 @@ Config.ESPTrustedPlayers = type(Config.ESPTrustedPlayers) == "table" and Config.
 Config.FPSOptions = type(Config.FPSOptions) == "table" and Config.FPSOptions or {}
 local validMenuAnimations = {book = true, zoom = true, slide = true, fade = true, particles = true, none = true}
 if not validMenuAnimations[Config.MenuAnimation] then Config.MenuAnimation = "book" end
+-- Let the player choose their interface before constructing the full UI.
+do
+    if Config.FirstRunSetupCompleted ~= true then
+        local screen
+        local ok, err = pcall(function()
+            local selectedStyle = Config.InterfaceStyle
+            local selectedLight = Config.LightTheme == true
+            local selectedAccent = table.clone(Config.Accent)
+            local done = false
+            local function tr(ru, en) return Config.Language == "en" and en or ru end
+            local function make(class, props, parent)
+                local obj = Instance.new(class)
+                for key, value in pairs(props) do obj[key] = value end
+                obj.Parent = parent
+                return obj
+            end
+            local function corner(obj, radius)
+                make("UICorner", {CornerRadius=UDim.new(0,radius)}, obj)
+            end
+            local function text(parent, value, position, size, font, point)
+                return make("TextLabel", {Text=value, Position=position, Size=size,
+                    TextColor3=Color3.fromRGB(235,238,247), BackgroundTransparency=1,
+                    TextWrapped=true, Font=font or Enum.Font.GothamMedium,
+                    TextSize=point or 12, TextXAlignment=Enum.TextXAlignment.Left}, parent)
+            end
+            local function button(parent, value, position, size, action)
+                local btn = make("TextButton", {Text=value, Position=position, Size=size,
+                    Font=Enum.Font.GothamBold, TextSize=12, TextWrapped=true,
+                    TextColor3=Color3.fromRGB(235,238,247), BackgroundColor3=Color3.fromRGB(35,39,53),
+                    BorderSizePixel=0, AutoButtonColor=true}, parent)
+                corner(btn,8)
+                btn.Activated:Connect(action)
+                return btn
+            end
+            screen=make("ScreenGui",{Name="SiriusFirstRunSetup",ResetOnSpawn=false,IgnoreGuiInset=true,
+                DisplayOrder=1001,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},PlayerGui)
+            local shade=make("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(5,7,12),
+                BackgroundTransparency=0.22,BorderSizePixel=0,Active=true},screen)
+            local panel=make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+                Size=UDim2.fromScale(.94,.90),BackgroundColor3=Color3.fromRGB(17,20,29),BorderSizePixel=0},shade)
+            corner(panel,16)
+            make("UISizeConstraint",{MaxSize=Vector2.new(870,610)},panel)
+            local title=text(panel,tr("Настрой SiriusX","Set up SiriusX"),UDim2.fromOffset(18,12),UDim2.new(1,-36,0,30),Enum.Font.GothamBold,21)
+            local subtitle=text(panel,tr("Выбери интерфейс и оформление. Всё можно изменить позже.","Choose your interface and appearance. You can change these later."),UDim2.fromOffset(18,43),UDim2.new(1,-36,0,38),nil,12)
+            local scroll=make("ScrollingFrame",{Position=UDim2.fromOffset(18,88),Size=UDim2.new(1,-36,1,-150),
+                BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,
+                CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+                ScrollingDirection=Enum.ScrollingDirection.Y},panel)
+            local layout=make("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,9)},scroll)
+            local narrow=bootViewport.X < 700 or isMobile
+            local styleRow=make("Frame",{Size=UDim2.new(1,-7,0,narrow and 432 or 193),
+                BackgroundTransparency=1,LayoutOrder=1},scroll)
+            local cards={}
+            local previewAccents={}
+            local previewSurfaces={}
+            local previewText={}
+            local function tile(parent,x,y,w,h,kind)
+                local f=make("Frame",{Position=UDim2.fromScale(x,y),Size=UDim2.fromScale(w,h),
+                    BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(32,36,49)},parent)
+                corner(f,2)
+                if kind=="accent" then previewAccents[#previewAccents+1]=f
+                else previewSurfaces[#previewSurfaces+1]={obj=f,kind=kind} end
+                return f
+            end
+            local function diagram(preview,style)
+                if style=="dashboard" then
+                    tile(preview,.04,.06,.92,.13,"accent")
+                    tile(preview,.04,.24,.23,.69,"base")
+                    for k=1,5 do tile(preview,.07,.27+(k-1)*.12,.17,.07,k==1 and "accent" or "muted") end
+                    tile(preview,.31,.24,.65,.27,"base")
+                    tile(preview,.31,.56,.31,.37,"base")
+                    tile(preview,.66,.56,.30,.37,"base")
+                    for k=1,3 do tile(preview,.36,.30+(k-1)*.06,.48-k*.05,.025,"muted") end
+                elseif style=="matrixClassic" then
+                    tile(preview,.04,.06,.92,.13,"base")
+                    for k=1,4 do tile(preview,.04+(k-1)*.23,.23,.20,.09,k==1 and "accent" or "muted") end
+                    for k=1,3 do
+                        local x=.04+(k-1)*.31
+                        tile(preview,x,.37,.28,.56,"base")
+                        tile(preview,x,.37,.28,.09,"accent")
+                        for j=1,4 do tile(preview,x+.025,.50+(j-1)*.09,.22,.04,"muted") end
+                    end
+                else
+                    tile(preview,.04,.06,.92,.13,"base")
+                    for k=1,5 do
+                        local x=.04+(k-1)*.185
+                        local h=.72-(k%3)*.11
+                        tile(preview,x,.24,.16,h,"base")
+                        tile(preview,x,.24,.16,.075,"accent")
+                        for j=1,math.floor(h/.10)-1 do tile(preview,x+.012,.34+(j-1)*.09,.13,.035,"muted") end
+                    end
+                end
+            end
+            local render
+            for i, item in ipairs({
+                {id="dashboard",name="Dashboard",desc=tr("Боковая навигация и разделы","Sidebar and sections")},
+                {id="matrixClassic",name="Matrix Classic",desc=tr("Вкладки сверху и крупные колонки","Top tabs and wide columns")},
+                {id="matrix",name="Matrix",desc=tr("Компактные независимые панели","Compact independent panels")},
+            }) do
+                local card=make("TextButton",{Text="",AutoButtonColor=false,BorderSizePixel=0,
+                    Position=narrow and UDim2.fromOffset(0,(i-1)*144) or UDim2.new((i-1)/3,4,0,0),
+                    Size=narrow and UDim2.new(1,0,0,136) or UDim2.new(1/3,-9,1,0),
+                    BackgroundColor3=Color3.fromRGB(33,37,49)},styleRow)
+                corner(card,10)
+                local stroke=make("UIStroke",{Color=Color3.fromRGB(68,75,94),Thickness=1.5},card)
+                local preview=make("Frame",{Position=UDim2.fromOffset(9,9),Size=UDim2.new(1,-18,1,-58),
+                    BackgroundColor3=Color3.fromRGB(14,16,23),BorderSizePixel=0},card)
+                corner(preview,6)
+                previewSurfaces[#previewSurfaces+1]={obj=preview,kind="preview"}
+                diagram(preview,item.id)
+                local label=text(card,item.name,UDim2.new(0,10,1,-46),UDim2.new(1,-20,0,20),Enum.Font.GothamBold,13)
+                local description=text(card,item.desc,UDim2.new(0,10,1,-27),UDim2.new(1,-20,0,22),nil,10)
+                previewText[#previewText+1]=label
+                previewText[#previewText+1]=description
+                cards[#cards+1]={id=item.id,card=card,stroke=stroke}
+                card.Activated:Connect(function() selectedStyle=item.id;render() end)
+            end
+            local appearance=make("Frame",{Size=UDim2.new(1,-7,0,116),BackgroundTransparency=1,LayoutOrder=2},scroll)
+            local themeLabel=text(appearance,tr("Тема интерфейса","Interface theme"),UDim2.fromOffset(0,0),UDim2.new(1,0,0,20),Enum.Font.GothamBold,13)
+            local dark=button(appearance,tr("Тёмная","Dark"),UDim2.fromOffset(0,25),UDim2.new(.5,-5,0,31),function()selectedLight=false;render()end)
+            local light=button(appearance,tr("Светлая","Light"),UDim2.new(.5,5,0,25),UDim2.new(.5,-5,0,31),function()selectedLight=true;render()end)
+            local accentLabel=text(appearance,tr("Цвет акцента","Accent color"),UDim2.fromOffset(0,62),UDim2.new(1,0,0,20),Enum.Font.GothamBold,13)
+            local swatches={}
+            for i, rgb in ipairs({{114,137,218},{75,200,145},{230,94,112},{169,115,237},{245,156,80}}) do
+                local color=Color3.fromRGB(rgb[1],rgb[2],rgb[3])
+                local b=button(appearance,"",UDim2.new((i-1)/5,2,0,85),UDim2.new(1/5,-7,0,27),function()selectedAccent=table.clone(rgb);render()end)
+                b.BackgroundColor3=color
+                local stroke=make("UIStroke",{Color=Color3.new(1,1,1),Thickness=1,Transparency=1},b)
+                swatches[#swatches+1]={rgb=rgb,stroke=stroke}
+            end
+            local continueButton=button(panel,tr("Продолжить →","Continue →"),UDim2.new(1,-160,1,-49),UDim2.fromOffset(142,36),function()
+                Config.InterfaceStyle=selectedStyle
+                Config.LightTheme=selectedLight
+                Config.Accent=selectedAccent
+                Config.FirstRunSetupCompleted=true
+                ConfigStorage.SetupApplied=true
+                if type(Config.StyleTours)~="table" then Config.StyleTours={} end
+                Config.StyleTours[selectedStyle]=nil
+                if selectedStyle=="dashboard" then Config.TutorialCompleted=false end
+                local saved, success, saveError = pcall(ConfigStorage.Write,CONFIG_FILE,Config,true)
+                done=true
+                if not saved or not success then warn("[SiriusLoader First Run] Настройки не сохранены: "..tostring(saved and saveError or success)) end
+            end)
+            render=function()
+                local accent=Color3.fromRGB(selectedAccent[1],selectedAccent[2],selectedAccent[3])
+                local bg=selectedLight and Color3.fromRGB(243,245,250) or Color3.fromRGB(17,20,29)
+                local surface=selectedLight and Color3.fromRGB(224,229,240) or Color3.fromRGB(33,37,49)
+                local muted=selectedLight and Color3.fromRGB(168,179,202) or Color3.fromRGB(67,75,94)
+                local fg=selectedLight and Color3.fromRGB(32,39,54) or Color3.fromRGB(235,238,247)
+                panel.BackgroundColor3=bg
+                for _, t in ipairs({title,subtitle,themeLabel,accentLabel}) do t.TextColor3=fg end
+                for _, t in ipairs(previewText) do t.TextColor3=fg end
+                for _, c in ipairs(cards) do c.card.BackgroundColor3=surface;c.stroke.Color=c.id==selectedStyle and accent or muted;c.stroke.Thickness=c.id==selectedStyle and 3 or 1 end
+                for _, f in ipairs(previewAccents) do f.BackgroundColor3=accent end
+                for _, item in ipairs(previewSurfaces) do item.obj.BackgroundColor3=item.kind=="muted" and muted or item.kind=="preview" and bg or surface end
+                dark.BackgroundColor3=not selectedLight and accent or surface
+                light.BackgroundColor3=selectedLight and accent or surface
+                dark.TextColor3=not selectedLight and Color3.new(1,1,1) or fg
+                light.TextColor3=selectedLight and Color3.new(1,1,1) or fg
+                continueButton.BackgroundColor3=accent
+                for _, item in ipairs(swatches) do
+                    local a,b=item.rgb,selectedAccent
+                    item.stroke.Transparency=(a[1]==b[1] and a[2]==b[2] and a[3]==b[3]) and 0 or 1
+                    item.stroke.Thickness=2
+                end
+            end
+            render()
+            while screen.Parent and not done do task.wait(0.1) end
+        end)
+        if screen then pcall(function() screen:Destroy() end) end
+        if not ok then warn("[SiriusLoader First Run] "..tostring(err)) end
+    end
+end
+
 local dashboardMode = Config.InterfaceStyle == "dashboard"
 Config.MatrixHiddenTabs = type(Config.MatrixHiddenTabs) == "table" and Config.MatrixHiddenTabs or {}
 local desktopBounds = {
@@ -2216,7 +2397,7 @@ if not dashboardMode then
 
     function matrix.Duration(seconds)
         if Config.MenuAnimation == "none" then return 0 end
-        return seconds * (Config.MenuAnimationMode == "minimal" and 0.4 or Config.MenuAnimationMode == "snappy" and 0.68 or 1)
+        return seconds * (Config.MenuAnimationMode == "minimal" and 0.4 or Config.MenuAnimationMode == "snappy" and 0.68 or 1) / Config.MenuAnimationSpeed
     end
 
     if desktopBounds.compact then
@@ -2383,6 +2564,13 @@ local PROFILE_INDEX = "SiriusLoader_ProfileIndex.json"
 local ProfileList   = {}
 local ActiveProfile = nil  -- имя текущего активного профиля
 
+function ConfigStorage.ProfilePathConflict(name, path)
+    for _, entry in ipairs(ProfileList) do
+        if entry.name ~= name and type(entry.file) == "string" and string.lower(entry.file) == string.lower(path) then return true end
+    end
+    return false
+end
+
 local function ProfilePath(name)
     local rawName = tostring(name or ""):match("^%s*(.-)%s*$")
     if rawName == "" then rawName = "profile" end
@@ -2407,7 +2595,8 @@ local function ProfilePath(name)
     -- Unicode-символов используем hex UTF-8, чтобы разные имена не сталкивались.
     local asciiOnly = rawName:match("^[%w_%-]+$") ~= nil
     if asciiOnly and #rawName <= 80 then
-        return PROFILES_DIR .. rawName .. ".json"
+        local path = PROFILES_DIR .. rawName .. ".json"
+        if not ConfigStorage.ProfilePathConflict(rawName,path) then return path end
     end
     local encodedParts = {}
     for i = 1, #rawName do
@@ -2421,7 +2610,7 @@ local function ProfilePath(name)
         end
         encoded = encoded:sub(1, 140) .. string.format("_%08X", hash)
     end
-    return PROFILES_DIR .. encoded .. ".json"
+    return PROFILES_DIR .. "~u_" .. encoded .. ".json"
 end
 
 local function EnsureProfilesDir()
@@ -2490,7 +2679,7 @@ local function ApplySnapshot(snap, silent)
     -- Stable ordering makes repeated profile restoration deterministic.
     local keys = {}
     for key in pairs(snap) do
-        if type(key) == "string" and WidgetRegistry[key] then table.insert(keys, key) end
+        if type(key) == "string" and WidgetRegistry[key] and not (ConfigStorage.StartupRestoring and ConfigStorage.SetupApplied and key:match("^Settings/")) then table.insert(keys, key) end
     end
     table.sort(keys)
     for phase = 1, 3 do
@@ -2539,6 +2728,10 @@ local function SaveProfile(name)
     EnsureProfilesDir()
     local snap = SnapshotState()
     local path = ProfilePath(name)
+    if ConfigStorage.ProfilePathConflict(name,path) then
+        Notify("Конфиги","Два профиля ссылаются на один файл. Сохранение отменено.",4,true)
+        return false
+    end
     local writeOk, writeError = ConfigStorage.Write(path, snap, false)
     if not writeOk then
         Notify("Ошибка", "Не удалось сохранить конфиг: " .. tostring(writeError), 5, true)
@@ -2582,7 +2775,16 @@ end
 
 local function DeleteProfile(name)
     local path = ProfilePath(name)
-    pcall(function() if delfile then delfile(path) end end)
+    if ConfigStorage.ProfilePathConflict(name,path) then
+        Notify("Конфиги","Два профиля ссылаются на один файл. Удаление отменено.",4,true)
+        return false
+    end
+    if type(delfile) ~= "function" then Notify("Конфиги","Удаление файла недоступно.",4,true) return false end
+    local deleted, deleteError = pcall(function()
+        if type(isfile) ~= "function" or isfile(path) then delfile(path) end
+        if type(isfile) == "function" and isfile(path) then error("Файл остался на диске",0) end
+    end)
+    if not deleted then Notify("Конфиги","Не удалось удалить профиль: "..tostring(deleteError),4,true) return false end
     for i, p in ipairs(ProfileList) do
         if p.name == name then table.remove(ProfileList, i) break end
     end
@@ -2612,31 +2814,40 @@ local function RenameProfile(oldName, newName)
     end
     local oldPath = ProfilePath(oldName)
     local newPath = ProfilePath(newName)
-    local ok, err = pcall(function()
-        if not isfile(oldPath) then error("файл профиля не найден", 0) end
-        writefile(newPath, readfile(oldPath))
-        if type(delfile) == "function" then delfile(oldPath) end
-    end)
-    if not ok then
-        Notify("Ошибка", "Не удалось переименовать профиль: " .. tostring(err), 5, true)
+    if ConfigStorage.ProfilePathConflict(oldName,oldPath) or ConfigStorage.ProfilePathConflict(newName,newPath)
+        or string.lower(oldPath)==string.lower(newPath) then
+        Notify("Конфиги","Пути профилей совпадают. Переименование отменено.",4,true)
         return false
     end
+    local existsOk, exists=pcall(isfile,newPath)
+    if not existsOk or exists then Notify("Конфиги","Файл с новым именем уже существует или недоступен.",4,true) return false end
+    local data=ConfigStorage.Read(oldPath,false)
+    if not data then Notify("Конфиги","Исходный профиль недоступен.",4,true) return false end
+    local ok, err=ConfigStorage.Write(newPath,data,false)
+    if not ok then Notify("Конфиги","Не удалось сохранить новый файл: "..tostring(err),5,true) return false end
+    local changed
+    local previousFile
+    local previousActive=ActiveProfile
     for _, entry in ipairs(ProfileList) do
         if entry.name == oldName then
-            entry.name, entry.file = newName, newPath
+            changed,previousFile=entry,entry.file
+            entry.name,entry.file=newName,newPath
             break
         end
     end
-    if ActiveProfile == oldName then ActiveProfile = newName end
-    for placeId, profileName in pairs(Config.GameProfileBindings) do
-        if profileName == oldName then Config.GameProfileBindings[placeId] = newName end
-    end
-    SaveConfig()
-    local indexOk, indexError = SaveProfileIndex()
+    if ActiveProfile==oldName then ActiveProfile=newName end
+    local indexOk,indexError=SaveProfileIndex()
     if not indexOk then
-        Notify("Предупреждение", "Файл переименован, но список профилей не обновлён: " .. tostring(indexError), 5, true)
+        if changed then changed.name,changed.file=oldName,previousFile end
+        ActiveProfile=previousActive
+        Notify("Конфиги","Индекс не сохранён. Исходный файл остался: "..tostring(indexError),5,true)
         return false
     end
+    for placeId,profileName in pairs(Config.GameProfileBindings) do
+        if profileName==oldName then Config.GameProfileBindings[placeId]=newName end
+    end
+    SaveConfig()
+    if type(delfile)=="function" then pcall(delfile,oldPath) end
     Notify("Конфиги", oldName .. " → " .. newName, 2)
     return true
 end
@@ -3770,9 +3981,21 @@ do
         GlobalSearchUI.Navigate(record)
         return true
     end
-    function ux.HideTooltip()
+    function ux.HideTooltip(immediate)
         ux.HoverGeneration += 1
-        if ux.Tooltip then ux.Tooltip.Visible = false end
+        if ux.TooltipTween then ux.TooltipTween:Cancel() ux.TooltipTween = nil end
+        local tip = ux.Tooltip
+        if not tip or not tip.Visible then return end
+        if immediate == true or Unloading or not MainFrame.Visible then tip.Visible = false return end
+        local generation = ux.HoverGeneration
+        ux.TooltipTween = Tween(tip, 0.16 / Config.MenuAnimationSpeed,
+            {BackgroundTransparency=1, TextTransparency=1}, Enum.EasingStyle.Quad)
+        ux.TooltipTween.Completed:Once(function(state)
+            if state == Enum.PlaybackState.Completed and generation == ux.HoverGeneration and tip.Parent then
+                tip.Visible = false
+                ux.TooltipTween = nil
+            end
+        end)
     end
     function ux.Describe(kind, key)
         if key == "Settings/Ширина меню" or key == "Settings/Высота меню" then
@@ -3816,7 +4039,11 @@ do
                 ux.Tooltip.Size = UDim2.fromOffset(width, 58)
                 ux.Tooltip.Position = UDim2.fromOffset(math.clamp(mouse.X + 12, 8, math.max(8, vp.X-width-8)),
                     math.clamp(mouse.Y+16, 8, math.max(8, vp.Y-76)))
+                if ux.TooltipTween then ux.TooltipTween:Cancel() ux.TooltipTween = nil end
+                ux.Tooltip.BackgroundColor3, ux.Tooltip.TextColor3 = Theme.Element, Theme.Text
+                ux.Tooltip.BackgroundTransparency, ux.Tooltip.TextTransparency = 1, 1
                 ux.Tooltip.Visible = true
+                ux.TooltipTween = Tween(ux.Tooltip, 0.20 / Config.MenuAnimationSpeed, {BackgroundTransparency=0.04, TextTransparency=0}, Enum.EasingStyle.Quad)
             end)
         end))
         Add(frame.MouseLeave:Connect(ux.HideTooltip))
@@ -3846,7 +4073,7 @@ do
     Add(MainFrame:GetPropertyChangedSignal("Visible"):Connect(ux.HideTooltip))
     Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(ux.HideTooltip))
     OnUnload(function()
-        ux.HideTooltip()
+        ux.HideTooltip(true)
         if ux.Tooltip then ux.Tooltip:Destroy() ux.Tooltip = nil end
         table.clear(ux.Items)
         table.clear(ux.Recent)
@@ -6031,12 +6258,12 @@ local function SetMenuBlur(active)
     end
     if active then
         menuBlurEffect.Enabled = true
-        local duration = isMobile and 0.36 or 0.44
+        local duration = (isMobile and 0.36 or 0.44) / Config.MenuAnimationSpeed
         menuBlurTween = Tween(menuBlurEffect, duration, {
             Size = math.clamp(tonumber(Config.MenuBlurSize) or 16, 0, 56),
         }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     else
-        local duration = isMobile and 0.24 or 0.30
+        local duration = (isMobile and 0.24 or 0.30) / Config.MenuAnimationSpeed
         menuBlurTween = Tween(menuBlurEffect, duration, {Size = 0}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         if menuBlurTween then
             menuBlurTween.Completed:Connect(function()
@@ -6112,7 +6339,17 @@ do
     UILists.MenuParticles = fx
     local layer, connection, pieces, progress, target, duration
     local currentViewport
+    local fadeRecords, previousOpacity
+    local function restoreOpacity()
+        if fadeRecords then
+            for _, rec in ipairs(fadeRecords) do
+                if rec.Object.Parent then pcall(function() rec.Object[rec.Property] = rec.Value end) end
+            end
+        end
+        fadeRecords, previousOpacity = nil, nil
+    end
     local function dispose()
+        restoreOpacity()
         if connection then connection:Disconnect() connection = nil end
         if layer then layer:Destroy() layer = nil end
         pieces = nil
@@ -6161,7 +6398,7 @@ do
             x0, y0 = MainFrame.AbsolutePosition.X, MainFrame.AbsolutePosition.Y
         end
         local budget = isMobile and 108 or 280
-        local cell = math.max(isMobile and 18 or 20, math.sqrt(width * height / budget))
+        local cell = math.max(isMobile and 12 or 14, math.sqrt(width * height / budget) * Config.MenuParticleSize, math.sqrt(width * height / (isMobile and 240 or 600)))
         local cols, rows = math.max(1, math.floor(width / cell)), math.max(1, math.floor(height / cell))
         local dx, dy = width / cols, height / rows
         local colors = table.create(cols * rows, Theme.Background)
@@ -6277,14 +6514,53 @@ do
         pieces = output
     end
 
+    local function captureOpacity()
+        fadeRecords = {}
+        local function record(obj, property)
+            local value = obj[property]
+            if type(value) == "number" and value < 1 then
+                fadeRecords[#fadeRecords + 1] = {Object=obj, Property=property, Value=value}
+            end
+        end
+        local function walk(obj)
+            if obj:IsA("CanvasGroup") then
+                record(obj, "GroupTransparency")
+                return
+            end
+            if obj:IsA("GuiObject") then
+                record(obj, "BackgroundTransparency")
+                if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+                    record(obj, "TextTransparency")
+                    record(obj, "TextStrokeTransparency")
+                elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+                    record(obj, "ImageTransparency")
+                elseif obj:IsA("ScrollingFrame") then
+                    record(obj, "ScrollBarImageTransparency")
+                end
+            elseif obj:IsA("UIStroke") then
+                record(obj, "Transparency")
+            end
+            for _, child in ipairs(obj:GetChildren()) do
+                if child:IsA("UIStroke") or (child:IsA("GuiObject") and child.Visible) then walk(child) end
+            end
+        end
+        walk(MainFrame)
+    end
     local function render()
-        local showWindow = progress < 0.10
-        MainFrame.Visible = showWindow
+        local blend = math.clamp(progress / 0.42, 0, 1)
+        blend = blend * blend * (3 - 2 * blend)
+        if blend ~= previousOpacity then
+            for _, rec in ipairs(fadeRecords or {}) do
+                if rec.Object.Parent then rec.Object[rec.Property] = rec.Value + (1 - rec.Value) * blend end
+            end
+            previousOpacity = blend
+        end
+        MainFrame.Visible = blend < 1
         for _, piece in ipairs(pieces) do
             local t = math.clamp((progress - piece.Delay * 0.45) / (1 - piece.Delay * 0.45), 0, 1)
             local motion = t * t * (3 - 2 * t)
             local shrink = (1 - motion * 0.90) * (1 - 0.12 * t)
-            local appear = math.clamp(progress / 0.10, 0, 1)
+            local appear = blend
             local fade = 1 - math.clamp((t - 0.48) / 0.52, 0, 1)
             local alpha = piece.Alpha * appear * fade * fade
             local gui = piece.Gui
@@ -6307,7 +6583,7 @@ do
         progress = show and 1 or 0
         resetWindow(not show)
         ClampFrameToScreen(MainFrame)
-        local ok, err = pcall(build)
+        local ok, err = pcall(function() build() captureOpacity() end)
         if not ok or not pieces or #pieces == 0 then
             dispose()
             resetWindow(show)
@@ -6363,7 +6639,7 @@ local function SetVisible(v)
     menuAnimationToken += 1
     local token = menuAnimationToken
     local profileName = Config.MenuAnimationMode or "smooth"
-    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileSpeed = (profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)) / Config.MenuAnimationSpeed
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     local mode = Config.MenuAnimation or "book"
     if profileName == "minimal" and mode ~= "none" then mode = "fade" end
@@ -6569,7 +6845,7 @@ MinBtn.MouseButton1Click:Connect(function()
     local token = menuAnimationToken
     UILists.WindowMotion.Begin()
     local profileName = Config.MenuAnimationMode or "smooth"
-    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileSpeed = (profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)) / Config.MenuAnimationSpeed
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
     MinBtn.Text = minimized and "+" or "–"
     if desktopBounds.compact then
@@ -7804,8 +8080,8 @@ end)()
             humanoid and string.format("%d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)) or "N/A",
             humanoid and tostring(math.floor(humanoid.WalkSpeed + 0.5)) or "N/A"
         )
-        if type(CopyValue) == "function" then
-            CopyValue(VisualText("Данные сессии", "Session details"), payload)
+        if type(UILists.CopyValue) == "function" then
+            UILists.CopyValue(VisualText("Данные сессии", "Session details"), payload)
         else
             Notify(VisualText("Буфер недоступен", "Clipboard unavailable"), 3)
         end
@@ -8022,24 +8298,22 @@ end)()
     RebuildProfileList()
 
     -- Загружаем активный профиль после полной инициализации UI
-    if _pendingProfile then
-        task.delay(0.5, function()
-            local loaded = LoadProfile(_pendingProfile)
-            if not loaded and gameProfileName and ActiveProfile and ActiveProfile ~= _pendingProfile then
-                -- A stale game binding should not block the last known active profile.
-                Config.GameProfileBindings[tostring(game.PlaceId)] = nil
-                SaveConfig()
-                loaded = LoadProfile(ActiveProfile)
-            end
-            if loaded then RebuildProfileList() end
-        end)
+    UILists.RestoreStartupProfile = function()
+        if Unloading or not _pendingProfile then return end
+        local loaded = LoadProfile(_pendingProfile)
+        if not loaded and not Unloading and gameProfileName and ActiveProfile and ActiveProfile ~= _pendingProfile then
+            Config.GameProfileBindings[tostring(game.PlaceId)] = nil
+            SaveConfig()
+            loaded = LoadProfile(ActiveProfile)
+        end
+        if loaded and not Unloading then RebuildProfileList() end
     end
 end)() -- Configs module
 
 -- ==================== EXTRAS MODULE: 20 ФУНКЦИЙ ====================
 ;(function()
 UI_TABS.Extras:Section("Быстрые действия")
-function CopyValue(label, value)
+function UILists.CopyValue(label, value)
     local payload = tostring(value)
     local writers = {}
     for _, writer in pairs({
@@ -8059,19 +8333,19 @@ function CopyValue(label, value)
     Notify("Скопировано", label .. " скопировано в буфер", 2.5, true)
 end
 
-UI_TABS.Extras:Button("01 · Копировать Username", function() CopyValue("Username", LocalPlayer.Name) end, true)
-UI_TABS.Extras:Button("02 · Копировать Display Name", function() CopyValue("Display Name", LocalPlayer.DisplayName) end, true)
-UI_TABS.Extras:Button("03 · Копировать UserId", function() CopyValue("UserId", tostring(LocalPlayer.UserId)) end, true)
-UI_TABS.Extras:Button("04 · Копировать PlaceId", function() CopyValue("PlaceId", tostring(game.PlaceId)) end, true)
-UI_TABS.Extras:Button("05 · Копировать JobId", function() CopyValue("JobId", game.JobId) end, true)
-UI_TABS.Extras:Button("06 · Копировать ссылку игры", function() CopyValue("Ссылка игры", "https://www.roblox.com/games/" .. tostring(game.PlaceId)) end, true)
+UI_TABS.Extras:Button("01 · Копировать Username", function() UILists.CopyValue("Username", LocalPlayer.Name) end, true)
+UI_TABS.Extras:Button("02 · Копировать Display Name", function() UILists.CopyValue("Display Name", LocalPlayer.DisplayName) end, true)
+UI_TABS.Extras:Button("03 · Копировать UserId", function() UILists.CopyValue("UserId", tostring(LocalPlayer.UserId)) end, true)
+UI_TABS.Extras:Button("04 · Копировать PlaceId", function() UILists.CopyValue("PlaceId", tostring(game.PlaceId)) end, true)
+UI_TABS.Extras:Button("05 · Копировать JobId", function() UILists.CopyValue("JobId", game.JobId) end, true)
+UI_TABS.Extras:Button("06 · Копировать ссылку игры", function() UILists.CopyValue("Ссылка игры", "https://www.roblox.com/games/" .. tostring(game.PlaceId)) end, true)
 UI_TABS.Extras:Button("07 · Копировать позицию персонажа", function()
     local r = GetRoot(); if not r then error("Персонаж не найден", 0) end
-    CopyValue("Позиция персонажа", tostring(r.Position))
+    UILists.CopyValue("Позиция персонажа", tostring(r.Position))
 end, true)
 UI_TABS.Extras:Button("08 · Копировать координаты XYZ", function()
     local r = GetRoot(); if not r then error("Персонаж не найден", 0) end
-    CopyValue("Координаты", string.format("X: %.2f, Y: %.2f, Z: %.2f", r.Position.X, r.Position.Y, r.Position.Z))
+    UILists.CopyValue("Координаты", string.format("X: %.2f, Y: %.2f, Z: %.2f", r.Position.X, r.Position.Y, r.Position.Z))
 end, true)
 UI_TABS.Extras:Button("09 · Сбросить камеру", function()
     local h = GetHum(); if not h then error("Humanoid не найден", 0) end
@@ -8084,9 +8358,9 @@ UI_TABS.Extras:Button("10 · Вернуть FOV по умолчанию", functi
     Notify("Камера", "FOV установлен на 70", 2)
 end, true)
 UI_TABS.Extras:Button("11 · Копировать данные сервера", function()
-    CopyValue("Данные сервера", string.format("PlaceId: %d\nJobId: %s\nPlayers: %d/%d", game.PlaceId, game.JobId, #Players:GetPlayers(), Players.MaxPlayers))
+    UILists.CopyValue("Данные сервера", string.format("PlaceId: %d\nJobId: %s\nPlayers: %d/%d", game.PlaceId, game.JobId, #Players:GetPlayers(), Players.MaxPlayers))
 end, true)
-UI_TABS.Extras:Button("12 · Копировать число игроков", function() CopyValue("Игроков на сервере", #Players:GetPlayers() .. "/" .. Players.MaxPlayers) end, true)
+UI_TABS.Extras:Button("12 · Копировать число игроков", function() UILists.CopyValue("Игроков на сервере", #Players:GetPlayers() .. "/" .. Players.MaxPlayers) end, true)
 UI_TABS.Extras:Button("13 · Обновить список игроков", function()
     Notify("Игроки", "Сейчас на сервере: " .. #Players:GetPlayers(), 2)
 end, true)
@@ -8982,7 +9256,7 @@ end
 createSnowballTool()
 trackSnowballConnection(LocalPlayer.CharacterAdded:Connect(function()
     task.delay(0.5, function()
-        if Sirius and snowballTool and snowballTool.Parent then return end
+        if Unloading then return end
         if snowballTool and snowballTool.Parent then return end
         createSnowballTool()
     end)
@@ -16055,9 +16329,11 @@ local heroAuraEnabled = false
 local heroColor = Color3.fromRGB(80,155,255)
 if type(Config.HeroAuraRGB) == "table" then
     local rgb = Config.HeroAuraRGB
-    heroColor = Color3.fromRGB(tonumber(rgb[1]) or 80, tonumber(rgb[2]) or 155, tonumber(rgb[3]) or 255)
+    heroColor = Color3.fromRGB(math.clamp(tonumber(rgb[1]) or 80,0,255), math.clamp(tonumber(rgb[2]) or 155,0,255), math.clamp(tonumber(rgb[3]) or 255,0,255))
 end
 local heroAuraCharacterConnection
+local heroAuraGeneration = 0
+local heroAuraCharacter
 
 local function clearHeroAura(character)
     local target = character or LocalPlayer.Character
@@ -16122,6 +16398,9 @@ end
 
 local function setHeroAuraEnabled(enabled)
     heroAuraEnabled = enabled == true
+    heroAuraGeneration += 1
+    local generation = heroAuraGeneration
+    if heroAuraCharacter then clearHeroAura(heroAuraCharacter) heroAuraCharacter = nil end
     if heroAuraCharacterConnection then
         pcall(function() heroAuraCharacterConnection:Disconnect() end)
         heroAuraCharacterConnection = nil
@@ -16133,12 +16412,18 @@ local function setHeroAuraEnabled(enabled)
         return
     end
 
-    applyHeroAura(LocalPlayer.Character)
-    heroAuraCharacterConnection = LocalPlayer.CharacterAdded:Connect(function(character)
-        task.defer(function()
-            if heroAuraEnabled then applyHeroAura(character) end
+    local function attach(character)
+        if not character then return end
+        task.spawn(function()
+            local root = character:FindFirstChild("HumanoidRootPart") or character:WaitForChild("HumanoidRootPart", 10)
+            if not root or Unloading or not heroAuraEnabled or heroAuraGeneration ~= generation or LocalPlayer.Character ~= character then return end
+            if heroAuraCharacter and heroAuraCharacter ~= character then clearHeroAura(heroAuraCharacter) end
+            heroAuraCharacter = character
+            applyHeroAura(character)
         end)
-    end)
+    end
+    heroAuraCharacterConnection = LocalPlayer.CharacterAdded:Connect(attach)
+    attach(LocalPlayer.Character)
     Notify("Hero Aura", "Локальный визуальный эффект включён", 2)
 end
 
@@ -16163,6 +16448,8 @@ UI_TABS.Fun:Button("Открыть инструменты движения", fun
 UI_TABS.Fun:Button("Открыть эмоции и анимации", function() SelectTab("Player") end, true)
 OnUnload(function()
     heroAuraEnabled = false
+    heroAuraGeneration += 1
+    if heroAuraCharacter then clearHeroAura(heroAuraCharacter) heroAuraCharacter = nil end
     if heroAuraCharacterConnection then
         pcall(function() heroAuraCharacterConnection:Disconnect() end)
         heroAuraCharacterConnection = nil
@@ -16210,7 +16497,8 @@ local function FunCleanup(key)
 end
 
 local function FunEffectToggle(label, key, create)
-    local toggleObject = UI_TABS.Fun:Toggle(label, false, function(on)
+    local toggleObject
+    toggleObject = UI_TABS.Fun:Toggle(label, false, function(on)
         if key == "FovBreathing" or key == "ZoomWave" then
             local otherKey = key == "FovBreathing" and "ZoomWave" or "FovBreathing"
             if FunActive[otherKey] or FunFovOwner == otherKey then
@@ -16651,19 +16939,19 @@ MovementState.AccentState = {updateAccentGradients = nil}
 local MiscTabJoinConn
 UI_TABS.Misc:Section("Информация и инструменты")
 UI_TABS.Misc:Button("Скопировать PlaceId", function()
-    CopyValue("PlaceId", tostring(game.PlaceId))
+    UILists.CopyValue("PlaceId", tostring(game.PlaceId))
 end)
 UI_TABS.Misc:Button("Скопировать ссылку на игру", function()
-    CopyValue("Ссылка на игру", "https://www.roblox.com/games/" .. tostring(game.PlaceId))
+    UILists.CopyValue("Ссылка на игру", "https://www.roblox.com/games/" .. tostring(game.PlaceId))
 end)
 UI_TABS.Misc:Button("Скопировать JobId сервера", function()
-    CopyValue("JobId", game.JobId)
+    UILists.CopyValue("JobId", game.JobId)
 end)
 UI_TABS.Misc:Button("Скопировать количество игроков", function()
-    CopyValue("Игроки", #Players:GetPlayers() .. "/" .. Players.MaxPlayers)
+    UILists.CopyValue("Игроки", #Players:GetPlayers() .. "/" .. Players.MaxPlayers)
 end)
 UI_TABS.Misc:Button("Скопировать дату и время", function()
-    CopyValue("Время клиента", os.date("%Y-%m-%d %H:%M:%S"))
+    UILists.CopyValue("Время клиента", os.date("%Y-%m-%d %H:%M:%S"))
 end)
 UI_TABS.Misc:Button("Показать данные сервера", function()
     Notify("Сервер", string.format("PlaceId: %d | Игроки: %d/%d", game.PlaceId, #Players:GetPlayers(), Players.MaxPlayers), 5, true)
@@ -16673,7 +16961,7 @@ UI_TABS.Misc:Button("Скопировать список игроков", functi
     for _, p in ipairs(Players:GetPlayers()) do
         table.insert(names, p.Name .. " (" .. p.DisplayName .. ")")
     end
-    CopyValue("Список игроков", table.concat(names, "\n"))
+    UILists.CopyValue("Список игроков", table.concat(names, "\n"))
 end)
 
 UI_TABS.Misc:Section("Покупки")
@@ -17097,13 +17385,13 @@ end)()
 ;(function()
 UI_TABS.Player:Section("Мой профиль")
 UI_TABS.Player:Button("Скопировать ник и Display Name", function()
-    CopyValue("Профиль", LocalPlayer.Name .. " / " .. LocalPlayer.DisplayName)
+    UILists.CopyValue("Профиль", LocalPlayer.Name .. " / " .. LocalPlayer.DisplayName)
 end)
 UI_TABS.Player:Button("Скопировать UserId", function()
-    CopyValue("UserId", tostring(LocalPlayer.UserId))
+    UILists.CopyValue("UserId", tostring(LocalPlayer.UserId))
 end)
 UI_TABS.Player:Button("Скопировать ссылку на профиль", function()
-    CopyValue("Профиль Roblox", "https://www.roblox.com/users/" .. tostring(LocalPlayer.UserId) .. "/profile")
+    UILists.CopyValue("Профиль Roblox", "https://www.roblox.com/users/" .. tostring(LocalPlayer.UserId) .. "/profile")
 end)
 UI_TABS.Player:Button("Показать характеристики персонажа", function()
     local h, root = GetHum(), GetRoot()
@@ -17397,16 +17685,16 @@ OnUnload(function() if miscPingConn then miscPingConn:Disconnect() end if miscPi
 UI_TABS.Misc:Button("Скопировать FPS сейчас", function()
     local fps = 0
     pcall(function() fps = math.floor(1 / RunService.RenderStepped:Wait()) end)
-    CopyValue("FPS", tostring(fps))
+    UILists.CopyValue("FPS", tostring(fps))
 end)
 UI_TABS.Misc:Button("Скопировать время сервера", function()
-    CopyValue("Время сервера", os.date("!%Y-%m-%d %H:%M:%S UTC"))
+    UILists.CopyValue("Время сервера", os.date("!%Y-%m-%d %H:%M:%S UTC"))
 end)
 UI_TABS.Misc:Button("Скопировать название игры", function()
-    CopyValue("Игра", game.Name)
+    UILists.CopyValue("Игра", game.Name)
 end)
 UI_TABS.Misc:Button("Скопировать CreatorId", function()
-    CopyValue("CreatorId", tostring(game.CreatorId))
+    UILists.CopyValue("CreatorId", tostring(game.CreatorId))
 end)
 UI_TABS.Misc:Button("Показать режим устройства", function()
     local mobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
@@ -17417,13 +17705,13 @@ UI_TABS.Misc:Button("Показать доступную память", function
     Notify("Память клиента", ok and string.format("%.1f MB", value) or "Недоступно", 3)
 end)
 UI_TABS.Misc:Button("Скопировать версию Place", function()
-    CopyValue("PlaceVersion", tostring(game.PlaceVersion))
+    UILists.CopyValue("PlaceVersion", tostring(game.PlaceVersion))
 end)
 UI_TABS.Misc:Button("Скопировать MaxPlayers", function()
-    CopyValue("MaxPlayers", tostring(Players.MaxPlayers))
+    UILists.CopyValue("MaxPlayers", tostring(Players.MaxPlayers))
 end)
 UI_TABS.Misc:Button("Скопировать количество объектов в Workspace", function()
-    CopyValue("Workspace descendants", tostring(#workspace:GetDescendants()))
+    UILists.CopyValue("Workspace descendants", tostring(#workspace:GetDescendants()))
 end)
 
 UI_TABS.Misc:Section("Быстрые действия")
@@ -17487,7 +17775,7 @@ UI_TABS.Misc:Toggle("Отображать текущее число игроко
 end)
 OnUnload(stopPlayerCount)
 UI_TABS.Misc:Button("Скопировать имя сервера/Place", function()
-    CopyValue("Сервер", game.Name .. " | " .. tostring(game.PlaceId))
+    UILists.CopyValue("Сервер", game.Name .. " | " .. tostring(game.PlaceId))
 end)
 UI_TABS.Misc:Button("Показать локальное время", function()
     Notify("Локальное время", os.date("%A, %d %B %Y — %H:%M:%S"), 4, true)
@@ -17508,22 +17796,22 @@ UI_TABS.Player:Button("Скопировать текущие координат�
     local root = GetRoot()
     if root then
         local p = root.Position
-        CopyValue("Координаты", string.format("%.2f, %.2f, %.2f", p.X, p.Y, p.Z))
+        UILists.CopyValue("Координаты", string.format("%.2f, %.2f, %.2f", p.X, p.Y, p.Z))
     else
         Notify("Координаты", "Персонаж не найден", 2, true)
     end
 end)
 UI_TABS.Player:Button("Скопировать здоровье", function()
     local h = GetHum()
-    if h then CopyValue("Здоровье", string.format("%.0f / %.0f", h.Health, h.MaxHealth)) end
+    if h then UILists.CopyValue("Здоровье", string.format("%.0f / %.0f", h.Health, h.MaxHealth)) end
 end)
 UI_TABS.Player:Button("Скопировать скорость персонажа", function()
     local h = GetHum()
-    if h then CopyValue("WalkSpeed", tostring(h.WalkSpeed)) end
+    if h then UILists.CopyValue("WalkSpeed", tostring(h.WalkSpeed)) end
 end)
 UI_TABS.Player:Button("Скопировать состояние Humanoid", function()
     local h = GetHum()
-    if h then CopyValue("Humanoid state", h:GetState().Name) end
+    if h then UILists.CopyValue("Humanoid state", h:GetState().Name) end
 end)
 UI_TABS.Player:Button("Показать имя рига", function()
     local c = GetChar()
@@ -23074,6 +23362,14 @@ menuAnimationControl = UI_TABS.Settings:SegmentedControl("Анимация ме�
     Notify("Анимация меню", menuAnimationNames[Config.MenuAnimation], 2, true)
 end)
 UI_TABS.Settings:Label("Стиль появления и скрытия меню.")
+local animationSpeedSlider = UI_TABS.Settings:Slider(VisualText("Скорость анимаций меню (×)","Menu animation speed (×)"),0.5,2.5,Config.MenuAnimationSpeed,function(value)
+    Config.MenuAnimationSpeed = value
+end,1)
+animationSpeedSlider.OnRelease = SaveConfig
+local particleSizeSlider = UI_TABS.Settings:Slider(VisualText("Размер частиц (×)","Particle size (×)"),0.7,2,Config.MenuParticleSize,function(value)
+    Config.MenuParticleSize = value
+end,1)
+particleSizeSlider.OnRelease = SaveConfig
 
 UI_TABS.Settings:Section("Размытие фона")
 local menuBlurToggle = UI_TABS.Settings:Toggle(VisualText("Размытие за меню", "Blur behind menu"), Config.MenuBlurEnabled, function(on)
@@ -23656,6 +23952,9 @@ UI_TABS.Settings:Button("Сбросить настройки", function()
     Config.MenuAnimation = "book"
     updateMenuAnimationButton()
     Config.MenuAnimationMode = "smooth"
+    Config.MenuAnimationSpeed, Config.MenuParticleSize = 1, 1
+    animationSpeedSlider:Set(1, true)
+    particleSizeSlider:Set(1, true)
     if animationProfileControl then animationProfileControl:Set("smooth", true) end
     Config.MenuBlurEnabled, Config.MenuBlurSize = true, 16
     Config.MenuBlurDefaultsVersion = 2
@@ -23909,7 +24208,7 @@ RunBasicTutorial = function()
     tutorialOverlay = overlay
     overlay.Visible = uiVisible and not minimized
 
-    local cardWidth = isMobile and math.max(220, math.min(340, bootViewport.X - 20)) or 430
+    local cardWidth = math.max(220, math.min(isMobile and 340 or 430, bootViewport.X - 20))
     local cardHeight = isMobile and 330 or 330
     local card = New("Frame", {
         BackgroundColor3 = Theme.Top,
@@ -23923,7 +24222,8 @@ RunBasicTutorial = function()
     }, overlay)
     Round(card, 18)
     New("UIStroke", {Color = Theme.Accent, Transparency = 0.48, Thickness = 1.2}, card)
-    local cardScale = New("UIScale", {Scale = 0.94}, card)
+    local fitScale = math.min(1, (bootViewport.Y-20)/cardHeight)
+    local cardScale = New("UIScale", {Scale = fitScale * 0.94}, card)
 
     local topGlow = New("Frame", {
         BackgroundColor3 = Theme.Accent,
@@ -24051,9 +24351,9 @@ RunBasicTutorial = function()
     local function makeDimPanel(name)
         return New("Frame", {
             Name = name, BackgroundColor3 = Color3.fromRGB(5, 7, 12),
-            BackgroundTransparency = 1, BorderSizePixel = 0,
+            BackgroundTransparency = 0.38, BorderSizePixel = 0,
             Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(0, 0),
-            Visible = true, ZIndex = 900,
+            Visible = true, ZIndex = 900, Active = true,
         }, overlay)
     end
     local dimTop = makeDimPanel("TutorialDimTop")
@@ -24098,9 +24398,12 @@ RunBasicTutorial = function()
     Round(targetHighlight, 9)
     local targetStroke = New("UIStroke", {
         Color = Theme.Accent,
-        Transparency = 0.18,
-        Thickness = 1.5,
+        Transparency = 0.04,
+        Thickness = 3,
     }, targetHighlight)
+    local pulse = TweenService:Create(targetStroke,TweenInfo.new(0.75 / Config.MenuAnimationSpeed,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Transparency=0.45})
+    pulse:Play()
+    overlay.Destroying:Once(function() pulse:Cancel() end)
 
     local targetCaption = New("TextLabel", {
         Name = "TutorialTargetCaption",
@@ -24133,11 +24436,12 @@ RunBasicTutorial = function()
         targetUpdateToken += 1
         targetHighlight.Visible = false
         targetCaption.Visible = false
+        pulse:Cancel()
         local fade = Tween(dimTop, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         Tween(dimBottom, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         Tween(dimLeft, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         Tween(dimRight, 0.24, {BackgroundTransparency = 1}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        Tween(cardScale, 0.24, {Scale = 0.94}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        Tween(cardScale, 0.24, {Scale = fitScale * 0.94}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
         if fade then fade.Completed:Wait() end
         if overlay.Parent then overlay:Destroy() end
     end
@@ -24158,8 +24462,14 @@ RunBasicTutorial = function()
         targetUpdateToken += 1
         local thisToken = targetUpdateToken
         local target = page.target
+        targetHighlight.Visible, targetCaption.Visible = false, false
         if not target or not target.Parent then
             setSpotlight(nil, nil)
+            task.defer(function()
+                RunService.RenderStepped:Wait()
+                if not finished and thisToken == targetUpdateToken and overlay.Parent then setSpotlight(nil,nil) end
+            end)
+            card.Position=UDim2.fromScale(0.5,0.5)
             targetHighlight.Visible = false
             targetCaption.Visible = false
             return
@@ -24202,12 +24512,32 @@ RunBasicTutorial = function()
             )
             targetHighlight.Size = UDim2.fromOffset(targetSize.X + pad * 2, targetSize.Y + pad * 2)
             targetHighlight.Visible = true
-            -- Название цели уже есть в карточке туториала. Отдельную плашку
-            -- над элементом не показываем: на узких вкладках она перекрывала соседние кнопки.
-            targetCaption.Visible = false
-
-            -- The subtle outline identifies the target; no connector is drawn
-            -- across the tutorial card or the content it is describing.
+            -- Find a place for the explanation with the least overlap with the target.
+            local width,height=overlay.AbsoluteSize.X,overlay.AbsoluteSize.Y
+            local cw,ch=cardWidth*fitScale,cardHeight*fitScale
+            local left,top=relativeTargetPosition.X,relativeTargetPosition.Y
+            local right,bottom=left+targetSize.X,top+targetSize.Y
+            local midX,midY=(left+right)*0.5,(top+bottom)*0.5
+            local best,bestOverlap
+            for _, candidate in ipairs({
+                Vector2.new(midX,bottom+ch*0.5+30),Vector2.new(midX,top-ch*0.5-30),
+                Vector2.new(right+cw*0.5+22,midY),Vector2.new(left-cw*0.5-22,midY),
+                Vector2.new(width*0.5,height-ch*0.5-10),
+            }) do
+                local x=math.clamp(candidate.X,cw*0.5+5,math.max(cw*0.5+5,width-cw*0.5-5))
+                local y=math.clamp(candidate.Y,ch*0.5+5,math.max(ch*0.5+5,height-ch*0.5-5))
+                local overlap=math.max(0,math.min(right,x+cw*0.5)-math.max(left,x-cw*0.5))
+                    * math.max(0,math.min(bottom,y+ch*0.5)-math.max(top,y-ch*0.5))
+                if not bestOverlap or overlap<bestOverlap then best,bestOverlap=Vector2.new(x,y),overlap end
+            end
+            if best then Tween(card,0.24 / Config.MenuAnimationSpeed,{Position=UDim2.fromOffset(best.X,best.Y)},Enum.EasingStyle.Quint) end
+            targetCaption.Text=VisualText("● Здесь: ","● Here: ")..(page.targetName or page.title)
+            targetCaption.Size=UDim2.fromOffset(math.min(230,math.max(120,width-16)),28)
+            local capWidth=math.min(230,math.max(120,width-16))
+            local capY=top>=38 and top-35 or bottom+8
+            if capY+28>height then capY=math.max(6,top+8) end
+            targetCaption.Position=UDim2.fromOffset(math.clamp(midX-capWidth*0.5,6,math.max(6,width-capWidth-6)),math.clamp(capY,6,math.max(6,height-34)))
+            targetCaption.Visible = true
         end)
     end
 
@@ -24222,15 +24552,18 @@ RunBasicTutorial = function()
     end)
 
     renderPage()
-    -- Keep the underlying interface fully visible; the target is identified by
-    -- the thin outline above, without dark panels covering the rest of the UI.
-    Tween(card, 0.34, {Position = UDim2.new(0.5, 0, 0.5, 0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    Tween(cardScale, 0.34, {Scale = 1}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    -- The dim panels leave only the target bright. The card is moved beside it.
+    Tween(cardScale, 0.34 / Config.MenuAnimationSpeed, {Scale = fitScale}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 end
 
 UI_TABS.Settings:Button(VisualText("Повторить обучение", "Replay tutorial") .. " · " .. desktopBounds.style, function()
     RunBasicTutorial()
 end, true)
+UI_TABS.Settings:Button(VisualText("Повторить настройку с предпросмотром","Replay setup with previews"),function()
+    Config.FirstRunSetupCompleted=false
+    SaveConfig()
+    Notify("SiriusX",VisualText("Настройка откроется при следующей перезагрузке скрипта.","Setup will open the next time you restart the script."),4,true)
+end,true)
 
 UI_TABS.Settings:Section("О хабе")
 UI_TABS.Settings:Label("SiriusLoader | " .. Author)
@@ -24802,19 +25135,26 @@ end)()
     end)
 end)()
 
--- Восстанавливаем состояния переключателей после автообновления.
-pcall(function()
-    if isfile and readfile and isfile("SiriusLoader_PendingRestore.json") then
-        local pending = HttpService:JSONDecode(readfile("SiriusLoader_PendingRestore.json"))
-        if type(pending) == "table" then
-            task.defer(function()
-                task.wait(0.8)
-                if Unloading or not ApplySnapshot(pending, false) then return end
-                pcall(function() delfile("SiriusLoader_PendingRestore.json") end)
-                Notify("Sirius Update", "Обновление завершено. Состояния функций восстановлены.", 4, true)
-            end)
+-- All widgets now exist. A reload snapshot takes precedence over the last profile.
+task.defer(function()
+    if Unloading then return end
+    local path = "SiriusLoader_PendingRestore.json"
+    local pending = ConfigStorage.Read(path,false)
+    ConfigStorage.StartupRestoring = true
+    if type(pending) == "table" and pending.__consumed ~= true then
+        if not ApplySnapshot(pending,false) then ConfigStorage.StartupRestoring=false return end
+        local removed=false
+        if type(delfile)=="function" then
+            removed=pcall(delfile,path)
+            if removed and type(isfile)=="function" then local checked,exists=pcall(isfile,path);removed=checked and not exists end
         end
+        if not removed then ConfigStorage.Write(path,{__consumed=true},false) end
+        Notify("Sirius Update","Состояния функций восстановлены.",4,true)
+    elseif UILists.RestoreStartupProfile then
+        UILists.RestoreStartupProfile()
     end
+    ConfigStorage.StartupRestoring=false
+    ConfigStorage.SetupApplied=false
 end)
 
 ;(function()
@@ -24840,7 +25180,7 @@ local function PlayInitialMenuEntrance()
     local titleText = TitleLabel.Text
     local titleSize = TitleLabel.TextSize
     local profileName = Config.MenuAnimationMode or "smooth"
-    local profileSpeed = profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)
+    local profileSpeed = (profileName == "snappy" and 0.62 or (profileName == "minimal" and 0.42 or 1)) / Config.MenuAnimationSpeed
     local profileEase = profileName == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
 
     uiVisible = true
@@ -24879,14 +25219,14 @@ local function PlayInitialMenuEntrance()
         TopBar.BackgroundTransparency = 1
         AccentLine.BackgroundTransparency = 1
         TitleLabel.TextTransparency = 1
-        UILists.WindowMotion.Tween(MainFrame, 0.18, {BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        UILists.WindowMotion.Tween(TopBar, 0.18, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        UILists.WindowMotion.Tween(AccentLine, 0.18, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        UILists.WindowMotion.Tween(TitleLabel, 0.18, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(MainFrame, 0.18 / Config.MenuAnimationSpeed, {BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(TopBar, 0.18 / Config.MenuAnimationSpeed, {BackgroundTransparency = originalTopTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(AccentLine, 0.18 / Config.MenuAnimationSpeed, {BackgroundTransparency = originalAccentTransparency}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        UILists.WindowMotion.Tween(TitleLabel, 0.18 / Config.MenuAnimationSpeed, {TextTransparency = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         if not minimized then
-            UILists.WindowMotion.Tween(Body, 0.18, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            UILists.WindowMotion.Tween(Body, 0.18 / Config.MenuAnimationSpeed, {Position = UDim2.new(0, 0, 0, bodyTop)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         end
-        task.wait(0.20)
+        task.wait(0.20 / Config.MenuAnimationSpeed)
         if entranceStillActive() then
             TitleLabel.TextTransparency = 0
             MainFrame.BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency
@@ -25074,6 +25414,9 @@ task.spawn(function()
     Notify("SiriusLoader загружен", "Меню: " .. Config.ToggleKey .. " или ☰", 3)
     if not Config.StyleTours[desktopBounds.style] then
         task.wait(0.28)
+        local untilTime=os.clock()+5
+        while ScreenGui.Parent and (UILists.MenuParticles.IsActive() or UILists.WindowMotion.RestingPosition) and os.clock()<untilTime do task.wait(0.05) end
+        if Unloading or not ScreenGui.Parent then return end
         local tutorialOk, tutorialError = pcall(RunBasicTutorial)
         if not tutorialOk then
             warn("[SiriusLoader Tutorial] " .. tostring(tutorialError))
