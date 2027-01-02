@@ -140,6 +140,7 @@ local Config = {
     MenuBlurSize = 16,
     MenuBlurDefaultsVersion = 3,
     WallHopRotationSmoothness = 0.5,
+    WallHopCameraError = 0,
     JumpBehindMaxDistance = 10000,
     ESPChamsStyle = "Glow + Fill",
     ESPBoxStyle = "Corners",
@@ -365,6 +366,7 @@ end
 Config.Scale = math.clamp(tonumber(Config.Scale) or 1, 0.6, 1.4)
 Config.Transparency = math.clamp(tonumber(Config.Transparency) or 0, 0, 0.85)
 Config.WallpaperTransparency = math.clamp(tonumber(Config.WallpaperTransparency) or 0.15, 0, 0.9)
+Config.WallHopCameraError = math.clamp(tonumber(Config.WallHopCameraError) or 0, 0, 10)
 Config.WallHopRotationSmoothness = math.clamp(tonumber(Config.WallHopRotationSmoothness) or 0.5, 0, 1)
 Config.Notifications = Config.Notifications ~= false
 Config.SourceFilePath = type(Config.SourceFilePath) == "string" and Config.SourceFilePath or ""
@@ -11553,7 +11555,42 @@ local function applyWallHopRotation(humanoid, root, wallNormal)
     end)
 end
 
+local function stopHopCamera() end
+local function startHopCamera(humanoid)
+    local limit = Config.WallHopCameraError
+    if limit <= 0 then return end
+    stopHopCamera()
+    local camera = workspace.CurrentCamera
+    if not camera or camera.CameraType == Enum.CameraType.Scriptable then return end
+    local yaw = math.rad(limit) * (2 * math.random() - 1)
+    local elapsed, base, applied = 0, nil, nil
+    local function restore()
+        if applied and camera.CFrame == applied then camera.CFrame = base end
+        applied = nil
+    end
+    stopHopCamera = function()
+        RunService:UnbindFromRenderStep("SiriusHopRestore")
+        RunService:UnbindFromRenderStep("SiriusHopCamera")
+        restore()
+        stopHopCamera = function() end
+    end
+    RunService:BindToRenderStep("SiriusHopRestore", Enum.RenderPriority.Camera.Value - 1, restore)
+    RunService:BindToRenderStep("SiriusHopCamera", Enum.RenderPriority.Camera.Value + 2, function(dt)
+        elapsed += dt
+        if elapsed >= 0.24 or camera ~= workspace.CurrentCamera or camera.CameraType == Enum.CameraType.Scriptable
+            or not humanoid.Parent or humanoid.Health <= 0 then
+            stopHopCamera()
+            return
+        end
+        base = camera.CFrame
+        local angle = yaw * math.sin(math.pi * elapsed / 0.24)^2
+        camera.CFrame = CFrame.new(base.Position) * CFrame.Angles(0, angle, 0) * base.Rotation
+        applied = camera.CFrame
+    end)
+end
+
 local function setWallHopEnabled(enabled)
+    stopHopCamera()
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
@@ -11596,6 +11633,7 @@ local function setWallHopEnabled(enabled)
             local wallNormal = applyWallHopImpulse(humanoid, root, nearestHit.Normal)
             if wallNormal then
                 applyWallHopRotation(humanoid, root, wallNormal)
+                startHopCamera(humanoid)
             end
         end
     end)
@@ -11605,7 +11643,12 @@ local wallHopRotationSmoothnessSlider = UI_TABS.Movement:Slider("WallHop Rotatio
     Config.WallHopRotationSmoothness = math.clamp(tonumber(value) or 0.5, 0, 1)
 end, 2)
 wallHopRotationSmoothnessSlider.OnRelease = SaveConfig
+UI_TABS.Movement:Slider("WallHop · Погрешность камеры (°)", 0, 10, Config.WallHopCameraError, function(value)
+    Config.WallHopCameraError = math.clamp(tonumber(value) or 0, 0, 10)
+    if Config.WallHopCameraError == 0 then stopHopCamera() end
+end, 1).OnRelease = SaveConfig
 OnUnload(function()
+    stopHopCamera()
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
