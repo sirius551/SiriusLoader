@@ -11614,6 +11614,10 @@ end -- End second Movement scope; release local registers
 UI_TABS.Movement:Section("Нативные аналоги внешних скриптов")
 UI_TABS.Movement:Label("Fly, телепорт к игроку и Click TP уже реализованы внутри SiriusLoader.")
 local wallHopConnection
+local wallHopReleaseConnection
+local wallHopFocusConnection
+local wallHopSpaceConsumed = false
+local wallHopLastRequest = -math.huge
 local wallHopRotationConnection
 local wallHopRotationHumanoid
 local wallHopPreviousAutoRotate
@@ -11630,23 +11634,43 @@ local function stopWallHopRotation()
     wallHopPreviousAutoRotate = nil
 end
 
-local function applyWallHopImpulse(humanoid, root, normal)
-    local wallNormal = Vector3.new(normal.X, 0, normal.Z)
-    if wallNormal.Magnitude < 0.1 then return nil end
-    wallNormal = wallNormal.Unit
-
-    local velocity = root.AssemblyLinearVelocity
-    local horizontalVelocity = Vector3.new(velocity.X, 0, velocity.Z)
-    local alongWall = horizontalVelocity - wallNormal * horizontalVelocity:Dot(wallNormal)
-
-    -- ChangeState can replace the pending velocity; apply the wall-hop impulse after it.
-    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-    root.AssemblyLinearVelocity = Vector3.new(
-        alongWall.X,
-        math.max(velocity.Y, 55),
-        alongWall.Z
-    )
-    return wallNormal
+-- A nearby ray alone is not a wall contact. Require the avatar's physical
+-- collider to actually touch the solid surface before offering a jump.
+local function findWallHopContact(character, root, moveDirection)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+    params.RespectCanCollide = true
+    params.IgnoreWater = true
+    local right = root.CFrame.RightVector
+    local directions = {moveDirection, right, -right, -moveDirection}
+    local nearest, nearestDistance
+    for _, part in ipairs(character:GetChildren()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            local touching = {}
+            for _, hit in ipairs(part:GetTouchingParts()) do
+                if hit:IsA("BasePart") and hit.CanCollide and hit.Anchored then
+                    touching[hit] = true
+                end
+            end
+            if next(touching) then
+                local reach = part.Size.Magnitude * 0.5 + 0.2
+                for _, direction in ipairs(directions) do
+                    local horizontal = Vector3.new(direction.X, 0, direction.Z)
+                    if horizontal.Magnitude > 0.1 then
+                        local result = workspace:Raycast(part.Position, horizontal.Unit * reach, params)
+                        if result and touching[result.Instance] and math.abs(result.Normal.Y) < 0.35
+                            and (not nearestDistance or result.Distance < nearestDistance) then
+                            nearest, nearestDistance = result, result.Distance
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not nearest then return nil end
+    local normal = Vector3.new(nearest.Normal.X, 0, nearest.Normal.Z)
+    return normal.Magnitude > 0.1 and normal.Unit or nil
 end
 
 local function getWallHopRotationDuration(smoothness)
@@ -11671,7 +11695,7 @@ local function applyWallHopRotation(humanoid, root, wallNormal)
     wallHopPreviousAutoRotate = humanoid.AutoRotate
     humanoid.AutoRotate = false
     wallHopRotationConnection = RunService.Heartbeat:Connect(function(dt)
-        if not root.Parent or not humanoid.Parent then
+        if not root.Parent or not humanoid.Parent or humanoid.Health <= 0 then
             stopWallHopRotation()
             return
         end
@@ -11719,53 +11743,65 @@ local function startHopCamera(humanoid)
     end)
 end
 
-local function setWallHopEnabled(enabled)
-    stopHopCamera()
+local function stopWallHopInput()
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
     end
+    if wallHopReleaseConnection then
+        pcall(function() wallHopReleaseConnection:Disconnect() end)
+        wallHopReleaseConnection = nil
+    end
+    if wallHopFocusConnection then
+        pcall(function() wallHopFocusConnection:Disconnect() end)
+        wallHopFocusConnection = nil
+    end
+    wallHopSpaceConsumed = false
+    wallHopLastRequest = -math.huge
+end
+
+local function setWallHopEnabled(enabled)
+    stopHopCamera()
+    stopWallHopInput()
     stopWallHopRotation()
     if not enabled then return end
 
+    wallHopSpaceConsumed = UIS:IsKeyDown(Enum.KeyCode.Space)
+    wallHopReleaseConnection = UIS.InputEnded:Connect(function(input)
+        if input.KeyCode == Enum.KeyCode.Space then
+            wallHopSpaceConsumed = false
+        end
+    end)
+    wallHopFocusConnection = UIS.WindowFocusReleased:Connect(function()
+        wallHopSpaceConsumed = false
+    end)
     wallHopConnection = UIS.JumpRequest:Connect(function()
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            if wallHopSpaceConsumed then return end
+            wallHopSpaceConsumed = true
+        end
+        if UIS:GetFocusedTextBox() then return end
+        local now = os.clock()
+        if now - wallHopLastRequest < 0.18 then return end
+        wallHopLastRequest = now
+
+        local character = LocalPlayer.Character
         local humanoid, root = GetHum(), GetRoot()
-        if not (humanoid and root) or humanoid.FloorMaterial ~= Enum.Material.Air then return end
+        if not (character and humanoid and root) or humanoid.Health <= 0
+            or humanoid.FloorMaterial ~= Enum.Material.Air then return end
 
         local moveDirection = humanoid.MoveDirection
         if moveDirection.Magnitude < 0.1 then moveDirection = root.CFrame.LookVector end
         moveDirection = Vector3.new(moveDirection.X, 0, moveDirection.Z)
         if moveDirection.Magnitude < 0.1 then return end
 
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {LocalPlayer.Character}
-
-        local directions = {
-            moveDirection.Unit,
-            root.CFrame.RightVector,
-            -root.CFrame.RightVector,
-        }
-        local nearestHit
-        local nearestDistance = 3.5
-        for _, direction in ipairs(directions) do
-            local horizontal = Vector3.new(direction.X, 0, direction.Z)
-            if horizontal.Magnitude > 0.1 then
-                local result = workspace:Raycast(root.Position, horizontal.Unit * 3.5, params)
-                if result and result.Distance < nearestDistance then
-                    nearestHit = result
-                    nearestDistance = result.Distance
-                end
-            end
-        end
-
-        if nearestHit then
-            local wallNormal = applyWallHopImpulse(humanoid, root, nearestHit.Normal)
-            if wallNormal then
-                applyWallHopRotation(humanoid, root, wallNormal)
-                startHopCamera(humanoid)
-            end
-        end
+        local wallNormal = findWallHopContact(character, root, moveDirection.Unit)
+        if not wallNormal then return end
+        applyWallHopRotation(humanoid, root, wallNormal)
+        -- Use the ordinary jump request. No forced vertical velocity, state
+        -- override or displacement; the engine decides if the jump is possible.
+        humanoid.Jump = true
+        startHopCamera(humanoid)
     end)
 end
 UI_TABS.Movement:Toggle("WallHop · встроенный", false, setWallHopEnabled)
@@ -11778,12 +11814,7 @@ UI_TABS.Movement:Slider("WallHop · Погрешность камеры (°)", 0
     if Config.WallHopCameraError == 0 then stopHopCamera() end
 end, 1).OnRelease = SaveConfig
 OnUnload(function()
-    stopHopCamera()
-    if wallHopConnection then
-        pcall(function() wallHopConnection:Disconnect() end)
-        wallHopConnection = nil
-    end
-    stopWallHopRotation()
+    setWallHopEnabled(false)
 end)
 
 end)()
