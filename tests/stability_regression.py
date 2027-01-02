@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 root = pathlib.Path(__file__).resolve().parents[1]
-source = (root / "SiriusLoader.lua").read_text(encoding="utf-8")
+source = (root / "SiriusX.lua").read_text(encoding="utf-8")
 bootstrap = (root / "bootstrap" / "SiriusLoader.lua").read_text(encoding="utf-8")
 
 def extract(start, end):
@@ -45,3 +45,4 @@ for marker, code in sections.items():
     stability = stability.replace(marker, code)
 run(stability)
 run("\nlocal warnings={}\nwarn=function(s) warnings[#warnings+1]=s end\nlocal env={}\ngetgenv=function() return env end\nlocal attempts,runs,cleanup=0,0,0\nlocal mode=\"fallback\"\nlocal good=string.rep(\" \",1005)..\"SiriusLoaderHub HubUnload\"\ngame={HttpGet=function(_,url) attempts=attempts+1\n if mode==\"fallback\" and attempts<3 then error(\"offline\") end\n if mode==\"invalid\" then return \"<html>\" end\n return good\nend}\nloadstring=function(s)\n return function()\n  runs=runs+1\n  if mode==\"runtime\" then env.HubUnload=function() cleanup=cleanup+1 end;error(\"startup\") end\n end\nend\nlocal function start()\n@@LOADER@@\n\nend\nassert(start()==true and attempts==3 and runs==1 and env.SiriusBootstrapBusy==nil,\"fallback\")\nattempts=0;mode=\"runtime\";assert(start()==false and attempts==1 and runs==2 and cleanup==1 and env.SiriusBootstrapBusy==nil,\"no runtime retry\")\nattempts=0;mode=\"invalid\";assert(start()==false and attempts==3 and runs==2,\"bad responses\")\nenv.SiriusBootstrapBusy={};attempts=0;assert(start()==nil and attempts==0,\"concurrent guard\")\nprint(\"PASS: GitHub/CDN fallback, bad response rejection, runtime cleanup, single launch\")\n\n".replace("@@LOADER@@", bootstrap))
+
