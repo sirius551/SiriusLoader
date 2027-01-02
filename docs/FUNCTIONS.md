@@ -262,7 +262,7 @@ Settings controls the loader itself:
 - Switch light/dark theme and choose an accent preset or custom RGB/HEX color.
 - Configure accent behavior, gradient colors, and color-change speed.
 - Open the color palette or randomize the interface color.
-- Select Dashboard or Classic interface style.
+- Select Dashboard or Matrix interface style. Matrix presents independently scrollable, collapsible category panels, with horizontal navigation and compact controls.
 - Choose an animation profile (Smooth, Snappy, Minimal) and a menu entrance/exit animation.
 - Enable menu background blur and set its strength.
 - Configure window transparency, scale, width, and height.
