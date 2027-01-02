@@ -11482,6 +11482,9 @@ end -- End second Movement scope; release local registers
 UI_TABS.Movement:Section("Нативные аналоги внешних скриптов")
 UI_TABS.Movement:Label("Fly, телепорт к игроку и Click TP уже реализованы внутри SiriusLoader.")
 local wallHopConnection
+local wallHopReleaseConnection
+local wallHopFocusConnection
+local wallHopSpaceConsumed = false
 local wallHopRotationConnection
 local wallHopRotationHumanoid
 local wallHopPreviousAutoRotate
@@ -11553,15 +11556,44 @@ local function applyWallHopRotation(humanoid, root, wallNormal)
     end)
 end
 
-local function setWallHopEnabled(enabled)
+local function stopWallHopInput()
     if wallHopConnection then
         pcall(function() wallHopConnection:Disconnect() end)
         wallHopConnection = nil
     end
+    if wallHopReleaseConnection then
+        pcall(function() wallHopReleaseConnection:Disconnect() end)
+        wallHopReleaseConnection = nil
+    end
+    if wallHopFocusConnection then
+        pcall(function() wallHopFocusConnection:Disconnect() end)
+        wallHopFocusConnection = nil
+    end
+    wallHopSpaceConsumed = false
+end
+
+local function setWallHopEnabled(enabled)
+    stopWallHopInput()
     stopWallHopRotation()
     if not enabled then return end
 
+    -- JumpRequest may fire multiple times while Space remains held. Consume
+    -- the keyboard press before checking for a wall, even if it began on ground.
+    wallHopSpaceConsumed = UIS:IsKeyDown(Enum.KeyCode.Space)
+    wallHopReleaseConnection = UIS.InputEnded:Connect(function(input)
+        if input.KeyCode == Enum.KeyCode.Space then
+            wallHopSpaceConsumed = false
+        end
+    end)
+    wallHopFocusConnection = UIS.WindowFocusReleased:Connect(function()
+        wallHopSpaceConsumed = false
+    end)
     wallHopConnection = UIS.JumpRequest:Connect(function()
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            if wallHopSpaceConsumed then return end
+            wallHopSpaceConsumed = true
+        end
+        if UIS:GetFocusedTextBox() then return end
         local humanoid, root = GetHum(), GetRoot()
         if not (humanoid and root) or humanoid.FloorMaterial ~= Enum.Material.Air then return end
 
@@ -11606,10 +11638,7 @@ local wallHopRotationSmoothnessSlider = UI_TABS.Movement:Slider("WallHop Rotatio
 end, 2)
 wallHopRotationSmoothnessSlider.OnRelease = SaveConfig
 OnUnload(function()
-    if wallHopConnection then
-        pcall(function() wallHopConnection:Disconnect() end)
-        wallHopConnection = nil
-    end
+    stopWallHopInput()
     stopWallHopRotation()
 end)
 
