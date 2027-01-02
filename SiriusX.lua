@@ -451,7 +451,7 @@ Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 2000, 100,
 Config.ESPMinDistance = math.clamp(tonumber(Config.ESPMinDistance) or 0, 0, Config.ESPMaxDistance)
 Config.ESPTrustedPlayers = type(Config.ESPTrustedPlayers) == "table" and Config.ESPTrustedPlayers or {}
 Config.FPSOptions = type(Config.FPSOptions) == "table" and Config.FPSOptions or {}
-local validMenuAnimations = {book = true, zoom = true, slide = true, fade = true, none = true}
+local validMenuAnimations = {book = true, zoom = true, slide = true, fade = true, particles = true, none = true}
 if not validMenuAnimations[Config.MenuAnimation] then Config.MenuAnimation = "book" end
 local dashboardMode = Config.InterfaceStyle == "dashboard"
 Config.MatrixHiddenTabs = type(Config.MatrixHiddenTabs) == "table" and Config.MatrixHiddenTabs or {}
@@ -6072,6 +6072,234 @@ local menuAnimationToken = 0
 -- The tutorial lives at ScreenGui level so its spotlight can cover the full
 -- interface. Keep it synchronized with menu visibility/minimize state.
 local tutorialOverlay = nil
+-- Particle transition shared by all desktop and mobile menu styles.
+do
+    local fx = {}
+    UILists.MenuParticles = fx
+    local layer, connection, pieces, progress, target, duration
+    local currentViewport
+    local function dispose()
+        if connection then connection:Disconnect() connection = nil end
+        if layer then layer:Destroy() layer = nil end
+        pieces = nil
+    end
+    function fx.Cancel()
+        dispose()
+    end
+    OnUnload(fx.Cancel)
+
+    local function resetWindow(show)
+        MainFrame.Size = UDim2.fromOffset(frameWidth, minimized and (desktopBounds.compact and bodyTop or 38) or frameHeight)
+        MainFrame.Rotation = 0
+        MainScale.Scale = Config.Scale
+        MainFrame.BackgroundTransparency = desktopBounds.compact and 1 or Config.Transparency
+        if desktopBounds.compact then MainFrame.GroupTransparency = 0 end
+        Body.Position = UDim2.fromOffset(0, bodyTop)
+        Body.Visible = not minimized
+        MainFrame.Visible = show
+    end
+
+    -- Sample visible UI backgrounds into a bounded mosaic. This avoids cloning
+    -- the full interface, its controls or event handlers.
+    local function build()
+        layer = Instance.new("Frame")
+        layer.Name = "SiriusMenuParticles"
+        layer.BackgroundTransparency = 1
+        layer.BorderSizePixel = 0
+        layer.Size = UDim2.fromScale(1, 1)
+        layer.Active = false
+        layer.ZIndex = 55
+        layer.Parent = ScreenGui
+
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+        currentViewport = vp
+        local scale = math.max(0.05, Config.Scale)
+        local width = frameWidth * scale
+        local height = (minimized and (desktopBounds.compact and bodyTop or 38) or frameHeight) * scale
+        local pos = MainFrame.Position
+        local x0 = vp.X * pos.X.Scale + pos.X.Offset - width * MainFrame.AnchorPoint.X
+        local y0 = vp.Y * pos.Y.Scale + pos.Y.Offset - height * MainFrame.AnchorPoint.Y
+        local actual = MainFrame.AbsoluteSize
+        if math.abs(actual.X - width) < 2 and math.abs(actual.Y - height) < 2 then
+            x0, y0 = MainFrame.AbsolutePosition.X, MainFrame.AbsolutePosition.Y
+        end
+        local budget = isMobile and 108 or 280
+        local cell = math.max(isMobile and 18 or 20, math.sqrt(width * height / budget))
+        local cols, rows = math.max(1, math.floor(width / cell)), math.max(1, math.floor(height / cell))
+        local dx, dy = width / cols, height / rows
+        local colors = table.create(cols * rows, Theme.Background)
+        local opacities = table.create(cols * rows, math.max(0.18, 1 - Config.Transparency))
+        if desktopBounds.compact then
+            for index = 1, #opacities do opacities[index] = 0 end
+        end
+
+        local function paint(left, top, right, bottom, color, alpha)
+            if right <= left or bottom <= top or alpha <= 0.01 then return end
+            local c1 = math.max(1, math.ceil((left - x0) / dx + 0.5))
+            local c2 = math.min(cols, math.floor((right - x0) / dx + 0.5))
+            local r1 = math.max(1, math.ceil((top - y0) / dy + 0.5))
+            local r2 = math.min(rows, math.floor((bottom - y0) / dy + 0.5))
+            for row = r1, r2 do
+                for col = c1, c2 do
+                    local index = (row - 1) * cols + col
+                    local oldAlpha = opacities[index]
+                    local combined = alpha + oldAlpha * (1 - alpha)
+                    colors[index] = colors[index]:Lerp(color, alpha / math.max(combined, 0.001))
+                    opacities[index] = combined
+                end
+            end
+        end
+
+        local visited = 0
+        local function sample(parent, left, top, right, bottom)
+            if visited >= 700 or right <= left or bottom <= top then return end
+            local children = parent:GetChildren()
+            -- Roblox orders sibling layers by ZIndex; use original order to
+            -- preserve ties, and ignore wholly clipped/offscreen panels.
+            local ordered = {}
+            for index, child in ipairs(children) do
+                if child:IsA("GuiObject") and child.Visible then
+                    ordered[#ordered + 1] = {Gui = child, Index = index}
+                end
+            end
+            table.sort(ordered, function(a, b)
+                if a.Gui.ZIndex == b.Gui.ZIndex then return a.Index < b.Index end
+                return a.Gui.ZIndex < b.Gui.ZIndex
+            end)
+            for _, entry in ipairs(ordered) do
+                if visited >= 700 then break end
+                local gui = entry.Gui
+                visited += 1
+                local p, size = gui.AbsolutePosition, gui.AbsoluteSize
+                local l, t = math.max(left, p.X), math.max(top, p.Y)
+                local r, b = math.min(right, p.X + size.X), math.min(bottom, p.Y + size.Y)
+                if r > l and b > t then
+                    paint(l, t, r, b, gui.BackgroundColor3, 1 - gui.BackgroundTransparency)
+                    if (gui:IsA("TextLabel") or gui:IsA("TextButton") or gui:IsA("TextBox")) and gui.Text ~= "" then
+                        -- A faint text-coloured band keeps captions and controls
+                        -- recognizable without rendering duplicate text objects.
+                        local bandHeight = math.min((b - t) * 0.7, dy * 0.75)
+                        local textY = (t + b - bandHeight) * 0.5
+                        paint(l, textY, r, textY + bandHeight, gui.TextColor3, (1 - gui.TextTransparency) * 0.24)
+                    end
+                    if gui.ClipsDescendants then sample(gui, l, t, r, b)
+                    else sample(gui, left, top, right, bottom) end
+                end
+            end
+        end
+        sample(MainFrame, x0, y0, x0 + width, y0 + height)
+
+        -- On the very first open, AbsoluteSize may not have propagated yet.
+        -- Provide a themed base silhouette for Matrix until its layout is ready.
+        if desktopBounds.compact then
+            local any = false
+            for _, alpha in ipairs(opacities) do if alpha > 0.06 then any = true break end end
+            if not any then
+                paint(x0, y0, x0 + width, y0 + math.min(height, bodyTop * scale), Theme.Top, 0.94)
+                if not minimized then
+                    local count = math.max(1, math.floor(width / (190 * scale)))
+                    local w = width / count
+                    for col = 0, count - 1 do
+                        local left = x0 + col * w
+                        paint(left, y0 + bodyTop * scale, left + w - 4, y0 + height, Theme.Background, 0.88)
+                        paint(left, y0 + bodyTop * scale, left + w - 4, y0 + (bodyTop + 24) * scale, Theme.Top, 1)
+                    end
+                end
+            end
+        end
+
+        local rng = Random.new(1738)
+        local output = {}
+        local spread = math.min(vp.X, vp.Y)
+        for row = 1, rows do
+            for col = 1, cols do
+                local index = (row - 1) * cols + col
+                local x, y = x0 + (col - 0.5) * dx, y0 + (row - 0.5) * dy
+                local radialX, radialY = (x - x0 - width * 0.5) / math.max(width * 0.5, 1), (y - y0 - height * 0.5) / math.max(height * 0.5, 1)
+                local alpha = opacities[index]
+                if alpha > 0.06 then
+                    local piece = Instance.new("Frame")
+                    piece.Name = "Fragment"
+                    piece.AnchorPoint = Vector2.new(0.5, 0.5)
+                    piece.BorderSizePixel = 0
+                    piece.Active = false
+                    piece.BackgroundColor3 = colors[index]:Lerp(Theme.Accent, rng:NextNumber(0.02, 0.14))
+                    piece.BackgroundTransparency = 1
+                    piece.ZIndex = 1
+                    piece.Parent = layer
+                    output[#output + 1] = {
+                        Gui = piece, X = x, Y = y, W = dx, H = dy, Alpha = alpha,
+                        VX = radialX * spread * rng:NextNumber(0.13, 0.30) + rng:NextNumber(-0.07, 0.07) * spread,
+                        VY = radialY * spread * rng:NextNumber(0.08, 0.23) - rng:NextNumber(0.04, 0.18) * spread,
+                        Spin = rng:NextNumber(-125, 125), Drift = rng:NextNumber(0.05, 0.16) * spread,
+                        Delay = rng:NextNumber(0, 0.20),
+                    }
+                end
+            end
+        end
+        pieces = output
+    end
+
+    local function render()
+        local showWindow = progress < 0.10
+        MainFrame.Visible = showWindow
+        for _, piece in ipairs(pieces) do
+            local t = math.clamp((progress - piece.Delay * 0.45) / (1 - piece.Delay * 0.45), 0, 1)
+            local motion = t * t * (3 - 2 * t)
+            local shrink = (1 - motion * 0.90) * (1 - 0.12 * t)
+            local appear = math.clamp(progress / 0.10, 0, 1)
+            local fade = 1 - math.clamp((t - 0.48) / 0.52, 0, 1)
+            local alpha = piece.Alpha * appear * fade * fade
+            local gui = piece.Gui
+            gui.Position = UDim2.fromOffset(piece.X + piece.VX * motion,
+                piece.Y + piece.VY * motion + piece.Drift * motion * motion)
+            gui.Size = UDim2.fromOffset(math.max(1, piece.W * shrink), math.max(1, piece.H * shrink))
+            gui.Rotation = piece.Spin * motion
+            gui.BackgroundTransparency = 1 - alpha
+        end
+    end
+
+    function fx.Play(show, speed)
+        target = show and 0 or 1
+        duration = (isMobile and 0.49 or 0.66) * speed
+        if layer and layer.Parent and connection then
+            -- Reverse the existing fragments from their current positions.
+            return
+        end
+        dispose()
+        progress = show and 1 or 0
+        resetWindow(not show)
+        ClampFrameToScreen(MainFrame)
+        local ok, err = pcall(build)
+        if not ok or not pieces or #pieces == 0 then
+            dispose()
+            resetWindow(show)
+            if not ok then warn("[SiriusLoader Menu Particles] " .. tostring(err)) end
+            return
+        end
+        render()
+        connection = RunService.RenderStepped:Connect(function(dt)
+            if Unloading or not MainFrame.Parent or not layer or not layer.Parent then dispose() return end
+            local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or bootViewport
+            if vp ~= currentViewport or not ScreenGui.Enabled then
+                resetWindow(target == 0)
+                dispose()
+                return
+            end
+            local step = math.min(dt, 0.1) / math.max(duration, 0.05)
+            if target == 0 then progress = math.max(0, progress - step)
+            else progress = math.min(1, progress + step) end
+            if progress == target then
+                resetWindow(target == 0)
+                dispose()
+            else
+                render()
+            end
+        end)
+    end
+end
+
+
 local function SetVisible(v)
     if not initialEntranceStarted then initialEntranceSkipped = true end
     if not v and not HasValidMenuToggleKey() then
@@ -6095,6 +6323,21 @@ local function SetVisible(v)
     local restingPosition = MainFrame.Position
     local targetHeight = minimized and 38 or frameHeight
     SetMenuBlur(v)
+
+    if mode == "particles" then
+        if not v and ActiveSliderDrag and ActiveSliderDrag.Release then pcall(ActiveSliderDrag.Release) end
+        if UILists.FeatureUX then UILists.FeatureUX.HideTooltip() end
+        if desktopBounds.compact then
+            local matrix = UILists.Matrix
+            for _, key in ipairs({"Fade", "Shift", "Minimize"}) do
+                if matrix[key] then matrix[key]:Cancel() matrix[key] = nil end
+            end
+        end
+        uiVisible = v
+        UILists.MenuParticles.Play(v, profileSpeed)
+        return
+    end
+    UILists.MenuParticles.Cancel()
 
     if desktopBounds.compact then
         local matrix = UILists.Matrix
@@ -22737,6 +22980,7 @@ local menuAnimationNames = {
     zoom = "Масштаб",
     slide = "Сдвиг",
     fade = "Плавное появление",
+    particles = VisualText("Частицы", "Particles"),
     none = "Без анимации",
 }
 UI_TABS.Settings:Section("Режим анимаций")
@@ -22753,7 +22997,7 @@ UI_TABS.Settings:Label(VisualText(
     "Smooth — плавные переходы. Snappy — быстрые и отзывчивые. Minimal — короткое появление без эффектов раскрытия.",
     "Smooth — fluid transitions. Snappy — fast and responsive. Minimal — short fade with reduced motion."
 ))
-local menuAnimationOrder = {"book", "zoom", "slide", "fade", "none"}
+local menuAnimationOrder = {"book", "zoom", "slide", "fade", "particles", "none"}
 local menuAnimationControl
 local function updateMenuAnimationButton()
     if menuAnimationControl then
@@ -22764,7 +23008,8 @@ menuAnimationControl = UI_TABS.Settings:SegmentedControl("Анимация ме�
     {id = "book", label = VisualText("Раскрытие", "Unfold")},
     {id = "zoom", label = VisualText("Масштаб", "Zoom")},
     {id = "slide", label = VisualText("Сдвиг", "Slide")},
-    {id = "fade", label = VisualText("Плавное появление", "Fade")},
+    {id = "fade", label = VisualText("Плавно", "Fade")},
+    {id = "particles", label = VisualText("Частицы", "Particles")},
     {id = "none", label = VisualText("Без анимации", "None")},
 }, Config.MenuAnimation, function(value)
     Config.MenuAnimation = value
@@ -24514,7 +24759,7 @@ local function PlayInitialMenuEntrance()
     if not ScreenGui.Parent or not MainFrame.Parent then return end
     if initialEntranceSkipped or uiVisible then return end
     initialEntranceStarted = true
-    if desktopBounds.compact then SetVisible(true) return end
+    if desktopBounds.compact or Config.MenuAnimation == "particles" then SetVisible(true) return end
 
     local restingPosition = MainFrame.Position
     local originalTopTransparency = TopBar.BackgroundTransparency
