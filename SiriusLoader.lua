@@ -5618,6 +5618,109 @@ local ESPLayoutOffsets = {}
 local ESPIsTrusted, ESPHasLegitMovementOverride
 local MiscCountState = {gui = nil, connections = {}, leaveConn = nil}
 local MovementState = {zeroGravityEnabled = false, x4GravityEnabled = false, ApplyGravity = nil}
+do
+    local valid = {Instant = true, Tween = true, Lerp = true}
+    local teleport = {
+        mode = valid[Config.TeleportMode] and Config.TeleportMode or "Instant",
+        speed = math.clamp(tonumber(Config.TeleportSpeed) or 80, 10, 250),
+        controls = {},
+    }
+    function MovementState.CancelTeleport(owner)
+        local request = MovementState.TeleportActive
+        if not request or (owner and request.owner ~= owner) then return end
+        MovementState.TeleportActive = nil
+        for _, connection in ipairs(request.connections) do connection:Disconnect() end
+        if request.tween then request.tween:Cancel() end
+        if request.value then request.value:Destroy() end
+    end
+    local function accept(root, cf)
+        root.CFrame = cf
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        if MovementState.AcceptLocalTeleport then MovementState.AcceptLocalTeleport(root) end
+    end
+    local function live(request)
+        local hum = GetHum()
+        return MovementState.TeleportActive == request and request.root.Parent
+            and GetRoot() == request.root and hum and hum.Health > 0
+    end
+    function MovementState.Teleport(root, target, owner)
+        if not root or not root.Parent or root ~= GetRoot() then return false end
+        if MovementState.StopUnderground and MovementState.UndergroundActive and owner ~= "underground" then
+            MovementState.StopUnderground(false)
+        end
+        MovementState.CancelTeleport()
+        if teleport.mode == "Instant" then accept(root, target) return true end
+        local from = root.CFrame
+        local distance = (target.Position - from.Position).Magnitude
+        local duration = math.max(distance / teleport.speed, 0.05)
+        local request = {root = root, owner = owner, connections = {}}
+        MovementState.TeleportActive = request
+        local function finish()
+            if not live(request) then
+                if MovementState.TeleportActive == request then MovementState.CancelTeleport() end
+                return
+            end
+            accept(root, target)
+            MovementState.CancelTeleport()
+        end
+        if teleport.mode == "Tween" then
+            -- Tween a value, not an untracked Root property: every intermediate
+            -- pose is registered with Anti-TP as an intentional move.
+            local value = Instance.new("CFrameValue")
+            value.Value = from
+            request.value = value
+            local tween = TweenService:Create(value, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {Value = target})
+            request.tween = tween
+            table.insert(request.connections, value:GetPropertyChangedSignal("Value"):Connect(function()
+                if live(request) then accept(root, value.Value)
+                elseif MovementState.TeleportActive == request then MovementState.CancelTeleport() end
+            end))
+            table.insert(request.connections, tween.Completed:Connect(function(state)
+                if state == Enum.PlaybackState.Completed then finish()
+                elseif MovementState.TeleportActive == request then MovementState.CancelTeleport() end
+            end))
+            tween:Play()
+        else
+            local elapsed = 0
+            table.insert(request.connections, RunService.PreSimulation:Connect(function(dt)
+                if not live(request) then
+                    if MovementState.TeleportActive == request then MovementState.CancelTeleport() end
+                    return
+                end
+                elapsed += math.max(tonumber(dt) or 0, 0)
+                local alpha = math.clamp(elapsed / duration, 0, 1)
+                accept(root, from:Lerp(target, alpha))
+                if alpha >= 1 then finish() end
+            end))
+        end
+        return true
+    end
+    function MovementState.AddTeleportControls(tab)
+        local control = {}
+        local function text()
+            return "Способ перемещения: " .. (teleport.mode == "Instant" and "Instant" or teleport.mode)
+        end
+        control.button = tab:Button(text(), function()
+            local modes = {"Instant", "Tween", "Lerp"}
+            teleport.mode = modes[(table.find(modes, teleport.mode) or 1) % #modes + 1]
+            Config.TeleportMode = teleport.mode
+            for _, other in ipairs(teleport.controls) do other.button.Text = text() end
+            SaveConfig()
+        end, true)
+        control.slider = tab:Slider("Скорость Tween / Lerp (studs/s)", 10, 250, teleport.speed, function(v)
+            teleport.speed = v
+            Config.TeleportSpeed = v
+            for _, other in ipairs(teleport.controls) do
+                if other ~= control then other.slider:Set(v, true) end
+            end
+        end, 0)
+        control.slider.OnRelease = SaveConfig
+        table.insert(teleport.controls, control)
+    end
+    Add(LocalPlayer.CharacterAdded:Connect(function() MovementState.CancelTeleport() end))
+    OnUnload(function() MovementState.CancelTeleport() end)
+end
 local ESPMinDistance, ESPMaxDistance = 0, math.huge
 local RunBasicTutorial
 local FPSSetMaster
@@ -5893,7 +5996,7 @@ local UI_TABS = {
         if not (p and r) then error("Сначала выбери игрока", 0) end
         local tr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
         if not tr then error("Персонаж игрока пока недоступен", 0) end
-        r.CFrame = tr.CFrame * CFrame.new(0, 0, 3)
+        MovementState.Teleport(r, tr.CFrame * CFrame.new(0, 0, 3))
         Notify("Target", "Телепортация к " .. p.Name, 1.5)
     end, true)
 
@@ -8362,7 +8465,7 @@ UI_TABS.Combat:Button("Прыгнуть за спину к ближайшему"
         Notify("Прыжок за спину", alive > 0 and ("Игроки есть (" .. alive .. "), но ближайший дальше " .. tostring(Config.JumpBehindMaxDistance) .. " studs") or "Нет доступных персонажей", 3, true)
         return
     end
-    r.CFrame = tr.CFrame * CFrame.new(0, 0, 3.5) * CFrame.Angles(0, math.pi, 0)
+    MovementState.Teleport(r, tr.CFrame * CFrame.new(0, 0, 3.5) * CFrame.Angles(0, math.pi, 0))
     Notify("Combat", string.format("Перемещение к %s · %.0f studs", target.Name, dist), 1.7)
 end)
 
@@ -8371,7 +8474,7 @@ UI_TABS.Combat:Button("Встать над ближайшим (угол атак
     local r = GetRoot()
     local tr = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
     if not (r and tr) then error("никого рядом нет", 0) end
-    r.CFrame = CFrame.new(tr.Position + Vector3.new(0, 10, 0))
+    MovementState.Teleport(r, CFrame.new(tr.Position + Vector3.new(0, 10, 0)))
     Notify("Combat", "Позиция сверху", 1.5)
 end)
 
@@ -9215,105 +9318,134 @@ OnUnload(function() if camlock.conn then camlock.conn:Disconnect() end end)
 UI_TABS.Rage:Slider("Плавность Camlock", 0, 0.9, 0.15, function(v) camlock.smooth = v end, 2)
 
 UI_TABS.Rage:Section(VisualText("Телепорт под землю", "Underground teleport"))
+MovementState.AddTeleportControls(UI_TABS.Rage)
 UI_TABS.Rage:Button(VisualText("Один шаг вниз (-4 studs)", "Single step down (-4 studs)"), function()
     local r = GetRoot()
-    if r then r.CFrame = r.CFrame + Vector3.new(0, -4, 0) end
+    if r then MovementState.Teleport(r, r.CFrame + Vector3.new(0, -4, 0)) end
 end)
-
--- Preserve the original collision state instead of forcing every body part
--- to CanCollide=true when this feature is disabled.
-local groundConn
-local groundCharacterConn
-local groundDescendantConn
-local groundSaved = {}
-local groundCharacter = nil
-local groundEnabled = false
-
-local function restoreGroundCollisions()
-    for part, wasCollidable in pairs(groundSaved) do
-        if part and part.Parent then
-            pcall(function() part.CanCollide = wasCollidable end)
+do
+    local ground = {enabled = false, saved = {}, connections = {}, elapsed = 0, depth = 4}
+    local function groundRelease()
+        if ground.descendant then ground.descendant:Disconnect() ground.descendant = nil end
+        if ground.mover then ground.mover:Destroy() ground.mover = nil end
+        for part, wasCollidable in pairs(ground.saved) do
+            if part.Parent then part.CanCollide = wasCollidable end
         end
+        table.clear(ground.saved)
+        ground.root, ground.char, ground.hum, ground.targetY, ground.surface, ground.original = nil, nil, nil, nil, nil, nil
     end
-    table.clear(groundSaved)
-end
-
-local function setGroundCharacter(char, disabled)
-    if not char then return end
-    if groundDescendantConn then
-        groundDescendantConn:Disconnect()
-        groundDescendantConn = nil
+    local function groundSurface(char, position, originY)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local ignored = {char}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player.Character and player.Character ~= char then table.insert(ignored, player.Character) end
+        end
+        params.FilterDescendantsInstances = ignored
+        pcall(function() params.RespectCanCollide = true end)
+        local hit = workspace:Raycast(Vector3.new(position.X, originY, position.Z), Vector3.new(0, -100, 0), params)
+        return hit and hit.Position.Y or nil
     end
-
-    if groundCharacter and groundCharacter ~= char then
-        restoreGroundCollisions()
+    local function groundTrack(part)
+        if not part:IsA("BasePart") then return end
+        if ground.saved[part] == nil then ground.saved[part] = part.CanCollide end
+        if part.CanCollide then part.CanCollide = false end
     end
-    groundCharacter = char
-
-    local function trackPart(part)
-        if not part:IsA("BasePart") or part.Name == "HumanoidRootPart" then return end
-        if disabled then
-            if groundSaved[part] == nil then
-                groundSaved[part] = part.CanCollide
+    local function groundAttach(root, hum, char)
+        groundRelease()
+        local surface = groundSurface(char, root.Position, root.Position.Y + 2)
+        if not surface or surface - ground.depth <= workspace.FallenPartsDestroyHeight + 12 then return false end
+        ground.root, ground.hum, ground.char = root, hum, char
+        ground.targetY, ground.surface, ground.original = surface - ground.depth, surface, root.CFrame
+        for _, part in ipairs(char:GetDescendants()) do groundTrack(part) end
+        ground.descendant = char.DescendantAdded:Connect(groundTrack)
+        local mover = Instance.new("BodyVelocity")
+        mover.Name = "SiriusUndergroundHold"
+        mover.MaxForce = Vector3.new(0, 1e9, 0)
+        mover.P = 1e5
+        mover.Velocity = Vector3.zero
+        mover.Parent = root
+        ground.mover = mover
+        MovementState.Teleport(root, CFrame.new(root.Position.X, ground.targetY, root.Position.Z) * root.CFrame.Rotation, "underground")
+        return true
+    end
+    local function groundHold(dt)
+        if not ground.enabled then return end
+        local root, hum, char = GetRoot(), GetHum(), GetChar()
+        if not root or not root.Parent or not hum or not hum.Parent or hum.Health <= 0 or not char then
+            if ground.root then MovementState.CancelTeleport("underground") groundRelease() end
+            return
+        end
+        if root ~= ground.root or char ~= ground.char then
+            if ground.root then MovementState.CancelTeleport("underground") groundRelease() end
+            ground.elapsed += math.clamp(tonumber(dt) or 0.15, 0, 0.2)
+            if ground.elapsed < 0.15 then return end
+            ground.elapsed = 0
+            if not groundAttach(root, hum, char) then
+                ground.failed = (ground.failed or 0) + 1
+                if ground.failed >= 5 then
+                    ground.stop(false)
+                    Notify("Underground TP", "Под персонажем не найдена безопасная поверхность.", 3)
+                end
+                return
             end
-            part.CanCollide = false
-        elseif groundSaved[part] ~= nil then
-            part.CanCollide = groundSaved[part]
-            groundSaved[part] = nil
+            ground.failed = 0
+        end
+        for part in pairs(ground.saved) do
+            if part.Parent and part.CanCollide then part.CanCollide = false end
+        end
+        local request = MovementState.TeleportActive
+        if request and request.owner == "underground" then return end
+        local pos, velocity = root.Position, root.AssemblyLinearVelocity
+        if math.abs(velocity.Y) > 0.02 then root.AssemblyLinearVelocity = Vector3.new(velocity.X, 0, velocity.Z) end
+        if math.abs(pos.Y - ground.targetY) > 0.02 then
+            root.CFrame = CFrame.new(pos.X, ground.targetY, pos.Z) * root.CFrame.Rotation
+            if MovementState.AcceptLocalTeleport then MovementState.AcceptLocalTeleport(root) end
         end
     end
-
-    for _, descendant in ipairs(char:GetDescendants()) do
-        trackPart(descendant)
-    end
-    if disabled then
-        groundDescendantConn = char.DescendantAdded:Connect(trackPart)
-    end
-end
-
-local function stopGroundTP()
-    groundEnabled = false
-    if groundConn then groundConn:Disconnect() groundConn = nil end
-    if groundCharacterConn then groundCharacterConn:Disconnect() groundCharacterConn = nil end
-    if groundDescendantConn then groundDescendantConn:Disconnect() groundDescendantConn = nil end
-    restoreGroundCollisions()
-    groundCharacter = nil
-end
-
-UI_TABS.Rage:Toggle(VisualText("Непрерывный Underground TP", "Continuous underground teleport"), false, function(on)
-    stopGroundTP()
-    if not on then return end
-
-    groundEnabled = true
-    local currentCharacter = GetChar()
-    if currentCharacter then
-        setGroundCharacter(currentCharacter, true)
-    end
-
-    groundCharacterConn = LocalPlayer.CharacterAdded:Connect(function(char)
-        if groundEnabled then
-            setGroundCharacter(char, true)
+    local function stopGroundTP(surfaceReturn)
+        ground.enabled, MovementState.UndergroundActive = false, false
+        MovementState.CancelTeleport("underground")
+        for _, connection in ipairs(ground.connections) do connection:Disconnect() end
+        table.clear(ground.connections)
+        local root, hum, char, original, surface = ground.root, ground.hum, ground.char, ground.original, ground.surface
+        local destination
+        if surfaceReturn and root and hum and hum.Health > 0 and root == GetRoot() and root.Parent then
+            local y = groundSurface(char, root.Position, math.max(surface + 12, root.Position.Y + 8))
+            if y then
+                destination = CFrame.new(root.Position.X, y + math.max(3, hum.HipHeight + root.Size.Y * 0.5 + 0.4), root.Position.Z) * root.CFrame.Rotation
+            else
+                destination = original
+            end
         end
+        -- Exit is a safety recovery: put the character above the floor before
+        -- restoring collisions instead of tweening a collidable body through terrain.
+        if destination then
+            root.CFrame = destination
+            root.AssemblyLinearVelocity = Vector3.zero
+            if MovementState.AcceptLocalTeleport then MovementState.AcceptLocalTeleport(root) end
+        end
+        groundRelease()
+        if ground.toggle and ground.toggle:Get() then ground.toggle:Set(false, true) end
+    end
+    MovementState.StopUnderground = stopGroundTP
+    ground.stop = stopGroundTP
+    ground.toggle = UI_TABS.Rage:Toggle(VisualText("Непрерывный Underground TP", "Continuous underground teleport"), false, function(on)
+        if not on then stopGroundTP(true) return end
+        if ground.enabled then return end
+        MovementState.CancelTeleport()
+        ground.enabled, MovementState.UndergroundActive = true, true
+        ground.elapsed, ground.failed = 0.15, 0
+        -- The vertical target is derived once from the floor, never from the
+        -- previous frame's already-lowered position.
+        table.insert(ground.connections, RunService.PostSimulation:Connect(groundHold))
+        groundHold()
     end)
-
-    local offset = 4
-    groundConn = RunService.Heartbeat:Connect(function()
-        if not groundEnabled then return end
-        local root = GetRoot()
-        local humanoid = GetHum()
-        if not (root and humanoid and humanoid.Health > 0) then return end
-
-        local char = GetChar()
-        if char and char ~= groundCharacter then
-            setGroundCharacter(char, true)
-        end
-
-        local targetY = root.Position.Y - offset
-        root.CFrame = CFrame.new(root.Position.X, targetY, root.Position.Z) * root.CFrame.Rotation
+    OnUnload(function()
+        stopGroundTP(true)
+        MovementState.StopUnderground = nil
     end)
-end)
-
-OnUnload(stopGroundTP)
+end
 
 UI_TABS.Rage:Section("Авто-парри / Авто-блок")
 local parryConn
@@ -9931,9 +10063,8 @@ end
 MovementState.AcceptLocalTeleport = function(root)
     if antiTp.enabled and root and root == GetRoot() then antiTpRemember(root) end
 end
-local function localTeleport(root, cf)
-    root.CFrame = cf
-    MovementState.AcceptLocalTeleport(root)
+local function localTeleport(root, cf, owner)
+    return MovementState.Teleport(root, cf, owner)
 end
 
 local function antiTpRestore(root, vertical, horizontal)
@@ -10109,10 +10240,14 @@ local function motionPre(dt)
             and flight.mode ~= "Glide" and os.clock() >= (flight.transitionUntil or 0)
         antiTpCheck(root, hum, Vector3.zero, 0, hover)
     end
-    flightStep(root, hum, motion.dt)
+    if MovementState.TeleportActive or MovementState.UndergroundActive then
+        if flight.root then flightDetach() end
+    else
+        flightStep(root, hum, motion.dt)
+    end
     if antiTp.enabled then
         -- Only the controller's own CFrame movement is accepted here.
-        if flight.mode == "CFrame" then
+        if flight.mode == "CFrame" and flight.root == root then
             if antiTp.pending == 0 then antiTpRemember(root) else antiTp.lastCF = root.CFrame end
         end
         antiTp.preVelocity = root.AssemblyLinearVelocity
@@ -10565,6 +10700,7 @@ UI_TABS.Movement:Slider("Сила Jetpack", 10, 120, 55, function(v) jetForce = 
 OnUnload(StopJetpack)
 
 UI_TABS.Movement:Section("Телепорты и маркеры")
+MovementState.AddTeleportControls(UI_TABS.Movement)
 local markers = {}
 local markerName = "home"
 UI_TABS.Movement:Input("Имя маркера", "home", function(t) markerName = t ~= "" and t or "home" end)
@@ -10597,6 +10733,7 @@ local function StopWarpLoop()
     warpPhase = 0
     warpElapsed = 0
     if warpConn then warpConn:Disconnect() warpConn = nil end
+    MovementState.CancelTeleport("warp")
     warpReturnCFrame = nil
 end
 
@@ -10631,17 +10768,18 @@ UI_TABS.Movement:Toggle("Warp Loop (туда и обратно)", false, functio
             return
         end
 
+        if MovementState.TeleportActive then return end
         warpElapsed += math.clamp(dt or 0, 0, 0.1)
         if warpElapsed < warpInterval then return end
         warpElapsed = 0
 
         if warpPhase == 0 then
             warpReturnCFrame = root.CFrame
-            localTeleport(root, CFrame.new(warpTarget) * warpReturnCFrame.Rotation)
+            localTeleport(root, CFrame.new(warpTarget) * warpReturnCFrame.Rotation, "warp")
             warpPhase = 1
         else
             if warpReturnCFrame then
-                localTeleport(root, warpReturnCFrame)
+                localTeleport(root, warpReturnCFrame, "warp")
             end
             warpReturnCFrame = nil
             warpPhase = 0
@@ -16491,10 +16629,10 @@ UI_TABS.Player:Button("Телепорт на точку спавна", function(
     if not r then return end
     local spawns = workspace:FindFirstChildOfClass("SpawnLocation")
     if spawns then
-        r.CFrame = spawns.CFrame + Vector3.new(0, 5, 0)
+        MovementState.Teleport(r, spawns.CFrame + Vector3.new(0, 5, 0))
         Notify("TP", "На спавн", 2)
     else
-        r.CFrame = CFrame.new(0, 10, 0)
+        MovementState.Teleport(r, CFrame.new(0, 10, 0))
         Notify("TP", "Спавн не найден, TP на 0,0,0", 2)
     end
 end)
@@ -16503,7 +16641,7 @@ end)
 UI_TABS.Player:Button("Телепорт в центр карты (0,0,0)", function()
     local r = GetRoot()
     if r then
-        r.CFrame = CFrame.new(0, 10, 0)
+        MovementState.Teleport(r, CFrame.new(0, 10, 0))
         Notify("TP", "Центр карты (0, 10, 0)", 2)
     end
 end)
@@ -16859,7 +16997,7 @@ UI_TABS.Utility:Button("Выполнить команду", function()
     elseif command == "tp" then
         local x, y, z = tonumber(arguments[2]), tonumber(arguments[3]), tonumber(arguments[4])
         if root and x and y and z and math.abs(x) <= 100000 and math.abs(y) <= 100000 and math.abs(z) <= 100000 then
-            root.CFrame = CFrame.new(x, y, z)
+            MovementState.Teleport(root, CFrame.new(x, y, z))
         else
             Notify("Sirius Console", "Формат: tp X Y Z", 3, true)
         end
@@ -18290,43 +18428,11 @@ OnUnload(function() LocalPlayer.CameraMode = Enum.CameraMode.Classic end)
 
 UI_TABS.World:Section("Телепорты")
 local checkpoint
-local teleportMode = "Мгновенно"
-local teleportSpeed = 80
-local teleportToken = 0
-local teleportMethodBtn
-teleportMethodBtn = UI_TABS.World:Button("Способ перемещения: " .. teleportMode .. " (нажми для смены)", function()
-    local modes = {"Мгновенно", "Tween", "Lerp"}
-    local idx = table.find(modes, teleportMode) or 1
-    teleportMode = modes[idx % #modes + 1]
-    teleportMethodBtn.Text = "Способ перемещения: " .. teleportMode .. " (нажми для смены)"
-end, true)
-UI_TABS.World:Slider("Скорость Tween / Lerp (studs/s)", 10, 250, teleportSpeed, function(v)
-    teleportSpeed = v
-end, 0)
+MovementState.AddTeleportControls(UI_TABS.World)
 local function MoveToCFrame(targetCFrame)
     local root = GetRoot()
     if not root then error("персонаж не найден", 0) end
-    teleportToken += 1
-    local token = teleportToken
-    if teleportMode == "Мгновенно" then
-        root.CFrame = targetCFrame
-        return
-    end
-    local startCFrame = root.CFrame
-    local distance = (targetCFrame.Position - startCFrame.Position).Magnitude
-    local duration = math.max(distance / math.max(teleportSpeed, 1), 0.05)
-    if teleportMode == "Tween" then
-        local tween = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = targetCFrame})
-        tween:Play()
-        tween.Completed:Wait()
-    else
-        local elapsed = 0
-        while elapsed < duration and token == teleportToken and root.Parent do
-            elapsed += RunService.Heartbeat:Wait()
-            root.CFrame = startCFrame:Lerp(targetCFrame, math.clamp(elapsed / duration, 0, 1))
-        end
-        if token == teleportToken and root.Parent then root.CFrame = targetCFrame end
-    end
+    MovementState.Teleport(root, targetCFrame)
 end
 UI_TABS.World:Button("📍 Сохранить позицию", function()
     local r = GetRoot()
