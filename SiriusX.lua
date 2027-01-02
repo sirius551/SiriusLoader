@@ -7494,10 +7494,6 @@ UI_TABS.Extras:Label("Relaxed Scene: затемняет мир, добавляе
 end)()
 -- ==================== FLING MODULE ====================
 ;(function()
-local flingIntro = UI_TABS.Fling:Label("Инструменты флинга и защита от чужих импульсов.")
-flingIntro.Size = UDim2.new(1, 0, 0, 34)
-flingIntro.AutomaticSize = Enum.AutomaticSize.None
-flingIntro.TextYAlignment = Enum.TextYAlignment.Center
 UI_TABS.Fling:Section("Защита")
 local function runFlingTrap()
     -- Клиентская защита от физического fling: отслеживает контакт, резкий
