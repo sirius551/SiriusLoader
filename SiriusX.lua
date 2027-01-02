@@ -3359,9 +3359,67 @@ do
         GlobalSearchUI.Navigate(record)
         return true
     end
-    function ux.HideTooltip()
+    -- Keep one tween and one completion connection for the shared tooltip.
+    -- Disconnect before cancellation: a cancelled tween can fire Completed.
+    function ux.StopTooltipTween()
+        local tween, connection = ux.TooltipTween, ux.TooltipTweenConnection
+        ux.TooltipTween, ux.TooltipTweenConnection, ux.TooltipFadingOut = nil, nil, nil
+        if connection then connection:Disconnect() end
+        if tween then tween:Cancel() tween:Destroy() end
+    end
+    function ux.FadeTooltip(show, immediate)
+        local tooltip = ux.Tooltip
+        if not tooltip or not tooltip.Parent then
+            ux.StopTooltipTween()
+            return
+        end
+        if show and Unloading then return end
+        local instant = immediate == true or Config.MenuAnimation == "none" or Unloading
+        if not show and not instant and ux.TooltipFadingOut then return end
+        ux.StopTooltipTween()
+        if not show and not tooltip.Visible then return end
+
+        local backgroundTransparency = show and 0.04 or 1
+        local textTransparency = show and 0 or 1
+        if instant then
+            tooltip.BackgroundTransparency = backgroundTransparency
+            tooltip.TextTransparency = textTransparency
+            tooltip.Visible = show
+            return
+        end
+        if show and not tooltip.Visible then
+            tooltip.BackgroundTransparency = 1
+            tooltip.TextTransparency = 1
+            tooltip.Visible = true
+        end
+
+        local mode = Config.MenuAnimationMode or "smooth"
+        local speed = mode == "snappy" and 0.62 or (mode == "minimal" and 0.42 or 1)
+        local easing = mode == "smooth" and Enum.EasingStyle.Quint or Enum.EasingStyle.Quad
+        local duration = (show and 0.20 or 0.16) * speed
+        local tween = TweenService:Create(tooltip, TweenInfo.new(duration, easing,
+            show and Enum.EasingDirection.Out or Enum.EasingDirection.In), {
+            BackgroundTransparency = backgroundTransparency,
+            TextTransparency = textTransparency,
+        })
+        ux.TooltipTween = tween
+        ux.TooltipFadingOut = not show
+        ux.TooltipTweenConnection = tween.Completed:Connect(function(state)
+            -- A stale completion must never hide a newer tooltip.
+            if ux.TooltipTween ~= tween then return end
+            local connection = ux.TooltipTweenConnection
+            ux.TooltipTween, ux.TooltipTweenConnection, ux.TooltipFadingOut = nil, nil, nil
+            if connection then connection:Disconnect() end
+            if state == Enum.PlaybackState.Completed and ux.Tooltip == tooltip and tooltip.Parent then
+                if not show then tooltip.Visible = false end
+            end
+            tween:Destroy()
+        end)
+        tween:Play()
+    end
+    function ux.HideTooltip(immediate)
         ux.HoverGeneration += 1
-        if ux.Tooltip then ux.Tooltip.Visible = false end
+        ux.FadeTooltip(false, immediate == true)
     end
     function ux.Describe(kind, key)
         if key == "Settings/Ширина меню" or key == "Settings/Высота меню" then
@@ -3392,8 +3450,8 @@ do
                 if not camera then return end
                 if not ux.Tooltip then
                     ux.Tooltip = New("TextLabel", {
-                        BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.04,
-                        TextColor3 = Theme.Text, TextWrapped = true, TextSize = 12,
+                        BackgroundColor3 = Theme.Element, BackgroundTransparency = 1,
+                        TextColor3 = Theme.Text, TextTransparency = 1, TextWrapped = true, TextSize = 12,
                         Font = Enum.Font.GothamMedium, ZIndex = 1000, Visible = false,
                     }, ScreenGui)
                     Round(ux.Tooltip, 8)
@@ -3405,7 +3463,7 @@ do
                 ux.Tooltip.Size = UDim2.fromOffset(width, 58)
                 ux.Tooltip.Position = UDim2.fromOffset(math.clamp(mouse.X + 12, 8, math.max(8, vp.X-width-8)),
                     math.clamp(mouse.Y+16, 8, math.max(8, vp.Y-76)))
-                ux.Tooltip.Visible = true
+                ux.FadeTooltip(true)
             end)
         end))
         Add(frame.MouseLeave:Connect(ux.HideTooltip))
@@ -3435,7 +3493,7 @@ do
     Add(MainFrame:GetPropertyChangedSignal("Visible"):Connect(ux.HideTooltip))
     Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(ux.HideTooltip))
     OnUnload(function()
-        ux.HideTooltip()
+        ux.HideTooltip(true)
         if ux.Tooltip then ux.Tooltip:Destroy() ux.Tooltip = nil end
         table.clear(ux.Items)
         table.clear(ux.Recent)
