@@ -6737,6 +6737,8 @@ do
     u.MouseButton1Click:Connect(RequestUnload)
 end
 
+-- Keep module locals separate from the UI setup to stay below Luau’s register limit.
+;(function()
 -- Переменные с кросс-секционным доступом (объявлены здесь, т.к. используются в разных do-блоках)
 local aimbot, lockedTime
 local SharedVFX, ESPColors, ESPIsSuspect, ESPDetectionState, ESPManualMarks, ESPIsManualMarked
@@ -7674,6 +7676,7 @@ end)()
         end
     end, true)
 
+    UI_TABS.Configs:Button("♻ Выключить все переключатели", function()
         local protected = {Home=true, Settings=true, Configs=true, Guide=true, Diagnostics=true}
         for key, obj in pairs(WidgetRegistry) do
             local category = tostring(key):match("^([^/]+)/")
@@ -23479,10 +23482,10 @@ for _, tabName in ipairs(UIState.TabOrder) do
     end
 end
 
-local tutorialActive = false
+UIState.TutorialActive = false
 RunBasicTutorial = function()
-    if tutorialActive or not ScreenGui or not ScreenGui.Parent then return end
-    tutorialActive = true
+    if UIState.TutorialActive or not ScreenGui or not ScreenGui.Parent then return end
+    UIState.TutorialActive = true
 
     local pages = {
         {
@@ -23823,7 +23826,7 @@ RunBasicTutorial = function()
         Config.StyleTours[desktopBounds.style] = true
         if dashboardMode then Config.TutorialCompleted = true end
         SaveConfig()
-        tutorialActive = false
+        UIState.TutorialActive = false
         if tutorialOverlay == overlay then tutorialOverlay = nil end
         targetUpdateToken += 1
         targetHighlight.Visible = false
@@ -24749,9 +24752,11 @@ task.spawn(function()
         local tutorialOk, tutorialError = pcall(RunBasicTutorial)
         if not tutorialOk then
             warn("[SiriusLoader Tutorial] " .. tostring(tutorialError))
-            tutorialActive = false
+            UIState.TutorialActive = false
         end
     end
 end)
 print("[SiriusLoader]: v23 initialization complete!")
+end)()
+
 end)()
