@@ -3,7 +3,7 @@
 **SiriusLoader** is a client-side Roblox utility and customization hub. It combines a configurable interface, player and character tools, movement controls, visual effects, ESP overlays, session utilities, diagnostics, and profile management in one LuaU script.
 
 - [Русская версия документации](README_RU.md)
-- Main source: [SiriusLoader.lua](SiriusLoader.lua)
+- Main source: [SiriusX.lua](SiriusX.lua)
 - Repository: https://github.com/sirius551/SiriusLoader
 
 > **Important:** Feature availability and behavior depend on the Roblox experience, the current character, and the executor environment. Some options only change what the local client displays; others attempt client/server interactions and may be blocked or handled differently by a particular game. Use the project only in experiences where you are allowed to use and test it. Follow Roblox rules and the rules of the experience. This project is provided without guarantees.
@@ -27,7 +27,7 @@
 2. Open a compatible executor and run the loader from the official repository:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusLoader.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusX.lua"))()
 ```
 
 3. Wait for the interface to initialize. On desktop, use the configured menu key; on touch devices, use the floating **SL** button.
