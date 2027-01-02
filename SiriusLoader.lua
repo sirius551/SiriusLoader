@@ -356,11 +356,12 @@ end
 
 -- ==================== DISPLAY LOCALIZATION ====================
 -- Translates UI text at creation/update time while preserving the original Russian source strings.
+local LocalizationCache = {}
 local function LocalizeText(value)
-    if (Config.Language ~= "en" and Config.Language ~= "ru") or type(value) ~= "string" or value == "" then
-        return value
-    end
-
+    local language = Config.Language
+    if (language ~= "en" and language ~= "ru") or type(value) ~= "string" or value == "" then return value end
+    local dictionary = LocalizationCache[language]
+    if not dictionary then
     local phrases = {
         ["Выбраный игрок"] = "Selected player",
         ["В сессии нет других игроков"] = "No other players in this session",
@@ -591,7 +592,7 @@ local function LocalizeText(value)
         ["Готово"] = "Done",
     }
 
-    if Config.Language == "ru" then
+    if language == "ru" then
         local reverse = {}
         for russian, english in pairs(phrases) do
             if reverse[english] == nil then reverse[english] = russian end
@@ -720,24 +721,6 @@ local function LocalizeText(value)
         end
     end
 
-    local exact = phrases[value]
-    if exact then return exact end
-
-    -- Longest-first phrase substitutions keep common dynamic prefixes and suffixes intact.
-    local keys = {}
-    for key in pairs(phrases) do
-        if #key > 3 then table.insert(keys, key) end
-    end
-    table.sort(keys, function(a, b) return #a > #b end)
-    local result = value
-    for _, key in ipairs(keys) do
-        if string.find(result, key, 1, true) then
-            result = string.gsub(result, key:gsub("([%%%-%+%*%?%[%]%^%$%(%)%.])", "%%%1"), function()
-                return phrases[key]
-            end)
-        end
-    end
-
     local words = {
         ["Выбран"] = "Selected", ["выбран"] = "selected", ["никто"] = "nobody",
         ["Игрок"] = "Player", ["игрок"] = "player", ["Игроки"] = "Players",
@@ -772,15 +755,43 @@ local function LocalizeText(value)
         ["Позиция"] = "Position", ["позиция"] = "position", ["сверху"] = "above",
         ["ВКЛ"] = "ON", ["ВЫКЛ"] = "OFF",
     }
-    if Config.Language == "ru" then
+    if language == "ru" then
         local reverseWords = {}
         for russian, english in pairs(words) do
             if reverseWords[english] == nil then reverseWords[english] = russian end
         end
         words = reverseWords
     end
-    for sourceWord, targetWord in pairs(words) do
-        result = result:gsub("%f[%aА-Яа-яЁё]" .. sourceWord .. "%f[^%aА-Яа-яЁё]", targetWord)
+
+        local keys, patterns, wordPatterns = {}, {}, {}
+        for key in pairs(phrases) do if #key > 3 then table.insert(keys, key) end end
+        table.sort(keys, function(a, b) return #a == #b and a < b or #a > #b end)
+        for _, key in ipairs(keys) do patterns[key] = key:gsub("([%%%-%+%*%?%[%]%^%$%(%)%.])", "%%%1") end
+        for sourceWord, targetWord in pairs(words) do
+            wordPatterns[#wordPatterns + 1] = {sourceWord, "%f[%aА-Яа-яЁё]" .. sourceWord .. "%f[^%aА-Яа-яЁё]", targetWord}
+        end
+        table.sort(wordPatterns, function(a, b) return #a[1] == #b[1] and a[1] < b[1] or #a[1] > #b[1] end)
+        dictionary = {phrases = phrases, keys = keys, patterns = patterns, words = wordPatterns, results = {}, count = 0}
+        LocalizationCache[language] = dictionary
+    end
+    local exact = dictionary.phrases[value]
+    if exact then return exact end
+    local cached = dictionary.results[value]
+    if cached ~= nil then return cached end
+    local result = value
+    for _, key in ipairs(dictionary.keys) do
+        if string.find(result, key, 1, true) then
+            result = result:gsub(dictionary.patterns[key], function() return dictionary.phrases[key] end)
+        end
+    end
+    for _, word in ipairs(dictionary.words) do
+        if string.find(result, word[1], 1, true) then result = result:gsub(word[2], word[3]) end
+    end
+    -- Bound memory for rapidly changing numeric/status labels.
+    if #value <= 300 then
+        if dictionary.count >= 1024 then table.clear(dictionary.results) dictionary.count = 0 end
+        dictionary.results[value] = result
+        dictionary.count += 1
     end
     return result
 end
@@ -976,6 +987,8 @@ function UILists.Release()
         if not ok then warn("[SiriusLoader] Ошибка очистки: " .. tostring(err)) end
     end
     table.clear(UILists.AccentObjects)
+    UILists.PinnedCache = nil
+    if LocalizationCache then table.clear(LocalizationCache) end
 end
 -- Also used if initialization fails before the main menu exists.
 if type(ExecutorEnv) == "table" then
@@ -993,25 +1006,23 @@ local isLightTheme = false
 local THEMES
 local BindBg
 
-local function New(class, props, parent)
+local function New(class, props, parent, rawText)
     local o = Instance.new(class)
+    local input = o:IsA("TextBox")
+    local property = input and "PlaceholderText" or ((o:IsA("TextLabel") or o:IsA("TextButton")) and not rawText and "Text" or nil)
     for k, v in pairs(props or {}) do
-        if (Config.Language == "en" or Config.Language == "ru") and (k == "Text" or k == "PlaceholderText") and type(v) == "string" then
-            v = LocalizeText(v)
-        end
+        if k == property and type(v) == "string" then v = LocalizeText(v) end
         o[k] = v
     end
-    if (Config.Language == "en" or Config.Language == "ru") and (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then
-        for _, property in ipairs({"Text", "PlaceholderText"}) do
-            pcall(function()
-                o:GetPropertyChangedSignal(property):Connect(function()
-                    if Config.Language ~= "en" and Config.Language ~= "ru" then return end
-                    local current = o[property]
-                    local translated = LocalizeText(current)
-                    if translated ~= current then o[property] = translated end
-                end)
-            end)
-        end
+    if property then
+        local last = o[property]
+        o:GetPropertyChangedSignal(property):Connect(function()
+            local current = o[property]
+            if current == last then return end
+            local translated = LocalizeText(current)
+            last = translated
+            if translated ~= current then o[property] = translated end
+        end)
     end
 
     -- Automatically bind neutral theme colours. Without this, some controls
@@ -1393,7 +1404,19 @@ local function NormalizeAssetId(value)
     return digits and ("rbxassetid://" .. digits) or ""
 end
 
-local wallpaperFrameIndex, wallpaperClock = 0, 0
+local wallpaperFrameIndex, wallpaperClock, wallpaperConn = 0, 0, nil
+local function updateWallpaper(dt)
+    if Unloading or not WallpaperImage.Parent or not MainFrame.Visible then return end
+    local fps = math.clamp(tonumber(Config.WallpaperFPS) or 12, 1, isMobile and 15 or 30)
+    wallpaperClock += dt
+    if wallpaperClock >= 1 / fps then
+        wallpaperClock %= 1 / fps
+        local frames = math.clamp(math.floor(tonumber(Config.WallpaperFrames) or 16), 1, 256)
+        local cols = math.clamp(math.floor(tonumber(Config.WallpaperColumns) or 4), 1, 16)
+        wallpaperFrameIndex = (wallpaperFrameIndex + 1) % frames
+        WallpaperImage.ImageRectOffset = Vector2.new((wallpaperFrameIndex % cols) * (1024 / cols), math.floor(wallpaperFrameIndex / cols) * (1024 / cols))
+    end
+end
 local function ApplyWallpaper()
     local spriteId = NormalizeAssetId(Config.WallpaperSpriteId)
     local staticId = NormalizeAssetId(Config.WallpaperId)
@@ -1409,7 +1432,8 @@ local function ApplyWallpaper()
     WallpaperImage.Image = localAsset ~= "" and localAsset or (spriteId ~= "" and spriteId or staticId)
     WallpaperImage.ImageTransparency = math.clamp(tonumber(Config.WallpaperTransparency) or 0.15, 0, 0.9)
     wallpaperFrameIndex, wallpaperClock = 0, 0
-    if spriteId ~= "" or (localAsset ~= "" and Config.WallpaperFileAnimated == true) then
+    local animated = spriteId ~= "" or (localAsset ~= "" and Config.WallpaperFileAnimated == true)
+    if animated then
         local cols = math.clamp(math.floor(tonumber(Config.WallpaperColumns) or 4), 1, 16)
         local frames = math.clamp(math.floor(tonumber(Config.WallpaperFrames) or 16), 1, 256)
         local side = 1024 / cols
@@ -1420,22 +1444,17 @@ local function ApplyWallpaper()
         WallpaperImage.ImageRectSize = Vector2.zero
         WallpaperImage.ImageRectOffset = Vector2.zero
     end
+    if animated and not wallpaperConn and not Unloading then
+        wallpaperConn = RunService.Heartbeat:Connect(updateWallpaper)
+    elseif not animated and wallpaperConn then
+        wallpaperConn:Disconnect()
+        wallpaperConn = nil
+    end
 end
 ApplyWallpaper()
-Add(RunService.Heartbeat:Connect(function(dt)
-    if not WallpaperImage.Parent then return end
-    local hasSprite = NormalizeAssetId(Config.WallpaperSpriteId) ~= "" or (tostring(Config.WallpaperFilePath or "") ~= "" and Config.WallpaperFileAnimated == true)
-    if not hasSprite then return end
-    local fps = math.clamp(tonumber(Config.WallpaperFPS) or 12, 1, isMobile and 15 or 30)
-    wallpaperClock += dt
-    if wallpaperClock >= 1 / fps then
-        wallpaperClock %= 1 / fps
-        local frames = math.clamp(math.floor(tonumber(Config.WallpaperFrames) or 16), 1, 256)
-        local cols = math.clamp(math.floor(tonumber(Config.WallpaperColumns) or 4), 1, 16)
-        wallpaperFrameIndex = (wallpaperFrameIndex + 1) % frames
-        WallpaperImage.ImageRectOffset = Vector2.new((wallpaperFrameIndex % cols) * (1024 / cols), math.floor(wallpaperFrameIndex / cols) * (1024 / cols))
-    end
-end))
+OnUnload(function()
+    if wallpaperConn then wallpaperConn:Disconnect() wallpaperConn = nil end
+end)
 
 local TopBar = New("Frame", {
     BackgroundColor3 = Theme.Top,
@@ -1584,15 +1603,17 @@ RecoverBtn.MouseButton1Click:Connect(function()
     Notify("Окно", "Возвращено в центр", 1.5)
 end)
 
--- Проверяем каждые 2 секунды не улетело ли окно
+-- No per-frame replicated attribute writes; only inspect an open menu.
+UILists.RecoverElapsed = 0
 Add(RunService.Heartbeat:Connect(function(dt)
-    local elapsed = (RecoverBtn:GetAttribute("RecoverElapsed") or 0) + dt
-    if elapsed < 0.25 then
-        RecoverBtn:SetAttribute("RecoverElapsed", elapsed)
+    if not MainFrame or not MainFrame.Parent or not MainFrame.Visible then
+        if RecoverBtn.Visible then RecoverBtn.Visible = false end
+        UILists.RecoverElapsed = 0
         return
     end
-    RecoverBtn:SetAttribute("RecoverElapsed", 0)
-    if not MainFrame or not MainFrame.Parent then return end
+    UILists.RecoverElapsed += dt
+    if UILists.RecoverElapsed < 0.25 then return end
+    UILists.RecoverElapsed = 0
     local camera = workspace.CurrentCamera
     if not camera then
         RecoverBtn.Visible = false
@@ -1701,29 +1722,25 @@ GlobalSearchUI.Results = New("ScrollingFrame", {
     Position = UDim2.new(0, 0, 0, pagesTop),
     Size = UDim2.new(1, 0, 1, -pagesTop),
     ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.Accent,
-    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    Visible = false,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
+    ClipsDescendants = true, Visible = false,
 }, Content)
-New("UIListLayout", {
-    Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder,
-    HorizontalAlignment = Enum.HorizontalAlignment.Center,
-}, GlobalSearchUI.Results)
-New("UIPadding", {
-    PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 7),
-    PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 10),
-}, GlobalSearchUI.Results)
 GlobalSearchUI.Header = New("TextLabel", {
     Name = "GlobalSearchHeader", BackgroundTransparency = 1,
-    Size = UDim2.new(1, -8, 0, 26), LayoutOrder = 1,
+    Position = UDim2.fromOffset(4, 6), Size = UDim2.new(1, -12, 0, 26),
     Font = Enum.Font.GothamBold, Text = VisualText("Результаты по всем вкладкам", "Results across all tabs"),
     TextColor3 = Theme.SubText, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-}, GlobalSearchUI.Results)
+}, GlobalSearchUI.Results, true)
 GlobalSearchUI.Empty = New("TextLabel", {
     Name = "GlobalSearchEmpty", BackgroundTransparency = 1,
-    Size = UDim2.new(1, -8, 0, 52), LayoutOrder = 2, Visible = false,
+    Position = UDim2.fromOffset(4, 36), Size = UDim2.new(1, -12, 0, 52), Visible = false,
     Font = Enum.Font.Gotham, Text = VisualText("Ничего не найдено. Попробуй другое название.", "No results. Try another search."),
     TextColor3 = Theme.SubText, TextSize = 12, TextWrapped = true,
-}, GlobalSearchUI.Results)
+}, GlobalSearchUI.Results, true)
+GlobalSearchUI.Rows, GlobalSearchUI.Matches = {}, {}
+GlobalSearchUI.NameCache = setmetatable({}, {__mode = "k"})
+GlobalSearchUI.Generation, GlobalSearchUI.Pending = 0, false
+GlobalSearchUI.Query, GlobalSearchUI.RowStart, GlobalSearchUI.RowStride = "", 36, 53
 
 -- Нижняя панель (FPS / Ping)
 local Footer = New("TextLabel", {
@@ -1735,21 +1752,26 @@ local Footer = New("TextLabel", {
     TextColor3 = Theme.SubText,
     TextSize = isMobile and 8 or 10,
     TextXAlignment = isMobile and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
-}, Body)
+}, Body, true)
 
-do
-    local frames, last = 0, tick()
-    Add(RunService.Heartbeat:Connect(function()
-        frames += 1
-        if tick() - last >= 0.5 then
-            local fps = math.floor(frames / (tick() - last))
-            frames, last = 0, tick()
-            local ping = "--"
-            pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. "ms" end)
-            Footer.Text = (Lang.fpsLabel or "FPS: %d | Ping: %s | Players: %d"):format(fps, ping, #Players:GetPlayers())
-        end
-    end))
-end
+-- A single sampler feeds the footer and dashboard. No stats polling while
+-- the menu is closed; consumers receive the same snapshot.
+UILists.Metrics = {frames = 0, elapsed = 0, listeners = {}}
+Add(RunService.Heartbeat:Connect(function(dt)
+    local m = UILists.Metrics
+    if not MainFrame.Visible or Unloading then m.frames, m.elapsed = 0, 0 return end
+    m.frames += 1
+    m.elapsed += dt
+    if m.elapsed < 0.5 then return end
+    local fps = math.floor(m.frames / math.max(m.elapsed, 0.001))
+    m.frames, m.elapsed = 0, 0
+    local ping = "--"
+    pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. "ms" end)
+    local count = #Players:GetPlayers()
+    Footer.Text = (Lang.fpsLabel or "FPS: %d | Ping: %s | Players: %d"):format(fps, ping, count)
+    for _, listener in ipairs(m.listeners) do pcall(listener, fps, ping, count) end
+end))
+OnUnload(function() table.clear(UILists.Metrics.listeners) end)
 
 -- ==================== БИБЛИОТЕКА ЭЛЕМЕНТОВ ====================
 local UIState = {Tabs = {}, TabButtons = {}, TabOrder = {}, ActiveTab = nil}
@@ -2416,7 +2438,23 @@ end
 local PinnedWidgets = {}
 local PinnedPanel, PinnedList
 local function RefreshPinnedPanel()
-    if not PinnedPanel or not PinnedPanel.Parent then return end
+    if Unloading or not PinnedPanel or not PinnedPanel.Parent then return end
+    local previous = UILists.PinnedCache
+    local nextState = {entries = {}, count = 0, language = Config.Language, accent = Theme.Accent,
+        background = Theme.Background, top = Theme.Top, element = Theme.Element, text = Theme.Text, subtext = Theme.SubText}
+    local changed = not previous or previous.language ~= nextState.language or previous.accent ~= nextState.accent
+        or previous.background ~= nextState.background or previous.top ~= nextState.top or previous.element ~= nextState.element
+        or previous.text ~= nextState.text or previous.subtext ~= nextState.subtext
+    for id, entry in pairs(PinnedWidgets) do
+        local state = entry.Object and entry.Object:Get() or false
+        nextState.entries[id] = {entry, entry.Name, state}
+        nextState.count += 1
+        local before = previous and previous.entries[id]
+        if not before or before[1] ~= entry or before[2] ~= entry.Name or before[3] ~= state then changed = true end
+    end
+    if previous and previous.count ~= nextState.count then changed = true end
+    if not changed then return end
+    UILists.PinnedCache = nextState
     for _, child in ipairs(PinnedList:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
@@ -2871,144 +2909,240 @@ end
 
 local SelectTab -- forward declaration: global search results navigate to their owning tab
 
-local function ApplySearch()
-    local q = string.lower(tostring(SearchBox.Text or "")):match("^%s*(.-)%s*$") or ""
-    local function matches(value)
-        if q == "" then return true end
-        local original = tostring(value or "")
-        if string.find(string.lower(original), q, 1, true) then return true end
-        local localized = LocalizeText(original)
-        return type(localized) == "string" and string.find(string.lower(localized), q, 1, true) ~= nil
-    end
-
-    -- Ненулевой запрос ищет по всему реестру всех вкладок. Сами панели вкладок
-    -- временно скрываются, а выбор результата открывает нужный раздел и элемент.
-    for _, child in ipairs(GlobalSearchUI.Results:GetChildren()) do
-        if child.Name == "GlobalSearchResultRow" then child:Destroy() end
-    end
-    if q ~= "" then
-        for _, tab in pairs(UIState.Tabs) do
-            if tab.Page then tab.Page.Visible = false end
+function GlobalSearchUI.Normalize(value)
+    local result = string.lower(tostring(value or "")):match("^%s*(.-)%s*$") or ""
+    if not result:find("[\128-\255]") then return result end
+    local chars = {}
+    local ok = pcall(function()
+        for _, code in utf8.codes(result) do
+            if code >= 0x410 and code <= 0x42F then code += 32
+            elseif code == 0x401 then code = 0x451 end
+            chars[#chars + 1] = utf8.char(code)
         end
-        GlobalSearchUI.Results.Visible = true
-        local resultCount = 0
-        for _, tabName in ipairs(UIState.TabOrder) do
-            local tab = UIState.Tabs[tabName]
-            if tab then
-                for _, item in ipairs(tab.Items) do
-                    if item.Frame and item.Frame.Parent and (matches(item.Name) or matches(tabName)) then
-                        resultCount += 1
-                        local row = New("TextButton", {
-                            Name = "GlobalSearchResultRow",
-                            BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.08,
-                            BorderSizePixel = 0, AutoButtonColor = false,
-                            Size = UDim2.new(1, -8, 0, 46), LayoutOrder = resultCount + 2,
-                            Text = "",
-                        }, GlobalSearchUI.Results)
-                        Round(row, 10)
-                        New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.62, Thickness = 1}, row)
-                        New("TextLabel", {
-                            BackgroundTransparency = 1, Position = UDim2.new(0, 12, 0, 0),
-                            Size = UDim2.new(1, -112, 1, 0),
-                            Font = Enum.Font.GothamMedium, Text = tostring(item.Name or ""),
-                            TextColor3 = Theme.Text, TextSize = 12, TextWrapped = true,
-                            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
-                        }, row)
-                        local category = New("TextLabel", {
-                            BackgroundColor3 = Theme.Background, BackgroundTransparency = 0.12,
-                            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0),
-                            Size = UDim2.fromOffset(86, 24),
-                            Font = Enum.Font.GothamBold, Text = tostring(tabName),
-                            TextColor3 = Theme.Accent, TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd,
-                            TextXAlignment = Enum.TextXAlignment.Center,
-                        }, row)
-                        Round(category, 7)
+    end)
+    return ok and table.concat(chars) or result
+end
 
-                        local targetItem, targetTab = item, tab
-                        row.MouseButton1Click:Connect(function()
-                            if not SelectTab then return end
-                            SelectTab(tabName)
-                            task.spawn(function()
-                                RunService.RenderStepped:Wait()
-                                RunService.RenderStepped:Wait()
-                                if not targetItem.Frame or not targetItem.Frame.Parent or not targetTab.Page then return end
-
-                                -- Если результат находится внутри свёрнутой карточки, раскрываем её.
-                                if targetItem.Section then
-                                    for _, sectionItem in ipairs(targetTab.Items) do
-                                        if sectionItem.IsSection and sectionItem.Frame == targetItem.Section then
-                                            local state, content = sectionItem.CollapseState, sectionItem.Content
-                                            if state then
-                                                state.Collapsed = false
-                                                state.Generation = (state.Generation or 0) + 1
-                                                if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
-                                            end
-                                            if content then
-                                                content.Visible = true
-                                                content.AutomaticSize = Enum.AutomaticSize.Y
-                                                content.Size = UDim2.new(1, 0, 0, 0)
-                                            end
-                                            for _, descendant in ipairs(sectionItem.Frame:GetDescendants()) do
-                                                if descendant:IsA("TextLabel") and (descendant.Text == ">" or descendant.Text == "v") then
-                                                    descendant.Text = "v"
-                                                end
-                                            end
-                                            break
-                                        end
-                                    end
-                                end
-
-                                RunService.RenderStepped:Wait()
-                                local page = targetTab.Page
-                                local relativeY = targetItem.Frame.AbsolutePosition.Y - page.AbsolutePosition.Y
-                                local desiredY = page.CanvasPosition.Y + relativeY - 18
-                                local maxY = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteSize.Y)
-                                page.CanvasPosition = Vector2.new(page.CanvasPosition.X, math.clamp(desiredY, 0, maxY))
-                            end)
-                        end)
+function GlobalSearchUI.Navigate(result)
+    if Unloading or not result or not SelectTab or GlobalSearchUI.Pending then return end
+    local item, tab, name = result.item, result.tab, result.tabName
+    if not item.Frame or not item.Frame.Parent then return end
+    SelectTab(name)
+    task.spawn(function()
+        RunService.RenderStepped:Wait()
+        RunService.RenderStepped:Wait()
+        if Unloading or UIState.ActiveTab ~= name or SearchBox.Text ~= "" or not item.Frame.Parent or not tab.Page.Parent then return end
+        if item.Section then
+            for _, section in ipairs(tab.Items) do
+                if section.IsSection and section.Frame == item.Section then
+                    local state, content = section.CollapseState, section.Content
+                    if state then
+                        state.Collapsed = false
+                        state.Generation = (state.Generation or 0) + 1
+                        if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
                     end
+                    if content then
+                        content.Visible = true
+                        content.AutomaticSize = Enum.AutomaticSize.Y
+                        content.Size = UDim2.new(1, 0, 0, 0)
+                    end
+                    for _, descendant in ipairs(section.Frame:GetDescendants()) do
+                        if descendant:IsA("TextLabel") and (descendant.Text == ">" or descendant.Text == "v") then
+                            descendant.Text = "v"
+                        end
+                    end
+                    break
                 end
             end
         end
-        GlobalSearchUI.Empty.Visible = resultCount == 0
-        GlobalSearchUI.Empty.LayoutOrder = 2
-        return
-    end
+        RunService.RenderStepped:Wait()
+        if Unloading or UIState.ActiveTab ~= name or SearchBox.Text ~= "" or not item.Frame.Parent then return end
+        local page = tab.Page
+        local relativeY = item.Frame.AbsolutePosition.Y - page.AbsolutePosition.Y
+        local desiredY = page.CanvasPosition.Y + relativeY - 18
+        local maxY = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteSize.Y)
+        page.CanvasPosition = Vector2.new(page.CanvasPosition.X, math.clamp(desiredY, 0, maxY))
+    end)
+end
 
-    GlobalSearchUI.Results.Visible = false
-    for name, tab in pairs(UIState.Tabs) do
-        if tab.Page then tab.Page.Visible = (name == UIState.ActiveTab) end
-    end
+function GlobalSearchUI.NewRow()
+    local row = New("TextButton", {
+        Name = "GlobalSearchResultRow", BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.08,
+        BorderSizePixel = 0, AutoButtonColor = false, Size = UDim2.new(1, -12, 0, 46),
+        Text = "", Visible = false,
+    }, GlobalSearchUI.Results, true)
+    Round(row, 10)
+    New("UIStroke", {Color = Theme.ElementHover, Transparency = 0.62, Thickness = 1}, row)
+    local title = New("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -112, 1, 0),
+        Font = Enum.Font.GothamMedium, Text = "", TextColor3 = Theme.Text, TextSize = 12, TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+    }, row, true)
+    local category = New("TextLabel", {
+        BackgroundColor3 = Theme.Background, BackgroundTransparency = 0.12,
+        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0), Size = UDim2.fromOffset(86, 24),
+        Font = Enum.Font.GothamBold, Text = "", TextColor3 = Theme.Accent, TextSize = 9,
+        TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Center,
+    }, row, true)
+    Round(category, 7)
+    BindAccent(category, "TextColor3")
+    local record = {frame = row, title = title, category = category}
+    row.MouseButton1Click:Connect(function() GlobalSearchUI.Navigate(record.result) end)
+    table.insert(GlobalSearchUI.Rows, record)
+    return record
+end
 
-    -- Сброс запроса возвращает обычное содержимое активной вкладки с учётом сворачивания.
-    local tab = UIState.Tabs[UIState.ActiveTab]
-    if not tab then return end
-    if dashboardMode then
-        for _, item in ipairs(tab.Items) do
-            if item.Frame then item.Frame.Visible = true end
-            if item.IsSection and item.Content and item.CollapseState then
-                local state, content = item.CollapseState, item.Content
-                state.Generation += 1
-                if state.Tween then pcall(function() state.Tween:Cancel() end) state.Tween = nil end
-                if state.Collapsed then
-                    content.Visible = false
-                    content.AutomaticSize = Enum.AutomaticSize.None
-                    content.Size = UDim2.new(1, 0, 0, 0)
-                else
-                    content.Visible = true
-                    content.AutomaticSize = Enum.AutomaticSize.Y
-                    content.Size = UDim2.new(1, 0, 0, 0)
-                end
-            end
+-- Only a viewport-sized pool exists regardless of how many results match.
+-- Scrolling reuses the same rows and their event handlers.
+function GlobalSearchUI.RenderRows()
+    local ui = GlobalSearchUI
+    local page = ui.Results
+    local count = not ui.Pending and page.Visible and #ui.Matches or 0
+    local first = math.max(1, math.floor((page.CanvasPosition.Y - ui.RowStart) / ui.RowStride))
+    local capacity = math.ceil(math.max(0, page.AbsoluteSize.Y) / ui.RowStride) + 3
+    local needed = math.min(capacity, math.max(0, count - first + 1))
+    for i = 1, needed do
+        local record = ui.Rows[i] or ui.NewRow()
+        local index = first + i - 1
+        local result = ui.Matches[index]
+        if record.result ~= result then
+            record.result = result
+            record.title.Text, record.category.Text = result.display, result.category
+            record.category.TextColor3 = Theme.Accent
         end
-    else
-        for _, item in ipairs(tab.Items) do
-            if item.Frame then item.Frame.Visible = true end
+        if record.index ~= index then
+            record.index = index
+            record.frame.Position = UDim2.fromOffset(4, ui.RowStart + (index - 1) * ui.RowStride)
         end
+        if not record.frame.Visible then record.frame.Visible = true end
+    end
+    for i = needed + 1, #ui.Rows do
+        ui.Rows[i].result = nil
+        if ui.Rows[i].frame.Visible then ui.Rows[i].frame.Visible = false end
     end
 end
 
-SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch)
+function GlobalSearchUI.Begin(query)
+    local ui = GlobalSearchUI
+    ui.Generation += 1
+    local wasPending, previousQuery = ui.Pending, ui.Query
+    ui.Query = query
+    ui.Pending = query ~= ""
+    ui.Matches = {}
+    if ui.Empty.Visible then ui.Empty.Visible = false end
+    if query ~= "" then
+        if wasPending and previousQuery ~= "" then return ui.Generation end
+        for _, tab in pairs(UIState.Tabs) do
+            if tab.Page and tab.Page.Visible then tab.Page.Visible = false end
+        end
+        ui.Results.Visible = true
+        ui.Header.Text = VisualText("Поиск…", "Searching…")
+        ui.Results.CanvasPosition = Vector2.zero
+        ui.Results.CanvasSize = UDim2.fromOffset(0, 46)
+    else
+        ui.Results.Visible = false
+        -- Search only hides whole pages, so existing collapsed sections and
+        -- intentionally hidden controls must not be reset when the query clears.
+        for name, tab in pairs(UIState.Tabs) do
+            if tab.Page then tab.Page.Visible = name == UIState.ActiveTab end
+        end
+    end
+    ui.RenderRows()
+    return ui.Generation
+end
+
+function GlobalSearchUI.Filter(query, generation)
+    local ui = GlobalSearchUI
+    if Unloading or generation ~= ui.Generation or not ui.Results.Parent then return end
+    local matches, matchedControls, seenFrames = {}, {}, {}
+    local language = Config.Language
+    local budgetStart = os.clock()
+    for _, name in ipairs(UIState.TabOrder) do
+        local tab = UIState.Tabs[name]
+        if tab then
+            local tabCache = ui.NameCache[tab]
+            if not tabCache or tabCache.language ~= language or tabCache.source ~= name then
+                local category = LocalizeText(name)
+                tabCache = {source = name, language = language, display = category,
+                    normalized = ui.Normalize(name), localized = ui.Normalize(category)}
+                ui.NameCache[tab] = tabCache
+            end
+            local category = tabCache.display
+            local tabMatches = tabCache.normalized:find(query, 1, true) or tabCache.localized:find(query, 1, true)
+            for _, item in ipairs(tab.Items) do
+                if Unloading or generation ~= ui.Generation or not ui.Results.Parent then return end
+                if item.Frame and item.Frame.Parent and not seenFrames[item.Frame] then
+                    seenFrames[item.Frame] = true
+                    local source = tostring(item.Name or "")
+                    local cached = ui.NameCache[item]
+                    if not cached or cached.source ~= source or cached.language ~= language then
+                        local display = LocalizeText(source)
+                        cached = {source = source, language = language, display = display,
+                            normalized = ui.Normalize(source), localized = ui.Normalize(display)}
+                        ui.NameCache[item] = cached
+                    end
+                    if tabMatches or cached.normalized:find(query, 1, true) or cached.localized:find(query, 1, true) then
+                        matches[#matches + 1] = {item = item, tab = tab, tabName = name, display = cached.display, category = category,
+                            normalized = cached.normalized, localized = cached.localized}
+                        if not item.IsSection and item.Section then
+                            local names = matchedControls[item.Section] or {}
+                            matchedControls[item.Section] = names
+                            names[cached.normalized], names[cached.localized] = true, true
+                        end
+                    end
+                end
+                -- First search may build hundreds of cached translations. Yield
+                -- after a small CPU budget rather than freezing a render frame.
+                if os.clock() - budgetStart >= 0.002 then
+                    RunService.Heartbeat:Wait()
+                    budgetStart = os.clock()
+                end
+            end
+        end
+    end
+    if Unloading or generation ~= ui.Generation or not ui.Results.Parent then return end
+    -- A section heading is not a second function. Prefer its actual
+    -- control when both names match; unrelated controls remain searchable.
+    local unique = {}
+    for _, result in ipairs(matches) do
+        local names = result.item.IsSection and matchedControls[result.item.Frame]
+        if not names or not (names[result.normalized] or names[result.localized]) then
+            unique[#unique + 1] = result
+        end
+    end
+    matches = unique
+    ui.Matches, ui.Pending = matches, false
+    ui.Header.Text = VisualText("Результаты: ", "Results: ") .. tostring(#matches)
+    ui.Empty.Visible = #matches == 0
+    ui.Results.CanvasSize = UDim2.fromOffset(0, ui.RowStart + math.max(1, #matches) * ui.RowStride + 10)
+    ui.RenderRows()
+end
+
+local function ApplySearch()
+    if Unloading then return end
+    local query = GlobalSearchUI.Normalize(SearchBox.Text)
+    if query == GlobalSearchUI.Query then return end
+    local generation = GlobalSearchUI.Begin(query)
+    if GlobalSearchUI.DelayThread then pcall(task.cancel, GlobalSearchUI.DelayThread) GlobalSearchUI.DelayThread = nil end
+    if query ~= "" then
+        GlobalSearchUI.DelayThread = task.delay(isMobile and 0.16 or 0.12, function()
+            if generation == GlobalSearchUI.Generation then GlobalSearchUI.DelayThread = nil end
+            GlobalSearchUI.Filter(query, generation)
+        end)
+    end
+end
+
+Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(ApplySearch))
+Add(GlobalSearchUI.Results:GetPropertyChangedSignal("CanvasPosition"):Connect(GlobalSearchUI.RenderRows))
+Add(GlobalSearchUI.Results:GetPropertyChangedSignal("AbsoluteSize"):Connect(GlobalSearchUI.RenderRows))
+OnUnload(function()
+    GlobalSearchUI.Generation += 1
+    GlobalSearchUI.Pending = false
+    if GlobalSearchUI.DelayThread then pcall(task.cancel, GlobalSearchUI.DelayThread) GlobalSearchUI.DelayThread = nil end
+    table.clear(GlobalSearchUI.Matches)
+    table.clear(GlobalSearchUI.Rows)
+    table.clear(GlobalSearchUI.NameCache)
+end)
 
 SelectTab = function(name)
     if Config.HiddenTabs[name] == true and name ~= "Home" and name ~= "Settings" then name = "Home" end
@@ -3497,6 +3631,8 @@ local function CreateTab(name, icon)
         }, page)
         BindAccent(l, "TextColor3")
         register(l, text, true)
+        -- Classic layout still has section identity for global search dedup.
+        currentSectionCard = l
         return l
     end
 
@@ -6431,23 +6567,11 @@ end)()
         end
     end)
 
-    local dashMetrics = {clock = 0, frames = 0, elapsed = 0, fps = 0}
-    Add(RunService.Heartbeat:Connect(function(dt)
-        dashMetrics.frames += 1
-        dashMetrics.elapsed += dt
-        if dashMetrics.elapsed >= 0.75 then
-            dashMetrics.fps = math.floor(dashMetrics.frames / dashMetrics.elapsed)
-            dashMetrics.frames, dashMetrics.elapsed = 0, 0
-        end
-        dashMetrics.clock += dt
-        if dashMetrics.clock < 0.75 then return end
-        dashMetrics.clock = 0
-        local ping = "--"
-        pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. " ms" end)
+    table.insert(UILists.Metrics.listeners, function(fps, ping, playerCount)
+        local home = UIState.Tabs.Home
+        if not home or not home.Page.Visible then return end
         sessionLabel.Text = string.format("FPS  %d       PING  %s       PLAYERS  %d/%d",
-            dashMetrics.fps, ping, #Players:GetPlayers(), Players.MaxPlayers)
-
-        local playerCount = #Players:GetPlayers()
+            fps, ping, playerCount, Players.MaxPlayers)
         sessionGameLabel.Text = VisualText("ИГРА  ", "GAME  ") .. tostring(game.Name)
         sessionServerLabel.Text = string.format("%s  %d/%d  ·  PlaceId %s",
             VisualText("СЕРВЕР", "SERVER"), playerCount, Players.MaxPlayers, tostring(game.PlaceId))
@@ -6465,8 +6589,10 @@ end)()
 
         local enabled = {}
         for key, widget in pairs(WidgetRegistry) do
-            local ok, state = pcall(function() return widget:Get() end)
-            if ok and state == true then table.insert(enabled, key) end
+            if widget.Kind == "toggle" then
+                local ok, state = pcall(function() return widget:Get() end)
+                if ok and state == true then table.insert(enabled, key) end
+            end
         end
         table.sort(enabled)
         activeCount.Text = tostring(#enabled) .. " ВКЛ"
@@ -6479,7 +6605,7 @@ end)()
         if #enabled > #activeRows then
             activeRows[#activeRows].Text = "＋  И ещё " .. (#enabled - #activeRows) .. " функций"
         end
-    end))
+    end)
 end)()
 
 -- ==================== CONFIGS MODULE ====================
@@ -15313,14 +15439,22 @@ UI_TABS.Misc:Toggle("Часы на экране", false, function(on)
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12),
         Size = UDim2.new(0, 180, 0, 32), ZIndex = 60,
         Active = true, Selectable = true,
-    }, ScreenGui)
+    }, ScreenGui, true)
     Round(miscClockGui, 8)
     miscClockDragCleanup = MakeHudDraggable(miscClockGui)
-    miscClockConn = RunService.RenderStepped:Connect(function()
-        if miscClockGui then
-            local t = os.date("*t")
-            miscClockGui.Text = string.format("%02d:%02d:%02d", t.hour, t.min, t.sec)
+    local lastSecond
+    local function updateClock()
+        local second = os.time()
+        if miscClockGui and second ~= lastSecond then
+            lastSecond = second
+            miscClockGui.Text = os.date("%H:%M:%S", second)
         end
+    end
+    updateClock()
+    local elapsed = 0
+    miscClockConn = RunService.Heartbeat:Connect(function(dt)
+        elapsed += dt
+        if elapsed >= 0.25 then elapsed %= 0.25 updateClock() end
     end)
 end)
 OnUnload(function()
@@ -15341,15 +15475,22 @@ UI_TABS.Misc:Toggle("Координаты на экране", false, function(on
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 50),
         Size = UDim2.new(0, 230, 0, 30), ZIndex = 60,
         Active = true, Selectable = true,
-    }, ScreenGui)
+    }, ScreenGui, true)
     Round(miscCoordsGui, 8)
     miscCoordsDragCleanup = MakeHudDraggable(miscCoordsGui)
-    miscCoordsConn = RunService.RenderStepped:Connect(function()
+    local function updateCoords()
         local root = GetRoot()
         if root and miscCoordsGui then
             local p = root.Position
-            miscCoordsGui.Text = string.format("X %.1f | Y %.1f | Z %.1f", p.X, p.Y, p.Z)
+            local text = string.format("X %.1f | Y %.1f | Z %.1f", p.X, p.Y, p.Z)
+            if miscCoordsGui.Text ~= text then miscCoordsGui.Text = text end
         end
+    end
+    updateCoords()
+    local elapsed = 0
+    miscCoordsConn = RunService.Heartbeat:Connect(function(dt)
+        elapsed += dt
+        if elapsed >= 0.1 then elapsed %= 0.1 updateCoords() end
     end)
 end)
 OnUnload(function()
@@ -22643,7 +22784,7 @@ TitleLabel.MouseButton1Click:Connect(function()
 end)
 
 -- Пасхалка 2: напиши "owo" в поле поиска
-SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
     local query = string.lower((SearchBox.Text or ""):match("^%s*(.-)%s*$") or "")
     if query ~= "owo" or _eggDone then return end
     _eggDone = true
@@ -22658,7 +22799,7 @@ SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
         task.wait(3)
         _eggDone = false
     end)
-end)
+end))
 
 -- Пасхалка 3: Konami-код (↑↑↓↓←→←→BA) через клавиатуру
 local KONAMI = {
