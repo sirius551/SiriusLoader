@@ -344,6 +344,8 @@ local function LocalizeText(value)
         ["Distance Keeper включён"] = "Distance Keeper enabled",
         ["Camera Lock включён"] = "Camera Lock enabled",
         ["Mirror включён"] = "Mirror enabled",
+        ["Анти-флинг · защита от флинга"] = "Anti-Fling · fling protection",
+        ["Анти-флинг · защита от флинга"] = "Anti-Fling · fling protection",
         ["setclipboard недоступен"] = "setclipboard is unavailable",
         ["Авто-инфо: выключено"] = "Live info: disabled",
         ["Персонаж недоступен"] = "Character is unavailable",
@@ -3624,7 +3626,7 @@ local function CreateTab(name, icon)
     function tab:Script(text, url)
         local function runScriptAction()
             if type(url) == "function" then
-                if text == "FlingTrap" then Notify("FlingTrap", "Загрузка защиты...", 1.5, true) end
+                if text == "Anti-Fling" then Notify("Анти-флинг", "Загрузка защиты...", 1.5, true) end
                 local child = CreateChildScript(text)
                 child:Spawn(function()
                     local ok, result = pcall(wrapEnv(url, child))
@@ -3641,8 +3643,8 @@ local function CreateTab(name, icon)
                         if type(result.Cleanup) == "function" then child:AddCleanup(function() result:Cleanup() end) end
                         if type(result.Destroy) == "function" then child:AddCleanup(function() result:Destroy() end) end
                     end
-                    if text == "FlingTrap" then
-                        Notify("FlingTrap загружен", "Защита активна и отслеживает физические импульсы.", 3, true)
+                    if text == "Anti-Fling" then
+                        Notify("Анти-флинг загружен", "Защита активна и отслеживает физические импульсы.", 3, true)
                     else
                         Notify("Готово", text .. " запущен как дочерний скрипт", 2)
                     end
@@ -6916,9 +6918,9 @@ local function runFlingTrap()
     local CONTACT_MEMORY = 1.25
     local SCAN_INTERVAL = 0.10
     local ATTACKER_RADIUS = 28
-    local SNAP_DISTANCE = 9
+    local SNAP_DISTANCE = 2.5
     local SAFE_POSITION_AGE = 4
-    local PROTECTION_TIME = 0.42
+    local PROTECTION_TIME = 0.8
     local NOTIFY_INTERVAL = 1.4
 
     local active = true
@@ -7129,7 +7131,7 @@ local function runFlingTrap()
         if now - lastNotifyAt >= NOTIFY_INTERVAL then
             lastNotifyAt = now
             local detail = restored and "Позиция восстановлена" or "Импульс остановлен"
-            Notify("FlingTrap", detail .. (reason and (" · " .. reason) or ""), 1.5)
+            Notify("Анти-флинг", detail .. (reason and (" · " .. reason) or ""), 1.5)
         end
     end
 
@@ -7229,17 +7231,17 @@ local function runFlingTrap()
             local humanoidState = humanoid:GetState()
             local isNormalJumpLaunch = humanoid.Jump or humanoidState == Enum.HumanoidStateType.Jumping
             local contactImpulse = attackerDetected and (
-                speed >= contactSpeedLimit
-                or horizontalAcceleration >= 48
-                or (verticalAcceleration >= 115 and not isNormalJumpLaunch)
-                or angularSpeed >= 62
+                speed >= math.max(30, expectedSpeed * 1.25)
+                or horizontalAcceleration >= 32
+                or (verticalAcceleration >= 90 and not isNormalJumpLaunch)
+                or angularSpeed >= 45
             )
             local suddenImpulse = overSpeedLimit and (
-                horizontalAcceleration >= 88
-                or (verticalAcceleration >= 150 and not isNormalJumpLaunch)
-                or (angularSpeed >= 125 and horizontalSpeed >= 45)
+                horizontalAcceleration >= 68
+                or (verticalAcceleration >= 125 and not isNormalJumpLaunch)
+                or (angularSpeed >= 100 and horizontalSpeed >= 35)
             )
-            local extremeImpulse = speed >= math.max(275, expectedSpeed * 2.25 + 65)
+            local extremeImpulse = speed >= math.max(210, expectedSpeed * 2.0 + 45)
                 or (angularSpeed >= 190 and horizontalSpeed >= 75)
 
             if contactImpulse or suddenImpulse or extremeImpulse then
@@ -7286,8 +7288,8 @@ local flingTrapToggle
 local function setFlingTrapEnabled(enabled)
     if enabled then
         if flingTrapChild and not flingTrapChild.Stopped then return end
-        Notify("FlingTrap", "Загрузка защиты...", 1.5, true)
-        local child = CreateChildScript("FlingTrap")
+        Notify("Анти-флинг", "Загрузка защиты...", 1.5, true)
+        local child = CreateChildScript("Anti-Fling")
         flingTrapChild = child
         child:Spawn(function()
             local ok, result = pcall(wrapEnv(runFlingTrap, child))
@@ -7301,7 +7303,7 @@ local function setFlingTrapEnabled(enabled)
                             flingTrapToggle:Set(false, true)
                         end
                     end
-                    Notify("Ошибка FlingTrap", message:sub(1, 160), 5, true)
+                    Notify("Ошибка анти-флинга", message:sub(1, 160), 5, true)
                 end)
                 return
             end
@@ -7316,19 +7318,19 @@ local function setFlingTrapEnabled(enabled)
                 end
             end
             if flingTrapChild == child and not child.Stopped then
-                Notify("FlingTrap включён", "Защита отслеживает подозрительные физические импульсы.", 3, true)
+                Notify("Анти-флинг включён", "Защита отслеживает подозрительные физические импульсы.", 3, true)
             end
         end)
     else
         local child = flingTrapChild
         flingTrapChild = nil
         if child then CleanupChild(child) end
-        Notify("FlingTrap", "Защита выключена", 2)
+        Notify("Анти-флинг", "Защита выключена", 2)
     end
 end
 
 flingTrapToggle = UI_TABS.Fling:Toggle(
-    "FlingTrap · защита от флинга",
+    "Анти-флинг · защита от флинга",
     false,
     setFlingTrapEnabled,
     true)
