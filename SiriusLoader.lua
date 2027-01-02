@@ -345,7 +345,6 @@ local function LocalizeText(value)
         ["Camera Lock включён"] = "Camera Lock enabled",
         ["Mirror включён"] = "Mirror enabled",
         ["Анти-флинг · защита от флинга"] = "Anti-Fling · fling protection",
-        ["Анти-флинг · защита от флинга"] = "Anti-Fling · fling protection",
         ["setclipboard недоступен"] = "setclipboard is unavailable",
         ["Авто-инфо: выключено"] = "Live info: disabled",
         ["Персонаж недоступен"] = "Character is unavailable",
@@ -6918,7 +6917,7 @@ local function runFlingTrap()
     local CONTACT_MEMORY = 1.25
     local SCAN_INTERVAL = 0.10
     local ATTACKER_RADIUS = 28
-    local SNAP_DISTANCE = 2.5
+    local SNAP_DISTANCE = 1
     local SAFE_POSITION_AGE = 4
     local PROTECTION_TIME = 0.8
     local NOTIFY_INTERVAL = 1.4
