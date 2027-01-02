@@ -17,9 +17,9 @@ env.SiriusBootstrapBusy = token
 local previousUnload = env.HubUnload
 local function start()
     local sources = {
-        "https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusLoader.lua",
-        "https://github.com/sirius551/SiriusLoader/raw/refs/heads/main/SiriusLoader.lua",
-        "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusLoader.lua",
+        "https://raw.githubusercontent.com/sirius551/SiriusLoader/main/SiriusX.lua",
+        "https://github.com/sirius551/SiriusLoader/raw/refs/heads/main/SiriusX.lua",
+        "https://cdn.jsdelivr.net/gh/sirius551/SiriusLoader@main/SiriusX.lua",
     }
     for _, url in ipairs(sources) do
         local ok, source = pcall(function() return game:HttpGet(url) end)
@@ -49,3 +49,4 @@ local ok, result = pcall(start)
 if env.SiriusBootstrapBusy == token then env.SiriusBootstrapBusy = nil end
 if not ok then warn("[SiriusLoader] Ошибка загрузки: " .. tostring(result)) return false end
 return result
+
